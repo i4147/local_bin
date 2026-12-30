@@ -40,9 +40,7 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
-import tempfile
 import tokenize
 from typing import Any, Callable, Iterable, Sequence
 
@@ -222,6 +220,7 @@ def discover(root: Path, exclude_tests: bool, warn: Any) -> tuple[dict[str, Mod]
 
 def load_merged(path: Path) -> Path:
     """Stage a '# File: <relpath>' dump into a temp package directory."""
+    import tempfile
     text = path.read_text(encoding="utf-8")
     heads = list(re.finditer(r"^#[ \t]*File:[ \t]*(.+?)[ \t]*$", text, re.MULTILINE))
     if not heads:
@@ -1503,6 +1502,8 @@ print(json.dumps(kinds))
 
 
 def verify(root: Path, out: Path) -> bool:
+    import subprocess
+    import tempfile
     pkg = root.name
     with tempfile.TemporaryDirectory(prefix="pkgsingle_verify_") as td:
         stage = Path(td) / "stage"

@@ -18,11 +18,9 @@ import re
 import sys
 from typing import Any, Final, cast
 
-import astor
 from dh import MAX_WORKERS, atomic_write
 from loguru import logger
 from rich.console import Console
-from rich.table import Table
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -313,6 +311,7 @@ class ASTStripper(ast.NodeTransformer):
 def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
     """Return whether refactor single file."""
 
+    import astor
     try:
         source_code: str = file_path.read_text(encoding="utf-8")
         tree: ast.Module = ast.parse(source_code)
@@ -353,6 +352,7 @@ def refactor_single_file(file_path: Path, objects_to_remove: list[str]) -> bool:
 def print_report(repeated: list[dict[str, Any]]) -> None:
     "Print report."
 
+    from rich.table import Table
     table = Table(title="Duplicated Definitions")
     table.add_column("Type", style="cyan")
     table.add_column("Name", style="magenta")

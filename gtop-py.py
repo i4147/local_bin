@@ -1,7 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 import argparse
-from multiprocessing import Pool
 import os
 from pathlib import Path
 import sys
@@ -74,6 +73,7 @@ def split_top_level(start: Path) -> tuple[list[Path], list[tuple[Path, int]]]:
 
 
 def main() -> None:
+    from multiprocessing import Pool
     parser = argparse.ArgumentParser(description="Print the largest file below the given path(s).")
     parser.add_argument(
         "paths", nargs="*", default=["."], help="files or directories to search (default: current directory, recursive)"

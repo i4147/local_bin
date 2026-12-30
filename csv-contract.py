@@ -27,7 +27,6 @@ import re
 import sys
 from typing import Any, Iterator, Sequence, TextIO
 
-import charset_normalizer
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -167,6 +166,7 @@ SEVERITY_ORDER: dict[str, int] = {"info": 0, "warning": 1, "breaking": 2}
 
 
 def detect_encoding(raw: bytes) -> str:
+    import charset_normalizer
     try:
         result = charset_normalizer.from_bytes(raw).best()
         if result is not None:

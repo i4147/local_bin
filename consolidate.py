@@ -9,23 +9,17 @@ import configparser
 from dataclasses import dataclass, field
 import fnmatch
 from fnmatch import translate
-import importlib.util
 import json
 import keyword
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
-import tempfile
 import textwrap
-import tomllib
 from typing import Any, Iterable, Iterator, Sequence
 
 import libcst as cst
-from libcst import metadata as md
 from libcst.metadata import ExpressionContext, ExpressionContextProvider, ParentNodeProvider, PositionProvider
-from loguru import logger
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -842,6 +836,7 @@ class ModuleScopes:
 
 
 def analyze_scopes(pkg: Package) -> dict[str, ModuleScopes]:
+    from libcst import metadata as md
     result: dict[str, ModuleScopes] = {}
     for name, mod in pkg.modules.items():
         if mod.tree is None:
@@ -995,6 +990,7 @@ class ExternalRegistry:
         return name in self.imports
 
     def _available(self, module: str) -> bool:
+        import importlib.util
         if not self.check_availability:
             return True
         root = module.split(".", maxsplit=1)[0]
@@ -2300,6 +2296,7 @@ def collect_metadata(root: Path, pkg_name: str, pkg: Package) -> dict[str, Any]:
 
 
 def _read_pyproject(path: Path, meta: dict[str, Any]) -> None:
+    import tomllib
     try:
         pass
     except ModuleNotFoundError:  # pragma: no cover - python < 3.11
@@ -3103,6 +3100,7 @@ class Emitter:
 
     def _function_names(self) -> set[str]:
         """Global names of every function defined by the package."""
+        from loguru import logger
         names: set[str] = set()
         for block in self.xcode:
             for statement in ast.parse(textwrap.dedent(block)).body:
@@ -3163,6 +3161,7 @@ class Emitter:
     def _rename(
         self, module_name: str, nodes: list[cst.CSTNode]
     ) -> tuple[list[cst.CSTNode], set[str], list[tuple[str, str, str]]]:
+        from libcst import metadata as md
         module = cst.Module(body=nodes)
         wrapper = md.MetadataWrapper(module, unsafe_skip_copy=True)
         renamer = Renamer(module_name, self.index, self.ext)
@@ -3795,6 +3794,7 @@ def verify(
     single_file: Path, pkg: Package, python: str = sys.executable, extra_modules: Sequence[str] = ()
 ) -> tuple[bool, str]:
     """Import the package and the merged file separately and compare them."""
+    import tempfile
     origin = pkg.root
     script = VERIFY_SOURCE.format(package=pkg.name, extra=list(extra_modules))
     with tempfile.TemporaryDirectory() as tmp:
@@ -3830,6 +3830,7 @@ def _normalise_paths(value: Any, base: Path) -> Any:
 
 
 def _run_probe(script: Path, cwd: Path, python: str, site: Path | None = None) -> dict[str, Any] | None:
+    import subprocess
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     result = subprocess.run(
@@ -4756,6 +4757,7 @@ DEFAULT_DATA_EXCLUDE: tuple[str, ...] = ("*.pyc", "*.pyo", "*.so", "*.pyd", "*.d
 
 def consolidate(options: "Options") -> Path:
     """Run the whole pipeline and return the path of the generated file."""
+    from loguru import logger
     pkg = discover_package(
         options.target,
         package_name=options.package_name,

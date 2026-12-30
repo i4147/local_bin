@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 from typing import Any, TextIO
 import unicodedata
 
@@ -451,6 +450,7 @@ def _write_streaming_table(
     show_schema: bool,
 ) -> None:
 
+    import tempfile
     schema: dict[str, set[str]] = {}
     columns = requested_columns
     width_values: list[int] = []

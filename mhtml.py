@@ -94,11 +94,7 @@ import binascii
 import codecs
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, fields
-from email import policy
-from email.header import decode_header
-from email.parser import BytesParser
 from enum import Enum
 from fnmatch import translate
 import glob as glob_module
@@ -118,17 +114,9 @@ import traceback
 from typing import IO, TYPE_CHECKING, Any, BinaryIO, ClassVar, Self, cast
 import urllib.error
 import urllib.parse
-from urllib.parse import urlsplit
 import urllib.request
 
-from loguru import logger
-from lxml import (
-    etree,
-    html as lxml_html,
-)
 from lxml_html_clean import Cleaner
-import tinycss2
-from tinycss2.ast import StringToken
 
 
 if TYPE_CHECKING:
@@ -1234,6 +1222,7 @@ class ConverterLogger:
 
     def __init__(self, config: ConverterConfig | None = None) -> None:
         """Bind a component logger and optionally add a rotating file sink."""
+        from loguru import logger
         self.config = config or ConverterConfig()
         self.progress_callback: Callable[[str, float], None] | None = self.config.progress_callback
         self._logger = logger.bind(component="mhtml.converter")
@@ -1287,16 +1276,19 @@ class ConverterLogger:
 
     def exception(self, message: str, *args: object) -> None:
         """Log an error with the active exception traceback."""
+        from loguru import logger
         if self._minimum_level <= logger.level("ERROR").no:
             self._logger.error(message, *args)
 
     def close(self) -> None:
         """Remove this instance's optional Loguru file sink."""
+        from loguru import logger
         if self._file_sink is not None:
             logger.remove(self._file_sink)
             self._file_sink = None
 
     def _log(self, level: str, message: str, *args: object) -> None:
+        from loguru import logger
         if logger.level(level).no >= self._minimum_level:
             self._logger.log(level, message, *args)
 
@@ -1413,6 +1405,8 @@ class MHTMLParser:
 
     def __init__(self, config: ConverterConfig | None = None) -> None:
         """Create a parser using the supplied configuration."""
+        from email import policy
+        from email.parser import BytesParser
         self.config = config or ConverterConfig()
         self.parser = BytesParser(policy=policy.default)
         self._anomalies: list[Anomaly] = []
@@ -1602,6 +1596,7 @@ class MHTMLParser:
     @staticmethod
     def _decode_header_value(value: Any) -> str:
         """Decode RFC 2047 encoded MIME headers into Unicode text."""
+        from email.header import decode_header
         if not value:
             return ""
         pieces: list[str] = []
@@ -1921,6 +1916,10 @@ class RobustMHTMLParser:
 
     def _parse_state_machine(self, mhtml: bytes, context: dict[str, Any]) -> Mhtml:
         """Run the line-oriented state machine over raw MHTML bytes."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         anomalies: list[Anomaly] = context["anomalies"]
         resources: dict[str, MhtmlResource] = context["resources"]
         frames: dict[str, MhtmlResource] = context["frames"]
@@ -2349,6 +2348,7 @@ class ResourceCache:
 
     def _write_disk(self, key: str, resource: Resource) -> None:
         """Write one resource atomically to the optional disk cache."""
+        from loguru import logger
         paths = self._cache_paths(key)
         cache_dir = self.cache_dir
         if paths is None or cache_dir is None:
@@ -2478,6 +2478,8 @@ class ResourceManager:
 
     def process_resources_parallel(self, urls: list[str], base_url: str) -> dict[str, Resource | None]:
         """Resolve the unique URLs in parallel where enabled, using the cache."""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from loguru import logger
         normalized_urls = list(dict.fromkeys(self.normalize_url(url, base_url) for url in urls))
         result: dict[str, Resource | None] = {}
         pending: list[str] = []
@@ -2511,6 +2513,7 @@ class ResourceManager:
     # pylint: disable=too-many-return-statements
     def _fetch_resource(self, url: str, base_url: str) -> Resource | None:
         """Fetch a data URI or permitted public HTTP(S) asset within size limits."""
+        from loguru import logger
         normalized_url = self.normalize_url(url, base_url)
         if normalized_url.lower().startswith("data:"):
             return self._parse_data_uri(normalized_url)
@@ -2675,6 +2678,7 @@ class CSSProcessor:
         ``max_import_depth``, imports are left as normalized references and are
         not expanded further.
         """
+        import tinycss2
         if depth > self.config.max_import_depth:
             return content
         rules = tinycss2.parse_stylesheet(content, skip_comments=self.config.strip_css_comments, skip_whitespace=False)
@@ -2686,6 +2690,7 @@ class CSSProcessor:
 
     def extract_urls(self, content: str) -> set[str]:
         """Return URL tokens and string-form ``@import`` references in CSS."""
+        import tinycss2
         rules = tinycss2.parse_stylesheet(content, skip_comments=True, skip_whitespace=False)
         urls: set[str] = set()
         self._collect_urls(rules, urls)
@@ -2694,10 +2699,12 @@ class CSSProcessor:
     @staticmethod
     def parse_css(content: str) -> list[Any]:
         """Parse a stylesheet and expose tinycss2 error tokens for validation."""
+        import tinycss2
         return cast("list[Any]", tinycss2.parse_stylesheet(content, skip_comments=False, skip_whitespace=False))
 
     def _rewrite_tokens(self, tokens: list[Any], base_url: str, resource_map: dict[str, Resource], depth: int) -> None:
         """Mutate tinycss2 tokens recursively, rewriting nested URL values."""
+        from tinycss2.ast import StringToken
         for token in tokens:
             token_type = getattr(token, "type", "")
             if token_type == "url":
@@ -2731,6 +2738,7 @@ class CSSProcessor:
 
     def _rewrite_import(self, token: Any, base_url: str, resource_map: dict[str, Resource], depth: int) -> None:
         """Rewrite the first URL in an ``@import`` prelude."""
+        from tinycss2.ast import StringToken
         if depth >= self.config.max_import_depth:
             return
         for item in token.prelude:
@@ -2764,6 +2772,7 @@ class CSSProcessor:
     @staticmethod
     def _function_url_value(token: Any) -> str:
         """Extract the unquoted URL from a parsed ``url(...)`` function token."""
+        import tinycss2
         if len(token.arguments) == 1 and hasattr(token.arguments[0], "value"):
             return str(token.arguments[0].value)
         serialized = cast("str", tinycss2.serialize(token.arguments))
@@ -2965,6 +2974,10 @@ class HTMLTreeParser:
 
     def feed(self, html_content: str) -> None:
         """Parse an HTML document, retaining comments and meaningful text."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         parser = lxml_html.HTMLParser(recover=True, remove_comments=False)
         try:
             tree = lxml_html.fromstring(html_content, parser=parser)
@@ -2979,6 +2992,10 @@ class HTMLTreeParser:
 
     def _convert_lxml_to_node(self, element: Any) -> HTMLNode:
         """Copy an lxml element and its mixed text content into HTMLNode form."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         if isinstance(element, lxml_html.HtmlComment):
             comment_text = element.text or ""
             return HTMLNode(is_comment=True, comment=comment_text, text=comment_text)
@@ -3122,6 +3139,10 @@ class HTMLProcessor:
 
     def parse_basic_html(self, content: str) -> Any:
         """Parse an HTML fragment or document with error recovery enabled."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         parser = lxml_html.HTMLParser(recover=True, remove_comments=False)
         if not content.strip():
             return lxml_html.fromstring("<html><body></body></html>", parser=parser)
@@ -3129,6 +3150,10 @@ class HTMLProcessor:
 
     def to_string(self, element: Any, doctype: str | None = None) -> str:
         """Serialize an lxml element, preserving the source doctype."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         method = "xml" if self.config.output_format == "xhtml" else "html"
         serialized = lxml_html.tostring(element, encoding="unicode", method=method)
         if doctype:
@@ -3137,6 +3162,10 @@ class HTMLProcessor:
 
     def extract_resource_urls(self, content: str) -> set[str]:
         """Find fetchable assets in HTML, excluding ordinary anchor navigation."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         try:
             tree = self.parse_basic_html(content)
         except (ValueError, etree.LxmlError):
@@ -3171,6 +3200,10 @@ class HTMLProcessor:
 
     def rewrite_html(self, content: str, base_url: str, resource_map: dict[str, Resource]) -> str:
         """Rewrite assets in HTML and sanitize the result when configured."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         try:
             tree = self.parse_basic_html(content)
         except (ValueError, etree.LxmlError):
@@ -3202,6 +3235,10 @@ class HTMLProcessor:
 
     def validate_html(self, content: str) -> list[str]:
         """Return parser diagnostics for an HTML document or fragment."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         parser = lxml_html.HTMLParser(recover=True, remove_comments=False)
         try:
             lxml_html.fromstring(content or "<html></html>", parser=parser)
@@ -3211,6 +3248,10 @@ class HTMLProcessor:
 
     def minify_html(self, content: str) -> str:
         """Remove comments and serialize compactly while preserving text spacing."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         parser = lxml_html.HTMLParser(recover=True, remove_comments=True)
         try:
             tree = lxml_html.fromstring(content or "<html></html>", parser=parser)
@@ -3274,6 +3315,10 @@ class HTMLProcessor:
 
     def _normalize_charset_meta(self, tree: Any) -> None:
         """Declare UTF-8 output and drop conflicting legacy charset claims."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         has_charset = False
         for element in tree.iter("meta"):
             if element.get("charset"):
@@ -3292,6 +3337,10 @@ class HTMLProcessor:
 
     def _inject_csp(self, tree: Any) -> None:
         """Restrict the self-contained page with a Content-Security-Policy."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         if not self.config.inject_csp:
             return
         head = tree.find("head") if str(tree.tag).lower() == "html" else None
@@ -3524,6 +3573,7 @@ class MHTMLConverter:
 
     def _resolve_base_url(self, base_url: str | None, resource_url: str) -> str:
         """Use a caller URL or the main part's URL when it is a valid HTTP base."""
+        from urllib.parse import urlsplit
         if base_url:
             return base_url
         if resource_url and urlsplit(resource_url).scheme.lower() in {"http", "https"}:
@@ -3678,6 +3728,10 @@ class MHTMLConverter:
         self, output: bytes, resource_type: ResourceType
     ) -> tuple[str | None, list[dict[str, Any]]]:
         """Extract the document title and favicon links from rendered output."""
+        from lxml import (
+            etree,
+            html as lxml_html,
+        )
         if resource_type != ResourceType.HTML or not self.config.metadata_extraction:
             return None, []
         text = self.parser.decode_text(output, self.config.encoding)
@@ -4007,6 +4061,7 @@ CONVERSION_FAILURE_EXIT: int = 2
 def _discover_inputs(paths: Sequence[str]) -> list[Path]:
     """Expand files, directories, and glob patterns into a list of archives."""
 
+    from loguru import logger
     result: list[Path] = []
     seen: set[Path] = set()
 
@@ -4187,6 +4242,7 @@ def _build_argument_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI: convert every input archive to a self-contained HTML file."""
+    from loguru import logger
     parser = _build_argument_parser()
     arguments = parser.parse_args(argv)
 

@@ -11,30 +11,15 @@ import contextlib
 from dataclasses import dataclass, field
 import hashlib
 from html.parser import HTMLParser
-import importlib
 import json
 from pathlib import Path
 import sys
-import tarfile
 from typing import TYPE_CHECKING, Any, Self, Sequence, TextIO
-from urllib.parse import parse_qs, unquote, urljoin, urlparse
-import zipfile
 
 import httpx
-from loguru import logger
 from packaging.requirements import InvalidRequirement, Requirement
-from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.tags import Tag, compatible_tags, cpython_tags, generic_tags, interpreter_name, interpreter_version
-from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
-from rich.progress import (
-    BarColumn,
-    DownloadColumn,
-    Progress,
-    TextColumn,
-    TimeRemainingColumn,
-    TransferSpeedColumn,
-)
 
 
 if TYPE_CHECKING:
@@ -84,6 +69,7 @@ class Link:
 
     def __post_init__(self) -> None:
         """Finish initialization after the dataclass fields are set."""
+        from urllib.parse import parse_qs, unquote, urljoin, urlparse
         fragment = urlparse(self.url).fragment
         if not fragment:
             return
@@ -102,11 +88,13 @@ class Link:
     @property
     def parsed(self):
         """Return the parsed."""
+        from urllib.parse import parse_qs, unquote, urljoin, urlparse
         return urlparse(self.clean_url)
 
     @property
     def filename(self) -> str:
         """Return the filename."""
+        from urllib.parse import parse_qs, unquote, urljoin, urlparse
         return unquote(self.parsed.path.rsplit("/", 1)[-1])
 
     @property
@@ -127,6 +115,7 @@ class Link:
     @property
     def file_path(self) -> Path:
         """Return the file path."""
+        from urllib.parse import parse_qs, unquote, urljoin, urlparse
         if not self.is_file:
             msg = f"not a file URL: {self.url}"
             raise ValueError(msg)
@@ -212,6 +201,7 @@ class HTMLIndexParser(HTMLParser):
 
 def parse_html(response: httpx.Response) -> Iterator[Link]:
     "Parse html."
+    from urllib.parse import parse_qs, unquote, urljoin, urlparse
     parser = HTMLIndexParser()
     parser.feed(response.text)
     base = parser.base_url or str(response.url)
@@ -230,6 +220,7 @@ def parse_html(response: httpx.Response) -> Iterator[Link]:
 
 def parse_json(response: httpx.Response) -> Iterator[Link]:
     "Parse json."
+    from urllib.parse import parse_qs, unquote, urljoin, urlparse
     data = response.json()
     base = str(response.url)
     for item in data.get("files", ()):
@@ -269,6 +260,7 @@ def strip_source_ext(filename: str) -> str:
 
 
 def python_matches(spec: str, target: TargetPython) -> bool:
+    from packaging.specifiers import InvalidSpecifier, SpecifierSet
     try:
         specifier = SpecifierSet(spec)
     except InvalidSpecifier:
@@ -277,6 +269,7 @@ def python_matches(spec: str, target: TargetPython) -> bool:
 
 
 def tag_priority(link: Link, priorities: dict[Tag, int]) -> int:
+    from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
     fallback = len(priorities) + 1
     if not link.is_wheel:
         return fallback
@@ -298,6 +291,7 @@ def make_candidate(
     only_binary: bool,
 ) -> Package | None:
     "Create candidate."
+    from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
     version: Version
     if link.is_wheel:
         if no_binary:
@@ -387,6 +381,7 @@ class Finder:
     def find(
         self, req: Requirement, *, pre: bool | None = None, no_binary: bool = False, only_binary: bool = False
     ) -> list[Package]:
+        from loguru import logger
         results: list[Package] = []
         seen: set[str] = set()
         for kind, source in self.sources:
@@ -410,6 +405,8 @@ class Finder:
         return results
 
     def _collect(self, kind: str, source: str, req: Requirement) -> list[Link]:
+        from urllib.parse import parse_qs, unquote, urljoin, urlparse
+        from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
         if kind == "index":
             url = urljoin(source.rstrip("/") + "/", canonicalize_name(req.name) + "/")
         else:
@@ -422,6 +419,7 @@ class Finder:
 
     @staticmethod
     def _file_links(url: str) -> list[Link]:
+        from urllib.parse import parse_qs, unquote, urljoin, urlparse
         path = Path(unquote(urlparse(url).path))
         if path.is_file():
             return [Link(url=path.resolve().as_uri())]
@@ -457,6 +455,7 @@ def file_hash(path: Path, algo: str) -> str:
 
 def verify_hash(path: Path, hashes: dict[str, str]) -> bool:
     "Verify hash."
+    from loguru import logger
     chosen = pick_hash(hashes)
     if chosen is None:
         logger.warning("no published hash for {}; checking archive only", path.name)
@@ -472,6 +471,9 @@ def verify_hash(path: Path, hashes: dict[str, str]) -> bool:
 
 def verify_archive(path: Path) -> bool:
     "Verify archive."
+    import tarfile
+    import zipfile
+    from loguru import logger
     name = path.name.lower()
     try:
         if name.endswith((".whl", ".zip")):
@@ -507,6 +509,16 @@ def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) -
     Per-link failures are logged and returned as ``None``; the batch keeps
     going so one bad artifact does not abort the others.
     """
+    import importlib
+    from loguru import logger
+    from rich.progress import (
+        BarColumn,
+        DownloadColumn,
+        Progress,
+        TextColumn,
+        TimeRemainingColumn,
+        TransferSpeedColumn,
+    )
     try:
         pycurl = importlib.import_module("pycurl")
     except ImportError as exc:
@@ -810,12 +822,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def setup_logging(verbose: bool) -> None:
     "Set up logging."
+    from loguru import logger
     logger.remove()
     logger.add(sys.stderr, level="DEBUG" if verbose else "INFO", format="<level>{level: <8}</level> {message}")
 
 
 def main(argv: list[str] | None = None) -> int:
     "Run the command-line interface."
+    from loguru import logger
     parser = build_parser()
     args = parser.parse_args(argv)
     setup_logging(args.verbose)

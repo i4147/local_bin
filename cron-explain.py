@@ -27,9 +27,7 @@ import os
 from pathlib import Path
 import re
 import shlex
-import subprocess
 import sys
-import tempfile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -541,6 +539,8 @@ def parse_cron_file(path: Path) -> tuple[list[CronSpec], list[str]]:
 
 def discover_sources() -> tuple[list[Path], list[str]]:
 
+    import subprocess
+    import tempfile
     paths: list[Path] = []
     warnings: list[str] = []
     for candidate in [Path("/etc/crontab"), *sorted(_scandir_glob(Path("/etc/cron.d"), "*"))]:

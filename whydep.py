@@ -8,20 +8,14 @@ whydep - Explain why an installed Python package is present.
 from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
-from importlib import metadata
 import json
 import os
 from pathlib import Path
 import platform
 import shutil
-import subprocess
 import sys
-import tomllib
 from typing import Sequence
 
-from packaging.markers import Marker
-from packaging.requirements import Requirement
-from packaging.utils import canonicalize_name
 
 
 # ---------------------------------------------------------------------------
@@ -129,11 +123,13 @@ class AnalysisResult:
 
 def normalize_name(name: str) -> str:
     """Normalize a distribution name per Python packaging rules."""
+    from packaging.utils import canonicalize_name
     return canonicalize_name(name)
 
 
 def is_marker_active(marker_text: str | None) -> tuple[bool, str | None]:
     """Evaluate a marker against the current process or target subprocess."""
+    from packaging.markers import Marker
     if marker_text is None:
         return True, None
 
@@ -149,6 +145,7 @@ def get_environment_markers(python_executable: str) -> dict[str, str]:
     Return marker variables from the active process or an explicitly selected
     interpreter.
     """
+    import subprocess
     code = r"""
 import json
 import os
@@ -223,6 +220,7 @@ def read_installed_distributions(python_executable: str) -> dict[str, Distributi
     The current interpreter uses importlib.metadata directly. A selected
     interpreter is queried using an argument-array subprocess.
     """
+    import subprocess
     if python_executable == sys.executable:
         return read_installed_distributions_current()
 
@@ -321,6 +319,8 @@ print(json.dumps(records))
 
 
 def read_installed_distributions_current() -> dict[str, DistributionInfo]:
+    from importlib import metadata
+    from packaging.requirements import Requirement
     graph: dict[str, DistributionInfo] = {}
 
     for dist in metadata.distributions():
@@ -375,6 +375,7 @@ def read_installed_distributions_current() -> dict[str, DistributionInfo]:
 
 
 def parse_requirement_text(text: str, source: str) -> tuple[list[DirectDeclaration], list[str]]:
+    from packaging.requirements import Requirement
     declarations: list[DirectDeclaration] = []
     warnings: list[str] = []
 
@@ -429,6 +430,7 @@ def read_requirements_txt(directory: Path) -> tuple[list[DirectDeclaration], lis
 
 
 def read_pyproject_toml(directory: Path) -> tuple[list[DirectDeclaration], list[str]]:
+    import tomllib
     path = directory / "pyproject.toml"
     if not path.is_file():
         return [], []

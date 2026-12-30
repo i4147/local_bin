@@ -23,7 +23,6 @@ move-type-checking-imports.py --undo src/
 from __future__ import annotations
 import argparse
 from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
 import difflib
 from fnmatch import translate
 import os
@@ -388,6 +387,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from concurrent.futures import ProcessPoolExecutor
     args = _build_parser().parse_args(argv)
     paths = args.paths or ["."]
 

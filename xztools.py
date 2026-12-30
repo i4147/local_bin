@@ -15,13 +15,11 @@ from fnmatch import translate
 import importlib
 import io
 import lzma
-from multiprocessing import Pool
 import os
 from pathlib import Path
 import re
 import shutil
 import sys
-import tarfile
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -403,6 +401,7 @@ def _worker_compress_xz(args: tuple[str, int, int, str, bool, bool]) -> FileResu
 
 
 def _worker_decompress_xz(args: tuple[str, bool, bool]) -> FileResult:
+    import tarfile
     path_str, remove_orig, handle_tar_xz = args
     src = Path(path_str)
     t0 = time.monotonic()
@@ -444,6 +443,7 @@ def _worker_decompress_xz(args: tuple[str, bool, bool]) -> FileResult:
 
 
 def _worker_tar_dir(args: tuple[str, int, bool, bool]) -> dict[str, Any]:
+    import tarfile
     dir_str, preset, verify, remove_orig = args
     src = Path(dir_str)
     dst = src.with_name(src.name + TAR_XZ_SUFFIX)
@@ -523,6 +523,7 @@ def _pylzma_decompress_blob(data: bytes) -> bytes:
 
 
 def _worker_pylzma_7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
+    import tarfile
     path_str, keep, out_dir_str, _tar_subdirs = args
     src = Path(path_str)
     out_dir = Path(out_dir_str) if out_dir_str else None
@@ -570,6 +571,7 @@ def _worker_pylzma_7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
 
 
 def _worker_pylzma_un7z(args: tuple[str, bool, str | None, bool]) -> FileResult:
+    import tarfile
     path_str, keep, out_dir_str, _ = args
     src = Path(path_str)
     out_dir = Path(out_dir_str) if out_dir_str else None
@@ -615,6 +617,7 @@ def _pylzma_compress_chunk(chunk: bytes) -> bytes:
 
 
 def _chunked_compress_file(src: Path, dst: Path, chunk_size: int, workers: int) -> bool:
+    from multiprocessing import Pool
     data = src.read_bytes()
     total = len(data)
     n_chunks = (total + chunk_size - 1) // chunk_size
@@ -755,6 +758,7 @@ def _print_summary(results: Sequence[FileResult]) -> None:
 
 
 def _tar_top_level_dirs(root: Path, preset: int, workers: int) -> list[dict[str, Any]]:
+    from multiprocessing import Pool
     subdirs = [
         p
         for p in root.iterdir()
@@ -793,6 +797,7 @@ def _compress_single_file(path: Path, args: argparse.Namespace) -> int:
 
 def _compress_one(root: Path, args: argparse.Namespace) -> int:
     """Run the compress flow for one input path (file or directory)."""
+    from multiprocessing import Pool
     if root.is_file():
         return _compress_single_file(root, args)
     if not root.is_dir():
@@ -854,6 +859,7 @@ def cmd_compress(args: argparse.Namespace) -> int:
 
 def _decompress_one(root: Path, args: argparse.Namespace) -> int:
     """Run the decompress flow for one input path (file or directory)."""
+    from multiprocessing import Pool
     if root.is_file():
         if root.suffix.lower() != XZ_SUFFIX:
             print(f"Skipping non-.xz file: {root}")
@@ -897,6 +903,7 @@ def cmd_decompress(args: argparse.Namespace) -> int:
 
 def _tar_dirs_one(root: Path, args: argparse.Namespace) -> int:
     """Run the tar-dirs flow for one input directory."""
+    from multiprocessing import Pool
     if not root.is_dir():
         logger.error(f"Not a directory: {root}")
         return 1
@@ -938,6 +945,8 @@ def _tar_dirs_one(root: Path, args: argparse.Namespace) -> int:
 
 def cmd_archive_cwd(args: argparse.Namespace) -> int:
     """Run the archive cwd subcommand."""
+    from multiprocessing import Pool
+    import tarfile
     cwd = Path.cwd().resolve()
     parent = cwd.parent
     archive = parent / f"{cwd.name}{TAR_XZ_SUFFIX}"
@@ -1052,6 +1061,7 @@ def _collect_7z_targets(paths: Sequence[str], mode: str, cwd: Path, output_dir: 
 
 def cmd_7z(args: argparse.Namespace) -> int:
     """Run the 7z subcommand."""
+    from multiprocessing import Pool
     if not _HAS_PYLZMA:
         logger.error("pylzma is required for the `7z` subcommand. Install it with `pip install pylzma`.")
         return 1
@@ -1117,6 +1127,7 @@ def _collect_lzma_chunk_files(paths: list[str], decompress: bool) -> list[Path]:
 
 def cmd_lzma_chunk(args: argparse.Namespace) -> int:
     """Run the lzma chunk subcommand."""
+    from multiprocessing import Pool
     if not _HAS_PYLZMA:
         logger.error("pylzma is required for the `lzma-chunk` subcommand.")
         return 1

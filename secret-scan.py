@@ -17,7 +17,6 @@ import math
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 from typing import Any, Iterable
 
@@ -332,6 +331,7 @@ def rank_candidate(candidate: Candidate, features: dict[str, Any]) -> tuple[floa
 
 
 def git_tracked_files(root: Path) -> set[str]:
+    import subprocess
     try:
         result = subprocess.run(
             ["git", "-C", str(root), "ls-files"], check=True, capture_output=True, text=True, timeout=10

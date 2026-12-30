@@ -11,7 +11,6 @@ import shutil
 import sys
 import time
 from typing import TYPE_CHECKING, Optional
-import zipfile
 
 from dh import fsz, gsz, runcmd
 
@@ -69,6 +68,7 @@ def snapshot_wheels(dest: str) -> set[str]:
 def verify_wheel(path: str) -> Optional[str]:
     """Return an error string if *path* is not a valid wheel, else None."""
 
+    import zipfile
     try:
         with zipfile.ZipFile(path) as zf:
             bad = zf.testzip()

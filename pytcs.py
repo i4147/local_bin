@@ -6,7 +6,6 @@ import argparse
 import ast
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 
 
@@ -81,6 +80,7 @@ def build_payload(body: bytes, append: bool) -> bytes:
 
 def copy_to_clipboard(payload: bytes) -> None:
     """Send the payload to termux-clipboard-set via stdin."""
+    import subprocess
     exe = shutil.which(CLIPBOARD_CMD)
     if exe is None:
         raise SystemExit(

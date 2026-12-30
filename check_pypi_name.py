@@ -10,7 +10,6 @@ argparse CLI version (no typer/rich dependency).
 
 from __future__ import annotations
 import argparse
-import asyncio
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -26,9 +25,6 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from loguru import logger
-from rapidfuzz import process
-from rapidfuzz.distance import Levenshtein
-from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
 
 
 if TYPE_CHECKING:
@@ -426,6 +422,7 @@ def _matches_affix_rule(norm_query: str, norm_candidate: str, affixes: tuple[str
 
 def evaluate_candidate_similarity(query: str, candidate: str, config: SimilarityConfig, *, origin: str = "local_index") -> Match | None:
 
+    from rapidfuzz.distance import Levenshtein
     norm_q = normalize_name(query)
     norm_c = normalize_name(candidate)
     if not norm_c or norm_c == norm_q:
@@ -453,6 +450,8 @@ def evaluate_candidate_similarity(query: str, candidate: str, config: Similarity
 def scan_local_index_similarity(query: str, index: LocalIndex, config: SimilarityConfig, *, limit: int = 50) -> list[Match]:
     """Scan local index similarity."""
 
+    from rapidfuzz import process
+    from rapidfuzz.distance import Levenshtein
     norm_q = normalize_name(query)
     matches_by_norm: dict[str, Match] = {}
 
@@ -619,6 +618,7 @@ def generate_candidates(query: str, *, affixes: tuple[str, ...] = DEFAULT_RECOMM
 
 def _fails_phase_a_local(cand_norm: str, query_norm: str, local_index: LocalIndex, config: SimilarityConfig) -> bool:
 
+    from rapidfuzz.distance import Levenshtein
     if cand_norm in local_index.names_set:
         return True
     dist = int(Levenshtein.distance(query_norm, cand_norm))
@@ -630,6 +630,7 @@ def _fails_phase_a_local(cand_norm: str, query_norm: str, local_index: LocalInde
 
 def _score_recommendation(query_norm: str, cand: _Candidate) -> float:
 
+    from rapidfuzz.distance import Levenshtein
     dist = int(Levenshtein.distance(query_norm, cand.normalized))
     prio = STRATEGY_PRIORITY.get(cand.strategy, 5)
     raw_score = 1.0 - min(dist * 0.12 + prio * 0.05 + len(cand.normalized) * 0.004, 0.85)
@@ -637,6 +638,7 @@ def _score_recommendation(query_norm: str, cand: _Candidate) -> float:
 
 
 async def recommend_alternatives(query: str, *, limit: int = 10, config: SimilarityConfig, local_index: LocalIndex | None = None, offline_only: bool = False, pypi_exists_fn: Callable[[str], Awaitable[bool]] | None = None) -> list[Recommendation]:
+    from rapidfuzz.distance import Levenshtein
     if limit <= 0:
         return []
 
@@ -690,6 +692,7 @@ class PyPIClient:
     def __init__(self, *, timeout: float = 10.0, concurrency: int = 10, max_attempts: int = 3, cache_size: int = 1024, base_url: str = "https://pypi.org/pypi", transport: httpx.AsyncBaseTransport | None = None) -> None:
         """Initialize the instance state from the supplied arguments."""
 
+        import asyncio
         self.timeout = timeout
         self.concurrency = max(1, concurrency)
         self.max_attempts = max(1, max_attempts)
@@ -713,6 +716,7 @@ class PyPIClient:
 
     async def _fetch_once(self, client: httpx.AsyncClient, norm_name: str) -> PyPIProjectInfo:
 
+        from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
         url = f"{self.base_url}/{norm_name}/json"
         async for attempt in AsyncRetrying(stop=stop_after_attempt(self.max_attempts), wait=wait_exponential(multiplier=0.1, min=0.1, max=2.0), retry=retry_if_exception(_is_retryable), reraise=True):
             with attempt:
@@ -786,6 +790,7 @@ class SourceMode(str, Enum):
 
 async def _run_check(name: str, *, source: SourceMode, index_path: Path | None, recommend: bool | None, limit: int, distance: int, timeout: float, concurrency: int) -> CheckResult:
 
+    import asyncio
     norm_q = normalize_name(name)
     warnings = validate_name(name)
     sim_cfg = SimilarityConfig(max_edit_distance=distance)
@@ -942,6 +947,7 @@ def _configure_logging(verbose: bool) -> None:
 
 def _cmd_check(args: argparse.Namespace) -> int:
 
+    import asyncio
     _configure_logging(args.verbose)
     recommend = None
     if args.recommend is not None:

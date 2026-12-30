@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import dataclass
 import difflib
@@ -27,7 +26,6 @@ from pathlib import Path
 import re
 import stat
 import sys
-import tempfile
 from textwrap import dedent
 import tokenize
 from typing import Any, BinaryIO, Final, TypeAlias, cast
@@ -705,6 +703,7 @@ def fsync_directory(directory: Path) -> None:
 
 
 def atomic_write(path: Path, data: bytes) -> None:
+    import tempfile
     path = path.resolve(strict=True)
     mode = stat.S_IMODE(path.stat().st_mode)
     tmp: Path | None = None
@@ -751,6 +750,7 @@ def process_file(path: Path, options: Options) -> FileResult:
 
 
 def process_all(paths: Sequence[Path], options: Options) -> list[FileResult]:
+    from concurrent.futures import ThreadPoolExecutor
     if not paths:
         return []
     if options.jobs == 1 or len(paths) == 1:

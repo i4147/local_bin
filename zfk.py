@@ -11,14 +11,12 @@ import fnmatch
 import hashlib
 import io
 import json
-from multiprocessing import Pool
 import os
 from pathlib import Path
 import re
 import shutil
 import stat as stat_module
 import sys
-import tempfile
 import time
 import tokenize
 from typing import TYPE_CHECKING, Any
@@ -228,6 +226,7 @@ def make_diff(display: str, old: str, new: str) -> str:
 
 def atomic_write(path: Path, data: bytes) -> None:
     """Write *data* to *path* atomically, preserving the original mode."""
+    import tempfile
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as tmp:
@@ -1163,6 +1162,7 @@ def _finish_analysis(cfg: Config, result: FileResult, source: str, analysis: Ana
 
 def _run_pool(cfg: Config, pending: list[str], chunk: int) -> Iterator[FileResult]:
     """Stream results via Pool.imap_unordered (4 workers by default)."""
+    from multiprocessing import Pool
     if cfg.workers <= 1:
         _worker_init(cfg)
         yield from map(worker_analyze, pending)

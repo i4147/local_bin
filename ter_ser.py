@@ -11,21 +11,17 @@ import contextlib
 from dataclasses import dataclass
 import fnmatch
 from functools import partial
-from multiprocessing import Pool
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
 from dh import MAX_WORKERS, SKIP_DIRS
 from loguru import logger
 from rich.console import Console
-from rich.panel import Panel
-from rich.text import Text
 
 
 if TYPE_CHECKING:
@@ -399,6 +395,7 @@ def _build_terser_command(target: Path, tmp_path: Path, options: MinifyOptions) 
 
 
 def _create_temp_file(target: Path) -> Path:
+    import tempfile
     file_descriptor, temporary_name = tempfile.mkstemp(prefix=f"{target.stem}.", suffix=f"{target.suffix}.tmp", dir=str(target.parent))
 
     with contextlib.suppress(OSError):
@@ -580,6 +577,7 @@ def _truncate_filename(name: str, max_width: int) -> str:
 
 
 def _print_status(result: ProcessResult, tag: StatusTag, index: int, total: int, console: Console, err_console: Console, display: DisplayOptions) -> None:
+    from rich.text import Text
     filename = result.path.name
 
     if tag == "ERROR":
@@ -609,6 +607,7 @@ def _print_status(result: ProcessResult, tag: StatusTag, index: int, total: int,
 
 
 def _print_summary(counters: dict[StatusTag, int], net_delta_bytes: int, total_before: int, total_after: int, console: Console, *, human_bytes: bool = False) -> None:
+    from rich.panel import Panel
     processed = sum(counters.values())
 
     if net_delta_bytes < 0:
@@ -679,6 +678,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _iter_results(files: Sequence[Path], options: MinifyOptions, jobs: int) -> Iterator[ProcessResult]:
 
+    from multiprocessing import Pool
     if not files:
         return
 

@@ -16,14 +16,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 import difflib
 from fnmatch import translate
-import multiprocessing as mp
 import os
 from pathlib import Path
 import re
 from typing import Any, Iterator
 
 import libcst as cst
-from loguru import logger
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -338,6 +336,7 @@ def colorize(diff: str) -> str:
 
 
 def iter_python_files(root: Path) -> Iterator[Path]:
+    from loguru import logger
     if root.is_file():
         yield root
         return
@@ -350,6 +349,8 @@ def iter_python_files(root: Path) -> Iterator[Path]:
 
 
 def main() -> int:
+    import multiprocessing as mp
+    from loguru import logger
     parser = argparse.ArgumentParser(description="Move 'from pathlib import Path' to module top level.")
     parser.add_argument(
         "paths",

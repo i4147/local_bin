@@ -24,7 +24,6 @@ import csv
 import datetime as dt
 import decimal
 from fnmatch import translate
-import importlib
 import json
 import os
 from pathlib import Path
@@ -32,12 +31,8 @@ import random
 import re
 import sys
 from typing import Any
-from urllib.parse import unquote
 import uuid
 
-from faker import Faker
-from jsonschema import Draft202012Validator, RefResolver
-import yaml
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -134,6 +129,7 @@ class GenerationError(RuntimeError):
 
 
 def load_document(path: Path) -> dict[str, Any]:
+    import yaml
     text = path.read_text(encoding="utf-8")
     if path.suffix.lower() in {".yaml", ".yml"}:
         try:
@@ -153,6 +149,7 @@ def load_document(path: Path) -> dict[str, Any]:
 
 def load_pydantic_model(spec: str) -> dict[str, Any]:
     """Load a Pydantic model from 'package.module:ModelName'."""
+    import importlib
     if ":" not in spec:
         msg = "--pydantic must be in 'module:ClassName' form."
         raise ValueError(msg)
@@ -167,6 +164,7 @@ def load_pydantic_model(spec: str) -> dict[str, Any]:
 
 
 def json_pointer(document: Any, pointer: str) -> Any:
+    from urllib.parse import unquote
     if not pointer.startswith("#/"):
         msg = f"Only local JSON Pointer references are supported: {pointer}"
         raise ValueError(msg)
@@ -261,6 +259,7 @@ class Generator:
         max_depth: int = 12,
         field_attempts: int = 100,
     ) -> None:
+        from faker import Faker
         self.document = document
         self.rng = rng
         self.use_examples = use_examples
@@ -604,6 +603,7 @@ def apply_relations(
 def validate_rows(
     rows: dict[str, list[Any]], entities: dict[str, dict[str, Any]], document: dict[str, Any], attempts: int
 ) -> int:
+    from jsonschema import Draft202012Validator, RefResolver
     try:
         pass
     except ImportError as exc:

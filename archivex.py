@@ -7,7 +7,6 @@ from fnmatch import translate
 import gzip
 import io
 import lzma
-from multiprocessing import Pool
 import os
 from pathlib import Path
 import re
@@ -359,6 +358,7 @@ def find_archives(directory: str = ".") -> list[Path]:
 
 def main() -> None:
 
+    from multiprocessing import Pool
     parser = argparse.ArgumentParser(
         description="Extract archive files in place (recursively handles nested archives)."
     )

@@ -20,9 +20,7 @@ import re
 import shutil
 import stat
 import sys
-import tempfile
 import time
-import tomllib
 from typing import Any, Iterable
 
 
@@ -138,6 +136,7 @@ def expand_target(value: str, home: Path) -> Path:
 
 
 def load_manifest(repo: Path) -> dict[str, dict[str, str]]:
+    import tomllib
     path = repo / MANIFEST_NAME
     if not path.is_file():
         msg = f"Manifest not found: {path}"
@@ -469,6 +468,7 @@ def preserve_metadata(target: Path, temp_path: Path) -> None:
 
 
 def atomic_write_file(target: Path, data: bytes) -> None:
+    import tempfile
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.dotsync-", dir=target.parent)
     temp = Path(temp_name)
@@ -505,6 +505,7 @@ def write_symlink(target: Path, source: Path) -> None:
 
 
 def apply_one(repo: Path, source: str, config: dict[str, str], home: Path) -> Path | None:
+    import tempfile
     src = source_path(repo, source)
     target = expand_target(config["target"], home)
     mode = config["mode"]

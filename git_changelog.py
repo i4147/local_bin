@@ -14,8 +14,6 @@ Exit codes: 0 ok, 1 --check failed, 2 error.
 from __future__ import annotations
 import ast
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
-import dataclasses
 from dataclasses import dataclass, field
 import difflib
 from enum import StrEnum
@@ -27,15 +25,10 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
-import tempfile
 from typing import TYPE_CHECKING, Annotated, Any
 
 from loguru import logger
-from rich.console import Console
-from rich.markdown import Markdown
 from rich.table import Table
-from rich.text import Text
 import typer
 
 
@@ -708,6 +701,7 @@ class PullRequestFetcher:
 
     def fetch_many(self, numbers: Sequence[int]) -> dict[int, PullRequest]:
 
+        from concurrent.futures import ThreadPoolExecutor
         wanted = [number for number in dict.fromkeys(numbers) if number not in self._cache]
         wanted = wanted[: max(self._limit - self.lookups, 0)]
         if wanted and not self.status:
@@ -1199,6 +1193,7 @@ def is_public_module(module: str) -> bool:
 
 def _public_api(scans: dict[str, _ModuleScan]) -> ApiSnapshot:
 
+    import dataclasses
     snapshot = ApiSnapshot()
     for scan in scans.values():
         if not is_public_module(scan.name):
@@ -1251,6 +1246,8 @@ def module_name(path: str) -> str | None:
 
 def read_python_sources(repo: Path, ref: str) -> Iterator[tuple[str, bytes]]:
 
+    import tarfile
+    import tempfile
     repo = repository_root(repo)
     command = ["git", "archive", "--format=tar", resolve_commit(repo, ref), "--", "*.py"]
     logger.debug("$ {}", " ".join(command))
@@ -1431,6 +1428,7 @@ def _a(kind: str) -> str:
 
 def diff_api(old: ApiSnapshot, new: ApiSnapshot) -> list[ApiChange]:
 
+    import dataclasses
     removed = {path: s for path, s in old.symbols.items() if path not in new.symbols}
     added = {path: s for path, s in new.symbols.items() if path not in old.symbols}
     still: dict[str, str] = {}
@@ -1913,6 +1911,7 @@ def render_api_markdown(changes: Sequence[ApiChange], old_ref: str, new_ref: str
 
 def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table:
 
+    from rich.text import Text
     table = Table(title=Text(f"Public API changes: {old_ref}..{new_ref}"), title_justify="left", header_style="bold")
     for column in ("Change", "Kind", "Symbol", "Now", "Details"):
         table.add_column(column, overflow="fold")
@@ -1930,6 +1929,7 @@ def api_table(changes: Sequence[ApiChange], old_ref: str, new_ref: str) -> Table
 
 def check_table(missing: Sequence[Change]) -> Table:
 
+    from rich.text import Text
     table = Table(title=Text("Breaking changes without a migration note"), title_justify="left", header_style="bold")
     for column in ("Commit", "Subject", "PR", "Author"):
         table.add_column(column, overflow="fold")
@@ -2037,12 +2037,16 @@ def _version_callback(value: bool) -> None:
 
 def _fail(message: str) -> typer.Exit:
 
+    from rich.console import Console
+    from rich.text import Text
     Console(stderr=True).print(Text(f"error: {message}", style="bold red"), soft_wrap=True)
     return typer.Exit(EXIT_ERROR)
 
 
 def _emit(text: str, output_format: OutputFormat) -> None:
 
+    from rich.console import Console
+    from rich.markdown import Markdown
     if output_format is OutputFormat.TERM:
         Console().print(Markdown(text))
     else:
@@ -2051,6 +2055,7 @@ def _emit(text: str, output_format: OutputFormat) -> None:
 
 def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: OutputFormat) -> None:
 
+    from rich.console import Console
     old_ref, separator, new_ref = spec.partition("..")
     new_ref = new_ref.lstrip(".")
     if not separator or not old_ref or not new_ref:
@@ -2070,6 +2075,8 @@ def _run_api_diff(repo: Path, spec: str, paths: Sequence[str], output_format: Ou
 
 def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
 
+    from rich.console import Console
+    from rich.text import Text
     missing = notes.missing_migrations
     breaking = [change for change in notes.active if change.breaking]
     undeclared = notes.breaking_api_changes if not breaking else []
@@ -2100,6 +2107,8 @@ def _run_check(notes: ReleaseNotes, output_format: OutputFormat) -> int:
 @app.command()
 def changelog(repo: Annotated[Path, typer.Option("--repo", "-C", help="Repository to read.", show_default="current directory")] = Path(), from_ref: Annotated[str | None, typer.Option("--from", "-f", help="Start of the range (exclusive).", show_default="previous version tag")] = None, to_ref: Annotated[str | None, typer.Option("--to", "-t", help="End of the range (inclusive).", show_default="HEAD")] = None, unreleased: Annotated[bool, typer.Option("--unreleased", "-u", help="Everything after the latest release tag.")] = False, audience: Annotated[Audience, typer.Option("--audience", "-a", case_sensitive=False, help="Who the notes are for.")] = Audience.USERS, output_format: Annotated[OutputFormat, typer.Option("--format", "-F", case_sensitive=False, help="Output format.")] = OutputFormat.MD, check: Annotated[bool, typer.Option("--check", "-c", help="Exit 1 when a breaking change lacks a migration note (for CI).")] = False, api_diff_range: Annotated[str | None, typer.Option("--api-diff", "-A", metavar="OLD..NEW", help="Only diff the public Python API.")] = None, write: Annotated[Path | None, typer.Option("--write", metavar="FILE", help=f"Insert the notes into FILE below '{CHANGELOG_MARKER}' instead of printing them.")] = None, replace: Annotated[bool, typer.Option("--replace", help="With --write: regenerate an entry that already exists.")] = False, max_items: Annotated[int | None, typer.Option("--max-items", min=0, help="Noise budget: maximum number of bullets (0 = unlimited).", show_default=f"{DEFAULT_USER_BUDGET} for users, unlimited for maintainers")] = None, offline: Annotated[bool, typer.Option("--offline", envvar="GIT_CHANGELOG_OFFLINE", help="Never call `gh` for pull-request descriptions.")] = False, pr_limit: Annotated[int, typer.Option("--pr-limit", min=0, help="Read at most this many pull-request descriptions, most important changes first.")] = DEFAULT_PR_LOOKUPS, api: Annotated[bool, typer.Option("--api/--no-api", help="Include the public API diff in the notes.")] = True, api_path: Annotated[list[str] | None, typer.Option("--api-path", metavar="PATH", help="Limit the API diff to PATH, relative to the repository root (repeatable).")] = None, migration_file: Annotated[list[str] | None, typer.Option("--migration-file", metavar="NAME", help="File whose additions count as migration notes (repeatable).", show_default=", ".join(DEFAULT_MIGRATION_FILES))] = None, verbose: Annotated[int, typer.Option("--verbose", "-v", count=True, help="Log to stderr (-v info, -vv debug).")] = 0, version: Annotated[bool, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show the version.")] = False) -> None:
 
+    from rich.console import Console
+    from rich.text import Text
     del version
     configure_logging(verbose)
     try:

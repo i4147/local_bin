@@ -83,14 +83,11 @@ from pathlib import Path
 import re
 import shutil
 import sys
-import tarfile
-import tempfile
 import time
 from typing import TYPE_CHECKING, Any
 import urllib.error
 import urllib.parse
 import urllib.request
-import zipfile
 
 from loguru import logger
 
@@ -945,6 +942,7 @@ def _download_bytes(url: str, opts: Any, cap: int = MAX_FILE_BYTES * 8) -> bytes
 
 
 def _safe_extract_zip(zpath: Any, dest: str | Path) -> None:
+    import zipfile
     total = 0
     with zipfile.ZipFile(zpath) as zf:
         for info in zf.infolist():
@@ -970,6 +968,7 @@ def _safe_extract_zip(zpath: Any, dest: str | Path) -> None:
 
 
 def _safe_extract_tar(tpath: str | Path, dest: str | Path) -> None:
+    import tarfile
     total = 0
     with tarfile.open(tpath, "r:*") as tf:
         for m in tf:
@@ -1018,6 +1017,9 @@ def _remote_label(spec: Any) -> str:
 
 def load_remote(spec_str: str, opts: Any, table: TokenTable, tmpdirs: list[Any]) -> Corpus:
     """Load remote."""
+    import tarfile
+    import tempfile
+    import zipfile
     rs = parse_remote(_normalize_git_url(spec_str))
     if rs.single_file and rs.provider in ("github", "gitlab"):
         data = _download_bytes(_raw_file_url(rs), opts)

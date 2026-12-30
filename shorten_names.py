@@ -104,7 +104,6 @@ logger.add(
 )
 
 _DeclT = TypeVar("_DeclT", cst.Global, cst.Nonlocal)
-from libcst.helpers import get_full_name_for_node
 from libcst.metadata import ClassScope, MetadataWrapper, ScopeProvider
 
 
@@ -536,6 +535,7 @@ class _Analyzer(cst.CSTVisitor):
     # -- imports ---------------------------------------------------------
 
     def visit_Import(self, node: cst.Import) -> bool:
+        from libcst.helpers import get_full_name_for_node
         self._import_depth += 1
         for index, alias in enumerate(node.names):
             asname = alias.asname.name.value if alias.asname and isinstance(alias.asname.name, cst.Name) else None
@@ -571,6 +571,7 @@ class _Analyzer(cst.CSTVisitor):
         self._import_depth -= 1
 
     def visit_ImportFrom(self, node: cst.ImportFrom) -> bool:
+        from libcst.helpers import get_full_name_for_node
         self._import_depth += 1
         module_str = get_full_name_for_node(node.module) if node.module else None
         level = len(node.relative)

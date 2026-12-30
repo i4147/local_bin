@@ -36,7 +36,6 @@ The script never tries to “uncomment” anything.
 from __future__ import annotations
 import argparse
 import ast
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 import fnmatch
 import os
@@ -474,6 +473,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    from concurrent.futures import ProcessPoolExecutor, as_completed
     parser = build_parser()
     args = parser.parse_args(argv)
 

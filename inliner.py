@@ -8,9 +8,7 @@ import json
 import marshal
 import os
 import sys
-import tempfile
 import time
-import zipfile
 
 
 __version__ = "0.3.0"
@@ -299,6 +297,7 @@ def generate_inlined(cfg):
 
 
 def run_py(cfg):
+    import tempfile
     tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", delete=False, suffix=".py")
     tmp_path = tmp.name
     cfg.outfile = tmp
@@ -348,6 +347,7 @@ def _zip_timestamp():
 
 
 def _zip_directory(zf, cfg, base_dir, package_path, timestamp):
+    import zipfile
     contents_dir = os.path.join(base_dir, package_path)
     for content in sorted(os.listdir(contents_dir)):
         next_path = os.path.join(package_path, content)
@@ -364,6 +364,7 @@ def _zip_directory(zf, cfg, base_dir, package_path, timestamp):
 
 
 def run_zip(cfg):
+    import zipfile
     if cfg.check:
         sys.stderr.write("ERROR: --check is not supported with --format zip\n")
         return 2

@@ -22,14 +22,9 @@ import shutil
 import stat
 import sys
 import time
-import tomllib
 from typing import Any
 import uuid
-import zipfile
 
-import magic
-from PIL import ExifTags, Image
-from pypdf import PdfReader
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -187,6 +182,7 @@ def iter_files(root: Path, recursive: bool, include_symlinks: bool):
 
 def sniff_mime(path: Path) -> str:
     """Use optional python-magic, then common signatures, then mimetypes."""
+    import magic
     try:
         result = magic.from_file(str(path), mime=True)
         if result:
@@ -237,6 +233,9 @@ def parse_size(value: Any) -> int | None:
 
 def metadata_date(path: Path, max_inspect_ms: int) -> dt.datetime | None:
     """Best-effort, bounded-input metadata inspection using optional libraries."""
+    import zipfile
+    from PIL import ExifTags, Image
+    from pypdf import PdfReader
     deadline = time.monotonic() + max(0, max_inspect_ms) / 1000
     try:
         suffix = path.suffix.casefold()
@@ -329,6 +328,7 @@ def date_context(path: Path, captures: dict[str, str], max_inspect_ms: int) -> t
 
 
 def load_config(path: Path | None, root: Path) -> dict[str, Any]:
+    import tomllib
     config: dict[str, Any] = {"general": {}, "rule": []}
     if path:
         with path.open("rb") as stream:

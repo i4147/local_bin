@@ -18,28 +18,18 @@ from fnmatch import translate
 from functools import partial
 import json
 from multiprocessing import cpu_count
-from multiprocessing.dummy import Pool
 import os
 from pathlib import Path
 import re
 import shutil
-from subprocess import run
 import sys
-import tempfile
 import time
 from typing import TYPE_CHECKING, Any
 
-import autoflake as _autoflake
-from autoflake import fix_code
-import black as _black
 from black import DEFAULT_LINE_LENGTH, FileMode, NothingChanged, format_file_contents
 from dh import atomic_write
-import isort as _isort
-from isort import code as isort_code
 from loguru import logger
 from rich.console import Console
-from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
-from rich.table import Table
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -326,6 +316,8 @@ def remove_magics(source: str) -> str:
 def clean_python_code(source: str, config: Config, is_notebook_cell: bool = False) -> str:
     """Clean python code."""
 
+    from autoflake import fix_code
+    from isort import code as isort_code
     if config.respect_fmt_off and _has_fmt_off(source):
         return source
     formatted = source
@@ -417,6 +409,7 @@ def clean_py(py_file_path: Path, config: Config):
 def clear_ipynb_output(ipynb_file_path: Path) -> None:
     """Clear ipynb output."""
 
+    from subprocess import run
     run(
         ("jupyter", "nbconvert", "--ClearOutputPreprocessor.enabled=True", "--inplace", str(ipynb_file_path)),
         check=True,
@@ -454,6 +447,7 @@ def clean_ipynb_cell(cell_dict: dict[str, Any], config: Config):
 def clean_ipynb(ipynb_file_path: Path, config: Config):
     """Clean ipynb."""
 
+    from multiprocessing.dummy import Pool
     if config.clear_output:
         try:
             clear_ipynb_output(ipynb_file_path)
@@ -586,6 +580,7 @@ def find_config_file(start: Path) -> Path | None:
 
 def _git_changed_files(rev: str, root: Path) -> list[Path]:
 
+    from subprocess import run
     try:
         result = run(
             ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=ACMR", rev],
@@ -607,6 +602,10 @@ def _emit_error_github(path: Path, message: str) -> None:
 def run_doctor() -> None:
     """Run doctor."""
 
+    import autoflake as _autoflake
+    import black as _black
+    import isort as _isort
+    from rich.table import Table
     table = Table(title="clean-py doctor")
     table.add_column("Component")
     table.add_column("Version")
@@ -624,6 +623,7 @@ def run_doctor() -> None:
 def run_linters(paths: list[Path], linters: Iterable[Any]) -> int:
     """Run linters."""
 
+    from subprocess import run
     rc = 0
     for path in paths:
         for linter in linters:
@@ -851,6 +851,9 @@ def main(
 ) -> None:
     """Run the command-line interface."""
 
+    import tempfile
+    from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
+    from rich.table import Table
     if linters is None:
         linters = []
     if exclude is None:

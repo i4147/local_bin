@@ -7,7 +7,6 @@ definitions.
 
 from __future__ import annotations
 import argparse
-from concurrent.futures import ProcessPoolExecutor, as_completed
 import dataclasses
 import difflib
 import fnmatch
@@ -999,6 +998,7 @@ def _run_sequential(files: list[str], opts: ScanOptions) -> list[FileResult]:
 
 
 def _run_parallel(files: list[str], opts: ScanOptions, workers: int) -> list[FileResult]:
+    from concurrent.futures import ProcessPoolExecutor, as_completed
     results: list[FileResult] = []
     executor = ProcessPoolExecutor(max_workers=workers)
     try:

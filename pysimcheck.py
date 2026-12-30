@@ -4,7 +4,6 @@ import argparse
 import ast
 from collections import defaultdict
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import datetime as dt
 import difflib
 import fnmatch
@@ -18,13 +17,10 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import time
 from typing import Any, Iterable
 
-from datasketch import MinHash
-from simhash import Simhash
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -158,6 +154,8 @@ STDLIB.update({"__future__", "builtins"})
 
 def optional_backends() -> dict[str, Any]:
     """Load optional libraries defensively; a broken optional install is ignored."""
+    from datasketch import MinHash
+    from simhash import Simhash
     result: dict[str, Any] = {"ssdeep": None, "Simhash": None, "MinHash": None}
     for module_name in ("ppdeep", "ssdeep"):
         try:
@@ -362,6 +360,7 @@ def analyze_file(path: Path, local_names: set[str]) -> dict[str, Any]:
 
 
 def add_fingerprints(record: dict[str, Any], permutations: int = 128) -> dict[str, Any]:
+    import subprocess
     words = tokens(record["text"])
     record["tokens"] = words
     record["shingles"] = shingles(words)
@@ -789,6 +788,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def run(argv: list[str] | None = None) -> int:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     args = parse_args(argv)
     roots = [Path(p).expanduser().resolve() for p in args.paths]
     for r in roots:

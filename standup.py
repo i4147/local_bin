@@ -10,7 +10,6 @@ The GitHub CLI (gh) is optional.
 
 from __future__ import annotations
 import argparse
-import concurrent.futures
 import contextlib
 from dataclasses import asdict, dataclass
 from datetime import datetime, time, timedelta, timezone
@@ -22,9 +21,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
 from typing import Any
-from urllib.parse import urlsplit
 
 
 SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "build", "dist", "__pycache__"}
@@ -121,6 +118,7 @@ def is_ignored(relative_path: str, patterns: list[str]) -> bool:
 
 
 def remote_info(repo_path: Path) -> tuple[str | None, str | None, str | None]:
+    from urllib.parse import urlsplit
     remote = git_text(repo_path, "remote", "get-url", "origin")
     if not remote:
         return None, None, None
@@ -377,6 +375,7 @@ def load_state(path: Path) -> dict[str, list[str]]:
 
 
 def save_state(path: Path, state: dict[str, list[str]]) -> None:
+    import tempfile
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".standup-state-", dir=path.parent)
     try:
@@ -416,6 +415,7 @@ def render_json(sections: dict[str, list[Item]]) -> str:
 
 
 def main() -> int:
+    import concurrent.futures
     parser = argparse.ArgumentParser(
         prog="standup", description="Summarize your recent work across local Git repositories."
     )

@@ -11,7 +11,6 @@ import gc
 import hashlib
 import io
 import json
-import multiprocessing as mp
 import os
 import re
 import shutil
@@ -19,11 +18,9 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import token
 import tokenize
-import tomllib
 import types
 from typing import TYPE_CHECKING, NamedTuple
 import warnings
@@ -844,6 +841,7 @@ def signature(stat_result: os.stat_result) -> tuple[int, ...]:
 
 
 def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
+    import tempfile
     if before.st_nlink > 1:
         msg = "Refusing to break hard links; edit this file separately"
         raise OSError(msg)
@@ -904,6 +902,7 @@ def load_cache(path: str) -> dict[str, dict]:
 
 
 def save_cache(path: str, files: dict[str, dict]) -> None:
+    import tempfile
     payload = {"fingerprint": cache_fingerprint(), "files": {k: v for k, v in files.items() if os.path.exists(k)}}
     tmp = ""
     try:
@@ -935,6 +934,7 @@ CONFIG_KEYS = {"exclude": (_strings, "a list of strings"), "extensions": (_strin
 
 
 def _load_toml(path: str) -> dict:
+    import tomllib
     with open(path, "rb") as handle:
         return tomllib.load(handle)
 
@@ -1073,6 +1073,7 @@ def row(done: int, total: int, result: Result, name_width: int) -> None:
 
 
 def results(workers: int) -> Iterator[Result]:
+    import multiprocessing as mp
     total = len(TARGETS)
     count = min(total, workers)
     if OPTIONS.interactive or total < 4 or count < 2 or "fork" not in mp.get_all_start_methods():

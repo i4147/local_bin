@@ -13,7 +13,6 @@ similar files into folders - -p/--progress shows rich progress bars
 from __future__ import annotations
 import argparse
 from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
 import contextlib
 import difflib
 from fnmatch import translate
@@ -25,7 +24,6 @@ import re
 import shutil
 import sys
 
-from rapidfuzz import fuzz
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -194,6 +192,7 @@ class RapidFuzzBackend:
     name = "rapidfuzz"
 
     def __init__(self):
+        from rapidfuzz import fuzz
         try:
             pass
         except ImportError:
@@ -253,6 +252,7 @@ def _score_pair(pair: tuple[int, int]) -> float:
 # similarity computation
 # --------------------------------------------------------------------------- #
 def compute_similarity(files: list[Path], args, progress=None):
+    from concurrent.futures import ProcessPoolExecutor
     n = len(files)
     paths = [str(p) for p in files]
 

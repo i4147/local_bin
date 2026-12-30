@@ -8,9 +8,7 @@ recursively.
 from __future__ import annotations
 import argparse
 from collections import Counter, deque
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
-import importlib.resources
 import os
 from pathlib import Path
 import re
@@ -18,10 +16,6 @@ import shutil
 import sys
 import time
 
-from cyhunspell import Hunspell
-from hunspell import HunSpell
-from spellchecker import SpellChecker
-from symspellpy import SymSpell, Verbosity
 
 
 WORD_RE = re.compile(r"[A-Za-z]+")
@@ -55,6 +49,7 @@ class PySpellBackend:
 
     def __init__(self, custom_words, lang):
 
+        from spellchecker import SpellChecker
         self._spell = SpellChecker()
         self._spell.word_frequency.load_words(custom_words)
 
@@ -71,6 +66,8 @@ class HunspellBackend:
     name = "hunspell"
 
     def __init__(self, custom_words, lang):
+        from cyhunspell import Hunspell
+        from hunspell import HunSpell
         dic, aff = self._find_dictionary(lang)
         try:
             self._h = Hunspell(lang, hunspell_data_dir=str(Path(dic).parent))
@@ -118,6 +115,8 @@ class SymSpellBackend:
 
     def __init__(self, custom_words, lang):
 
+        import importlib.resources
+        from symspellpy import SymSpell, Verbosity
         self._verbosity = Verbosity.TOP
         self._sym = SymSpell(max_dictionary_edit_distance=2, prefix_length=7)
         dict_file = importlib.resources.files("symspellpy").joinpath("frequency_dictionary_en_82_765.txt")
@@ -298,6 +297,7 @@ def iter_entries(directory, prog, no_dirs, skip_dirs):
 
 def make_pool(workers, name, custom_words, lang, main_backend):
     """Prefer processes; fall back to threads where semaphores are unavailable."""
+    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
     try:
         pool = ProcessPoolExecutor(
             max_workers=workers,
@@ -316,6 +316,7 @@ def make_pool(workers, name, custom_words, lang, main_backend):
 
 
 def main():
+    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
     parser = argparse.ArgumentParser(
         description="Detect typos in filenames recursively and optionally fix them.",
         epilog=(

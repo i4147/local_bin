@@ -27,15 +27,12 @@ from __future__ import annotations
 import argparse
 import base64
 from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
 from fnmatch import translate
 import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
-import tempfile
 import tokenize
 from typing import Any
 
@@ -182,6 +179,7 @@ def process_module(task: Any) -> tuple[dict[str, str],]:
 
 def collect(root: Path, output: Path) -> tuple[dict[str, Any], dict[str, Any]]:
 
+    from concurrent.futures import ProcessPoolExecutor
     if not (root / "__init__.py").is_file():
         msg = "Input must be a regular package directory containing __init__.py"
         raise ValueError(msg)
@@ -348,6 +346,8 @@ def render(name: str, modules: dict[str, Any], data: str) -> str:
 def verify(root: Path, output: Path) -> None:
 
     # A differential smoke test, not proof of full behavioral equivalence.
+    import subprocess
+    import tempfile
     probe = r"""import importlib, json, sys
 m=importlib.import_module(sys.argv[1])
 print(json.dumps({'name':m.__name__,'doc':m.__doc__,'public':sorted(x for x in dir(m) if not x.startswith('_')), 'all':getattr(m,'__all__',None)}, sort_keys=True, default=repr))"""
@@ -374,6 +374,7 @@ print(json.dumps({'name':m.__name__,'doc':m.__doc__,'public':sorted(x for x in d
 
 def main(argv: list[str] | None = None) -> int:
 
+    import subprocess
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,

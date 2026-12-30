@@ -5,7 +5,6 @@ from pathlib import Path
 import random
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
 
 
 DEFAULT_FONT = Path.home() / ".termux" / "font.ttf"
@@ -46,6 +45,7 @@ def font_path_arg(value: str) -> Path:
 
 
 def render(text: str, color: tuple[int, int, int] | None, output: str, font_path: Path) -> None:
+    from PIL import Image, ImageDraw, ImageFont
     color = color or random_color()
     line1, line2 = split_text(text)
 

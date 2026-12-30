@@ -23,13 +23,10 @@ from pathlib import Path
 import re
 import shutil
 import sys
-import tempfile
 from typing import TYPE_CHECKING
 
 from loguru import logger
 from rich.console import Console
-from rich.prompt import Confirm
-from rich.table import Table
 from rich.text import Text
 
 
@@ -350,6 +347,8 @@ def _search_file_json(path: Path, cfg: Config) -> tuple[int, bool]:
 
 
 def replace_file(path: Path, cfg: Config, console: Console) -> int:
+    import tempfile
+    from rich.prompt import Confirm
     try:
         with open(path, "r", encoding="utf-8", errors="surrogateescape", newline="") as f:
             data = f.read()
@@ -471,6 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(args: list[str] | None = None, search: str | None = None, replace: str | None = None, eliminate: str | None = None, ignore_case: bool = False, literal: bool = False, word_regexp: bool = False, invert: bool = False, output_limit: int | None = None, filenames: bool = False, count: bool = False, quiet: bool = False, only_matching: bool = False, context: int | None = None, before_context: int | None = None, after_context: int | None = None, max_count: int | None = None, exclude: list[str] | None = None, exclude_dir: list[str] | None = None, include_type: list[str] | None = None, exclude_type: list[str] | None = None, flags: str | None = None, backup: bool = False, dry_run: bool = False, interactive: bool = False, ignore_file: Path | None = None, no_ignore: bool = False, hidden: bool = False, follow: bool = False, max_depth: int | None = None, json_output: bool = False, stats: bool = False, color: str = "auto", verbose: bool = False, help_types: bool = False) -> None:
     "Run the command-line interface."
+    from rich.table import Table
     exclude = exclude or []
     exclude_dir = exclude_dir or []
     include_type = include_type or []

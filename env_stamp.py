@@ -139,7 +139,6 @@ needs a matching interpreter binary on PATH.
 
 from __future__ import annotations
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from fnmatch import translate
@@ -153,14 +152,11 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import subprocess
 import sys
 import sysconfig
-import tempfile
 import threading
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
-from venv import create as _venv_create
 
 from dh import atomic_write
 from loguru import logger
@@ -387,6 +383,7 @@ def _version_change_scope(a: str, b: str) -> str:
 
 def _run_quiet(cmd: Sequence[str], timeout: float = 10.0) -> str | None:
     """Run ``cmd`` capturing combined output; return it, or ``None`` on failure."""
+    import subprocess
     try:
         proc = subprocess.run(list(cmd), capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError):
@@ -856,6 +853,7 @@ def _locale_string() -> str:
 
 def _fs_case_sensitive() -> bool:
     """Probe whether the temp filesystem is case-sensitive."""
+    import tempfile
     try:
         with tempfile.TemporaryDirectory(prefix="env-stamp-case-") as td:
             probe = Path(td) / "EnVsTaMpPrObE"
@@ -1598,6 +1596,7 @@ class Bisector:
             parallel: run the axis-level probes concurrently.
             quiet: suppress progress logging to stderr.
         """
+        import tempfile
         if not test_cmd.strip():
             msg = "test_cmd must be a non-empty shell command"
             raise ValueError(msg)
@@ -1658,6 +1657,7 @@ class Bisector:
 
     def _run_inner(self) -> BisectReport:
 
+        from concurrent.futures import ThreadPoolExecutor
         def report(outcome: str, culprits: list[Change] | None = None) -> BisectReport:
             return BisectReport(
                 outcome=outcome,
@@ -1785,6 +1785,7 @@ class Bisector:
 
         Results are cached by candidate hash; timeouts count as FAIL.
         """
+        import subprocess
         key = self._cache_key(cand)
         with self._lock:
             cached = self._cache.get(key)
@@ -1840,6 +1841,7 @@ class Bisector:
 
     def _venv_for(self, interpreter: str, channel: str) -> Path:
         """Create (once) and return the throwaway venv for a channel."""
+        from venv import create as _venv_create
         key = f"{channel}:{interpreter}"
         with self._lock:
             existing = self._venvs.get(key)
@@ -1887,6 +1889,7 @@ class Bisector:
 
     def _installer(self, venv_dir: Path, args: Sequence[str]) -> None:
         """Run pip (or uv) against a throwaway venv; raise on failure."""
+        import subprocess
         py = _venv_bin(venv_dir, "python")
         if self._use_uv:
             cmd = ["uv", "pip", *args, "--python", str(py)]
@@ -2204,6 +2207,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point; returns a process exit code (see module docstring)."""
+    import subprocess
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

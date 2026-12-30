@@ -13,7 +13,6 @@ from __future__ import annotations
 import ast
 import collections
 from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
 import datetime as dt
 import difflib
 from fnmatch import translate
@@ -1121,6 +1120,7 @@ def group_label(members: list[dict[str, Any]]) -> tuple[str, list[str], str]:
 
 def build_report(root: Path, threshold: float, workers: int, files: list[Path] | None = None) -> dict[str, Any]:
     """Build report."""
+    from concurrent.futures import ProcessPoolExecutor
     if files is None:
         files = discover_files(root)
     n = len(files)

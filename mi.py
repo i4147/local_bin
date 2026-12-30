@@ -7,7 +7,6 @@ import argparse
 import builtins
 from collections import Counter
 from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
 import difflib
 import fnmatch
 from fnmatch import translate
@@ -18,13 +17,10 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 import time
 import tokenize
 
 import libcst as cst
-from libcst.helpers import get_full_name_for_node
-from libcst.metadata import FunctionScope, MetadataWrapper, ParentNodeProvider, PositionProvider, ScopeProvider
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -177,6 +173,7 @@ class Result:
 class Imp:
     # one alias of one import statement
     def __init__(self, node, alias):
+        from libcst.helpers import get_full_name_for_node
         self.node = node
         self.alias = alias
         self.full = alias.evaluated_name
@@ -240,6 +237,7 @@ class Collector(cst.CSTVisitor):
             self._export(node.value)
 
     def visit_Call(self, node):
+        from libcst.helpers import get_full_name_for_node
         name = get_full_name_for_node(node.func) or ""
         if name in DYNAMIC_CALLS:
             self.dynamic = True
@@ -268,6 +266,8 @@ class Collector(cst.CSTVisitor):
 
 class Info:
     def __init__(self, source, scan_strings=False):
+        from libcst.helpers import get_full_name_for_node
+        from libcst.metadata import FunctionScope, MetadataWrapper, ParentNodeProvider, PositionProvider, ScopeProvider
         wrapper = MetadataWrapper(cst.parse_module(source))
         self.tree = wrapper.module
         self.scopes = wrapper.resolve(ScopeProvider)
@@ -309,6 +309,7 @@ class Info:
 
     def guarded(self, node):
         # conditional or class-level import: never treated as removable
+        from libcst.helpers import get_full_name_for_node
         for child, parent in self.ancestors(node):
             if isinstance(parent, cst.FunctionDef):
                 return False
@@ -327,6 +328,7 @@ class Info:
         return any(isinstance(p, cst.FunctionDef) and c is not p.body for c, p in self.ancestors(node))
 
     def outer_function(self, scope):
+        from libcst.metadata import FunctionScope, MetadataWrapper, ParentNodeProvider, PositionProvider, ScopeProvider
         found = None
         while scope is not None and scope is not self.global_scope:
             if isinstance(scope, FunctionScope) and isinstance(scope.node, cst.FunctionDef):
@@ -657,6 +659,7 @@ def process(job):
 
 
 def run_jobs(jobs, workers):
+    from concurrent.futures import ProcessPoolExecutor
     done = 0
     if workers > 1 and len(jobs) > 1:
         try:
@@ -688,6 +691,7 @@ def excluded(path, root, excludes):
 
 
 def scan_project(roots):
+    from libcst.helpers import get_full_name_for_node
     constraints, local = {}, set()
     seen = set()
     for root in roots:
@@ -716,6 +720,7 @@ def scan_project(roots):
 
 
 def atomic_write(path, data, mode):
+    import tempfile
     handle, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as stream:

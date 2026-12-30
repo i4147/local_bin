@@ -27,14 +27,9 @@ import signal
 import stat
 import subprocess
 import sys
-import tarfile
-import tempfile
 import time
-import tomllib
 from typing import Any, TextIO
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -306,6 +301,7 @@ class TarAdapter(Adapter):
 
     def inventory(self) -> tuple[list[Item], str | None]:
 
+        import tarfile
         result = []
         with tarfile.open(self.archive, "r:*") as archive:
             for member in archive.getmembers():
@@ -315,6 +311,7 @@ class TarAdapter(Adapter):
 
     def hash_path(self, path: str) -> str:
 
+        import tarfile
         wanted = norm_path(path)
         with tarfile.open(self.archive, "r:*") as archive:
             member = next((m for m in archive.getmembers() if m.isfile() and norm_path(m.name) == wanted), None)
@@ -330,6 +327,7 @@ class TarAdapter(Adapter):
 
     def restore(self, paths: list[str], dest: Path) -> None:
 
+        import tarfile
         wanted = {norm_path(p) for p in paths}
         with tarfile.open(self.archive, "r:*") as archive:
             found: set[str] = set()
@@ -573,6 +571,7 @@ def make_adapter(source: dict[str, Any], timeout: float) -> Adapter:
 
 def read_config(path: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
 
+    import tomllib
     try:
         raw = tomllib.loads(path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as e:
@@ -669,6 +668,8 @@ def write_inventory(adapter: Adapter, source_name: str, output: Path) -> dict[st
 
 def sign_manifest(report: dict[str, Any], key_path: Path) -> dict[str, Any]:
 
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     try:
         pass
     except ImportError as e:
@@ -707,6 +708,7 @@ def do_drill(
     drill: dict[str, Any], source: dict[str, Any], config_path: Path, *, json_output: bool, sign_key: Path | None
 ) -> dict[str, Any]:
 
+    import tempfile
     limit = float(drill.get("max_minutes", 30)) * 60
     adapter = make_adapter(source, limit)
     source_key = str(source.get("repo") or source.get("archive") or source.get("root") or source["name"])

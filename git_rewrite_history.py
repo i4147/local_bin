@@ -1,7 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 import argparse
-import dataclasses
 from dataclasses import dataclass, field
 import datetime as dt
 import hashlib
@@ -13,7 +12,6 @@ import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING
-import xml.etree.ElementTree as ET
 
 
 if TYPE_CHECKING:
@@ -838,6 +836,7 @@ def _rel(path: Path) -> str:
 
 
 def build_plan(target_path: Path, policy: Policy, *, allow_worktree: bool = False, fresh_check: bool = False, fresh_url: str | None = None, gh_runner: Callable[[Path], subprocess.CompletedProcess[bytes]] | None = None, gh_remote: str = "origin", verify_fresh: Callable[[Path, str], tuple[bool, list[str]]] | None = None) -> Plan:
+    import dataclasses
     target = resolve_target(target_path, allow_worktree=allow_worktree)
     checker = verify_fresh or verify_fresh_mirror
     repo = target.repo
@@ -948,6 +947,7 @@ def render_plan(plan: Plan, *, command: str = "rewrite-plan") -> str:
 
 
 def write_junit_report(plan: Plan, path: Path) -> Path:
+    import xml.etree.ElementTree as ET
     suite = ET.Element("testsuite", {"name": "git-rewrite-history", "tests": str(len(plan.consequences)), "failures": str(len(plan.blocking)), "skipped": str(len(plan.warnings)), "timestamp": plan.created_at})
     for consequence in plan.consequences:
         case = ET.SubElement(suite, "testcase", {"classname": f"consequences.{consequence.code}", "name": consequence.title})
@@ -1076,6 +1076,7 @@ class ExecutionReport:
 
 
 def execute_plan(plan: Plan, *, acknowledged: int = 0, interactive: bool | None = None, filter_repo: str = "git-filter-repo", keep_backup: dt.timedelta | None = None, prune_backups: bool = False, timeout: float = 1800.0) -> ExecutionReport:
+    import dataclasses
     if interactive is None:
         interactive = sys.stdin.isatty()
     check_authorization(plan, acknowledged=acknowledged, interactive=interactive)

@@ -25,12 +25,9 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
-import tomllib
 from typing import Any
 
-import tomli
 
 
 class ExitCode(IntEnum):
@@ -145,6 +142,8 @@ def _parse_requirements(text: str, source: str) -> dict[str, str]:
 
 def _load_toml_module() -> Any:
     """Return tomllib or the optional Python 3.10 tomli compatibility module."""
+    import tomllib
+    import tomli
     try:
         return tomllib
     except ModuleNotFoundError:
@@ -243,6 +242,7 @@ def _subprocess_environment() -> dict[str, str]:
 
 def _inspect_environment(path_text: str, timeout: float) -> Snapshot:
 
+    import subprocess
     environment = Path(path_text)
     if not environment.is_dir():
         msg = f"{environment}: virtual environment directory not found"

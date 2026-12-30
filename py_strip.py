@@ -18,19 +18,16 @@ import difflib
 import enum
 import functools
 import io
-import multiprocessing as mp
 import os
 from pathlib import Path
 import re
 import shutil
 import signal
 import sys
-import tempfile
 import tokenize
 from typing import TYPE_CHECKING, Final, Literal, get_args
 
 import libcst as cst
-from loguru import logger
 
 
 if TYPE_CHECKING:
@@ -369,6 +366,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
     so the final rename is atomic) and fsynced before replacing the original.
     On any error the temp file is removed and the original is left untouched.
     """
+    import tempfile
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     os.close(fd)
     tmp = Path(tmp_name)
@@ -451,6 +449,7 @@ def _looks_like_python_script(path: Path) -> bool:
 
 def _log_walk_error(error: OSError) -> None:
     """``Path.walk`` error callback: log and keep walking."""
+    from loguru import logger
     logger.warning("Cannot traverse {}: {}", error.filename, error.strerror or error)
 
 
@@ -528,6 +527,7 @@ def report_result(result: FileResult, *, stats: bool, options: Options) -> None:
     """Print/log the outcome of one file.
     Reports go to stdout, operational messages (skips, errors) to loguru/stderr.
     """
+    from loguru import logger
     match result.status:
         case Status.CHANGED:
             tag = "[dry-run] " if options.dry_run else ""
@@ -590,6 +590,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def configure_logging(*, verbose: bool, quiet: bool) -> None:
     """Route all loguru output to stderr at the requested verbosity."""
+    from loguru import logger
     logger.remove()
     level = "DEBUG" if verbose else "ERROR" if quiet else "INFO"
     logger.add(sys.stderr, level=level, format="<level>{level: <8}</level> | {message}")
@@ -601,6 +602,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         0 on success, 1 if any file failed or any path was missing,
         130 if interrupted by the user.
     """
+    import multiprocessing as mp
+    from loguru import logger
     args = build_parser().parse_args(argv)
     configure_logging(verbose=args.verbose, quiet=args.quiet)
     options = Options(dry_run=args.dry_run, backup=args.backup, want_diff=args.diff, fallback_encoding=args.fallback_encoding)

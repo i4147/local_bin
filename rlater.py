@@ -28,7 +28,6 @@ Run `rlater COMMAND -h` for details.
 from __future__ import annotations
 import argparse
 import codecs
-from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -41,14 +40,9 @@ import re
 import shlex
 import shutil
 import sqlite3
-import subprocess
 import sys
 import textwrap
 from typing import TYPE_CHECKING, Final, NoReturn
-from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
-from urllib.request import Request, urlopen
-import webbrowser
 import zlib
 
 from dh import atomic_write
@@ -138,6 +132,7 @@ def terminal_width(requested: int | None) -> int:
 def page(text: str, enabled: bool) -> None:
     """Send *text* through a pager when stdout is a terminal."""
 
+    import subprocess
     if not text.endswith("\n"):
         text += "\n"
     if not enabled or not sys.stdout.isatty():
@@ -177,6 +172,7 @@ URL_RE: Final = re.compile(r"""https?://[^\s<>"'`]+""", re.IGNORECASE)
 
 def normalize_url(raw: str) -> str:
     """Canonicalise a URL: add scheme, lowercase host, drop fragment + trackers."""
+    from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
     raw = raw.strip()
     if not raw:
         msg = "empty URL"
@@ -272,6 +268,8 @@ def decode_html(raw: bytes, declared: str | None = None) -> str:
 
 
 def fetch(url: str, opts: FetchOptions) -> Page:
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, urlopen
     request = Request(url, headers={"User-Agent": opts.user_agent, "Accept": "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5,*/*;q=0.1", "Accept-Language": "en;q=0.9,*;q=0.5", "Accept-Encoding": "gzip, deflate"})
     try:
         with urlopen(request, timeout=opts.timeout) as resp:
@@ -641,6 +639,7 @@ class Renderer:
             self.walk(n)
 
     def link(self, n: Node) -> None:
+        from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
         href = n.attr("href").strip()
         inner = self.flat_text(n).replace("[", "(").replace("]", ")")
         if not inner:
@@ -712,6 +711,7 @@ def first_meta(meta: dict[str, str], *keys: str) -> str:
 
 
 def extract(page_text: str, url: str, final_url: str) -> Extracted:
+    from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
     builder = TreeBuilder()
     try:
         builder.feed(page_text)
@@ -770,6 +770,7 @@ def extract(page_text: str, url: str, final_url: str) -> Extracted:
 
 def extract_plain(text: str, url: str, final_url: str) -> Extracted:
     "Extract plain."
+    from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
     host = (urlsplit(final_url).hostname or "").removeprefix("www.")
     name = Path(urlsplit(final_url).path).name or host
     body = text.strip()
@@ -1161,6 +1162,7 @@ def fetch_options(args: argparse.Namespace) -> FetchOptions:
 
 def add_urls(lib: Library, urls: Sequence[str], *, tags: Sequence[str], star: bool, force: bool, opts: FetchOptions, html_override: str | None = None, title: str | None = None) -> tuple[list[int], int]:
     """Fetch + store each URL. Returns (article ids touched, failure count)."""
+    from concurrent.futures import ThreadPoolExecutor
     ids: list[int] = []
     failures = 0
     todo: list[tuple[str, int | None]] = []
@@ -1439,6 +1441,7 @@ def cmd_refetch(lib: Library, args: argparse.Namespace) -> int:
 
 def cmd_open(lib: Library, args: argparse.Namespace) -> int:
     """Run the open subcommand."""
+    import webbrowser
     rows = lib.get(parse_ids(args.ids))
     for row in rows:
         if not webbrowser.open(row["url"]):

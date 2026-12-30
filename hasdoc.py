@@ -16,7 +16,6 @@ from fnmatch import translate
 from functools import partial
 import io
 import json
-import multiprocessing as mp
 import os
 from pathlib import Path
 import re
@@ -26,11 +25,7 @@ from typing import TYPE_CHECKING
 
 import libcst as cst
 from libcst.metadata import PositionProvider
-from loguru import logger
 from rich.console import Console
-from rich.panel import Panel
-from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
-from rich.table import Table
 from rich.text import Text
 
 
@@ -367,6 +362,8 @@ def scan_all(
 ) -> dict[Path, FileReport]:
     """Scan all."""
 
+    import multiprocessing as mp
+    from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
     results: dict[Path, FileReport] = {}
 
     if workers == 1 or len(files) == 1:
@@ -504,6 +501,8 @@ def _kind_badge(kind: FindingKind) -> Text:
 
 def render_rich_reports(reports: Sequence[FileReport], console: Console, show_special: bool, quiet: bool) -> None:
     """Render rich reports."""
+    from rich.panel import Panel
+    from rich.table import Table
     dirty_reports = [r for r in reports if r.errors or r.actionable_findings or (show_special and r.special_findings)]
 
     if not quiet:
@@ -581,6 +580,7 @@ def emit_json(reports: Sequence[FileReport], show_special: bool) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command-line interface."""
+    from loguru import logger
     args = parse_args(argv)
 
     logger.remove()

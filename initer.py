@@ -29,7 +29,6 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -803,6 +802,7 @@ def pascal_case(s: str) -> str:
 
 
 def get_git_config(key: str) -> str | None:
+    import subprocess
     if shutil.which("git") is None:
         return None
     try:
@@ -815,6 +815,7 @@ def get_git_config(key: str) -> str | None:
 
 
 def run_cmd(cmd: Sequence[str], cwd: Path | None = None) -> tuple[bool, str]:
+    import subprocess
     if shutil.which(cmd[0]) is None:
         return True, f"skipped (not found): {cmd[0]}"
     try:
@@ -975,6 +976,7 @@ def _maybe_format(spec: TemplateSpec, path: Path, quiet: bool) -> None:
 
 
 def _maybe_git(path: Path, quiet: bool) -> None:
+    import subprocess
     if shutil.which("git") is None:
         return
     d = path.resolve().parent
@@ -992,6 +994,7 @@ def _maybe_git(path: Path, quiet: bool) -> None:
 
 
 def _maybe_hook(hook: str, path: Path, quiet: bool) -> None:
+    import subprocess
     result = subprocess.run(hook, shell=True, cwd=path.resolve().parent, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         print(f"post-hook failed (exit {result.returncode}):\n{result.stderr}", file=sys.stderr)
@@ -1000,6 +1003,7 @@ def _maybe_hook(hook: str, path: Path, quiet: bool) -> None:
 
 
 def _open_path(path: Path, is_dir: bool) -> None:
+    import subprocess
     if is_dir:
         opener = shutil.which("open") or shutil.which("xdg-open") or shutil.which("explorer")
         target = path.resolve().parent

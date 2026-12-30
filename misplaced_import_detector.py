@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 import difflib
 from fnmatch import translate
@@ -18,8 +17,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import libcst as cst
 from rich.console import Console
-from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
-from rich.text import Text
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -271,6 +268,9 @@ def write_json_report(report: dict[str, Any], report_path: Path) -> bool:
 
 
 def main():
+    from concurrent.futures import ProcessPoolExecutor
+    from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
+    from rich.text import Text
     parser = argparse.ArgumentParser(
         description="Inspect and fix nested imports in Python files.",
         epilog=(

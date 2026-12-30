@@ -27,7 +27,6 @@ import sys
 import time
 from typing import Iterable
 
-from fontTools.ttLib import TTFont, TTLibError
 from fontTools.ttLib.woff2 import WOFF2FlavorData  # noqa: F401  (ensures woff2 support)
 
 
@@ -223,6 +222,7 @@ def gather_inputs(inputs: list[Path]) -> list[Path]:
 # --------------------------------------------------------------------------- #
 def convert_one(src: Path, out_ext: str, remove_original: bool) -> WorkerResult:
     """Convert a single font file. Never raises — returns WorkerResult."""
+    from fontTools.ttLib import TTFont, TTLibError
     t0 = time.perf_counter()
     src_size = src.stat().st_size
     dest = src.with_suffix(f".{out_ext}")

@@ -14,7 +14,6 @@ from fnmatch import translate
 import gzip
 import io
 import lzma
-from multiprocessing import Pool
 import os
 from pathlib import Path
 import re
@@ -401,6 +400,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     "Run the command-line interface."
+    from multiprocessing import Pool
     parser = _build_parser()
     args: argparse.Namespace = parser.parse_args()
     archives: list[Path]

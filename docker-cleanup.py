@@ -24,7 +24,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tomllib
 from typing import Any
 
 
@@ -146,6 +145,7 @@ def project_of(inspected: dict[str, Any]) -> str | None:
 
 
 def load_config() -> list[dict[str, str]]:
+    import tomllib
     if not CONFIG_PATH.exists():
         return []
     try:

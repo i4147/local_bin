@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import sys
 
-from loguru import logger
 from tree_sitter import Language, Node, Parser
 
 
@@ -282,6 +281,7 @@ class Formatter:
 
 def process_file(path: Path) -> None:
 
+    from loguru import logger
     try:
         source = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
@@ -324,6 +324,7 @@ def _squash(text: str) -> str:
 
 def main() -> None:
 
+    from loguru import logger
     parser = argparse.ArgumentParser(description="Format HTML/XML/SVG in-place with tree-sitter; one tag per line")
     parser.add_argument("paths", nargs="*", type=Path, help="Files or directories (default: current directory)")
     args = parser.parse_args()

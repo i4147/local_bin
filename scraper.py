@@ -13,12 +13,9 @@ import contextlib
 from datetime import UTC, datetime, timedelta
 from fnmatch import translate
 import hashlib
-import importlib.metadata as md
-import importlib.util
 from io import BytesIO
 import json
 import multiprocessing as mp
-from multiprocessing import Manager, Pool
 import os
 from pathlib import Path
 import random
@@ -29,17 +26,10 @@ import string
 import sys
 import time
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urldefrag, urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
 from bs4 import BeautifulSoup, Tag
 from dh import MAX_WORKERS, atomic_write
-from dotenv import load_dotenv
-from googleapiclient.discovery import build
-from googlesearch import search as gsearch
-from loguru import logger
-from packaging.version import Version
-from PIL import Image
 import requests
 
 
@@ -157,6 +147,7 @@ def cprint(msg: str, color: str | None = None) -> None:
 def get_installed_packages() -> dict[str, str]:
     "Return installed packages."
 
+    import importlib.metadata as md
     out: dict[str, str] = {}
     for d in md.distributions():
         try:
@@ -205,11 +196,13 @@ def write_lines(path: str | Path, items: Iterable[str]) -> None:
 
 def strip_fragment(url: str) -> str:
     "Strip fragment."
+    from urllib.parse import urldefrag, urljoin, urlparse
     return urldefrag(url)[0]
 
 
 def same_site(url_a: str, url_b: str) -> bool:
     """Return whether same site."""
+    from urllib.parse import urldefrag, urljoin, urlparse
     return urlparse(url_a).netloc.lower() == urlparse(url_b).netloc.lower()
 
 
@@ -223,6 +216,7 @@ def fmt_bytes(n: float) -> str:
 
 def build_robots(session: requests.Session, base_url: str) -> RobotFileParser | None:
     "Build robots."
+    from urllib.parse import urldefrag, urljoin, urlparse
     rp = RobotFileParser()
     robots_url = urljoin(base_url, "/robots.txt")
     rp.set_url(robots_url)
@@ -237,6 +231,8 @@ def build_robots(session: requests.Session, base_url: str) -> RobotFileParser | 
 
 def _latest_from_mirror(pkg: str, mirror: str, timeout: float) -> str | None:
 
+    from urllib.parse import urldefrag, urljoin, urlparse
+    from packaging.version import Version
     url = urljoin(mirror, pkg)
     try:
         body = requests.get(url, timeout=timeout).text
@@ -257,6 +253,7 @@ def _latest_from_mirror(pkg: str, mirror: str, timeout: float) -> str | None:
 def cmd_pkg_updates(args: argparse.Namespace) -> int:
     """Run the pkg updates subcommand."""
 
+    from packaging.version import Version
     start = time.time()
     installed = get_installed_packages()
     cprint(f"Found {len(installed)} installed packages.", color="blue")
@@ -318,6 +315,8 @@ def cmd_pkg_updates(args: argparse.Namespace) -> int:
 def cmd_import_check(args: argparse.Namespace) -> int:
     """Run the import check subcommand."""
 
+    import importlib.util
+    from loguru import logger
     logger.remove()
     logger.add(
         args.log,
@@ -434,6 +433,7 @@ _COC_HTML_HEAD: str = """<!DOCTYPE html>
 
 
 def _scrape_th18_from_site(url: str, timeout: float, keywords: list[str]) -> list[dict]:
+    from urllib.parse import urldefrag, urljoin, urlparse
     found: list[dict] = []
     try:
         r = http_get(
@@ -590,6 +590,8 @@ def _write_coc_youtube_report(channel_name: str, videos: list[dict], out_dir: Pa
 def cmd_coc_youtube(args: argparse.Namespace) -> int:
     """Run the coc youtube subcommand."""
 
+    from dotenv import load_dotenv
+    from googleapiclient.discovery import build
     with contextlib.suppress(Exception):
         load_dotenv()
     api_key = args.api_key or os.getenv("YOUTUBE_API_KEY")
@@ -660,6 +662,7 @@ def _wanted_movie(
 
 
 def _movie_basic(args: argparse.Namespace) -> int:
+    from urllib.parse import urldefrag, urljoin, urlparse
     base = args.url or "https://dls2.aparatchi-dlcenter.top/DonyayeSerial/"
     movies_file = Path(args.movies_file)
     state_file = Path(args.state_file)
@@ -741,6 +744,7 @@ def _movie_basic(args: argparse.Namespace) -> int:
 
 
 def _movie_simple(args: argparse.Namespace) -> int:
+    from urllib.parse import urldefrag, urljoin, urlparse
     base = args.url or "https://dls2.aparatchi-dlcenter.top/DonyayeSerial/"
     movies_file = Path(args.movies_file)
     max_mb = args.size
@@ -823,6 +827,8 @@ def _sigint(_sig, _frame) -> None:
 
 def _parallel_worker(url: str, max_mb: float) -> tuple:
 
+    from urllib.parse import urldefrag, urljoin, urlparse
+    from loguru import logger
     matches: list[dict] = []
     subdirs: list[str] = []
     try:
@@ -862,6 +868,7 @@ def _parallel_worker(url: str, max_mb: float) -> tuple:
 
 def _movie_parallel(args: argparse.Namespace) -> int:
 
+    from multiprocessing import Manager, Pool
     global _STOP
     _STOP = False
     signal.signal(signal.SIGINT, _sigint)
@@ -946,6 +953,7 @@ def cmd_movie_crawl(args: argparse.Namespace) -> int:
 
 
 def _img_urls_from_soup(soup: BeautifulSoup, base: str) -> set[str]:
+    from urllib.parse import urldefrag, urljoin, urlparse
     out: set[str] = set()
     for img in soup.find_all("img"):
         for attr in ("src", "data-src", "data-lazy-src", "data-original", "data-image"):
@@ -966,6 +974,7 @@ def _img_urls_from_soup(soup: BeautifulSoup, base: str) -> set[str]:
 
 
 def _same_host_links(soup: BeautifulSoup, base: str, host: str) -> set[str]:
+    from urllib.parse import urldefrag, urljoin, urlparse
     out: set[str] = set()
     for a in soup.find_all("a", href=True):
         full = strip_fragment(urljoin(base, a["href"]))
@@ -976,6 +985,7 @@ def _same_host_links(soup: BeautifulSoup, base: str, host: str) -> set[str]:
 
 def _check_image_size(url: str, min_w: int, min_h: int) -> tuple[str, int, int] | None:
 
+    from PIL import Image
     try:
         r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0", "Accept": "image/*"})
         r.raise_for_status()
@@ -991,6 +1001,7 @@ def _check_image_size(url: str, min_w: int, min_h: int) -> tuple[str, int, int] 
 
 
 def _download_image(item: Any) -> str | None:
+    from urllib.parse import urldefrag, urljoin, urlparse
     url, _, _ = item
     out_dir = Path("images")
     out_dir.mkdir(exist_ok=True)
@@ -1012,6 +1023,7 @@ def _download_image(item: Any) -> str | None:
 def _hunt_images(
     start_url: str, max_pages: int, min_w: int, min_h: int, print_urls: bool, download: bool, urls_file: Path
 ) -> None:
+    from urllib.parse import urldefrag, urljoin, urlparse
     start_url = strip_fragment(start_url)
     host = urlparse(start_url).netloc
     session = make_session()
@@ -1072,6 +1084,7 @@ def cmd_image_hunt(args: argparse.Namespace) -> int:
 
 def cmd_image_save(args: argparse.Namespace) -> int:
     """Run the image save subcommand."""
+    from urllib.parse import urldefrag, urljoin, urlparse
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -1100,6 +1113,7 @@ def cmd_image_save(args: argparse.Namespace) -> int:
 def _crawl_site(
     start_url: str, *, mode: str, ext: str, keyword: str, max_pages: int, delay: float, timeout: float
 ) -> list[str]:
+    from urllib.parse import urldefrag, urljoin, urlparse
     if not start_url.startswith(("http://", "https://")):
         start_url = "https://" + start_url
     host = urlparse(start_url).netloc.lower().split(":")[0]
@@ -1260,6 +1274,7 @@ def cmd_video_info(args: argparse.Namespace) -> int:
 def cmd_google_search(args: argparse.Namespace) -> int:
     """Run the google search subcommand."""
 
+    from googlesearch import search as gsearch
     for result in gsearch(args.query, num_results=args.num_results):
         print(result)
     return 0
@@ -1279,6 +1294,7 @@ _WEBSIZE_TAGS: dict[str, list[str]] = {
 
 
 def _expand_srcset(base: str, value: str) -> list[str]:
+    from urllib.parse import urldefrag, urljoin, urlparse
     out = []
     for item in value.split(","):
         url = item.strip().split(" ")[0]
@@ -1302,6 +1318,7 @@ def _head_size(session: requests.Session, url: str) -> tuple[int, str] | None:
 
 def cmd_web_size(args: argparse.Namespace) -> int:
     """Run the web size subcommand."""
+    from urllib.parse import urldefrag, urljoin, urlparse
     session = make_session({"User-Agent": args.user_agent})
     start = args.url
     host = urlparse(start).netloc

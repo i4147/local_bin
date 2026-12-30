@@ -19,14 +19,12 @@ import re
 import shlex
 import shutil
 import stat
-import subprocess
 import sys
 import tarfile
 import termios
 import time
 from typing import TYPE_CHECKING, Any, Literal
 import unicodedata
-import zipfile
 
 from dh import atomic_write
 from loguru import logger
@@ -568,6 +566,7 @@ def scan_local_directory(panel: PanelState) -> tuple[list[FileEntry], str | None
 def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
     """Scan vfs directory."""
 
+    import zipfile
     vfs = panel.vfs
     assert vfs is not None
     entries: list[FileEntry] = [FileEntry(name="..", path=vfs.archive_path, kind=FileKind.PARENT, is_dir_like=True)]
@@ -688,6 +687,7 @@ def scan_vfs_directory(panel: PanelState) -> tuple[list[FileEntry], str | None]:
 def read_vfs_bytes(vfs: VfsLocation, member_name: str, max_bytes: int | None = None) -> bytes:
     """Read vfs bytes."""
 
+    import zipfile
     if vfs.archive_kind == "zip":
         with zipfile.ZipFile(vfs.archive_path, "r") as zf, zf.open(member_name, "r") as fp:
             return fp.read(max_bytes) if max_bytes is not None else fp.read()
@@ -706,6 +706,7 @@ def read_vfs_bytes(vfs: VfsLocation, member_name: str, max_bytes: int | None = N
 def extract_vfs_member(vfs: VfsLocation, entry: FileEntry, dest_dir: Path) -> None:
     """Extract vfs member."""
 
+    import zipfile
     if entry.vfs_member is None:
         return
     if vfs.archive_kind == "zip":
@@ -2442,6 +2443,7 @@ class MidnightCommander:
     def run_shell_command(self, cmd: str, pause: bool = True) -> None:
         """Run shell command."""
 
+        import subprocess
         stripped = cmd.strip()
         if not stripped:
             return
@@ -2473,6 +2475,7 @@ class MidnightCommander:
     def open_subshell(self) -> None:
         """Open subshell."""
 
+        import subprocess
         if self.config.nosubshell:
             lines = self.last_command_output.splitlines() if self.last_command_output else ["Subshell disabled (-u)."]
             modal_message(self.canvas, "Command Output", lines)

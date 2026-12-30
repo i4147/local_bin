@@ -27,7 +27,6 @@ means *unknown* and is confirmed against the live PyPI API unless
 
 from __future__ import annotations
 import argparse
-import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from enum import Enum
@@ -43,9 +42,6 @@ from typing import TYPE_CHECKING, Any, Self
 
 import httpx
 from loguru import logger
-from rapidfuzz import process
-from rapidfuzz.distance import Levenshtein
-from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
 
 
 if TYPE_CHECKING:
@@ -303,6 +299,8 @@ def _length_filtered(query: str, names: Sequence[str], distance: int, buckets: d
 
 def find_similar(query: str, names_list: Sequence[str], names_set: set[str], config: SimilarityConfig, *, origin: str = "local index (piwheels)", limit: int = 50, length_buckets: dict[int, list[str]] | None = None) -> list[Match]:
     """Find similar."""
+    from rapidfuzz import process
+    from rapidfuzz.distance import Levenshtein
     found: dict[str, Match] = {}
 
     def add(candidate: str) -> None:
@@ -335,6 +333,8 @@ def find_similar(query: str, names_list: Sequence[str], names_set: set[str], con
 
 def is_too_similar(candidate: str, names_list: Sequence[str], names_set: set[str], config: SimilarityConfig, *, length_buckets: dict[int, list[str]] | None = None) -> bool:
     """Return whether too similar."""
+    from rapidfuzz import process
+    from rapidfuzz.distance import Levenshtein
     if candidate in names_set:
         return True
     for affix in config.affixes:
@@ -420,6 +420,7 @@ class PyPIClient:
 
     def __init__(self, *, timeout: float = 10.0, concurrency: int = 10, transport: httpx.AsyncBaseTransport | None = None, base_url: str = PYPI_BASE_URL, max_retries: int = 3, backoff_multiplier: float = 1.0, cache_size: int = 4096) -> None:
         """Initialize the instance state from the supplied arguments."""
+        import asyncio
         self._client = httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}, transport=transport, base_url=base_url, follow_redirects=True)
         self._semaphore = asyncio.Semaphore(concurrency)
         self._max_retries = max_retries
@@ -450,6 +451,8 @@ class PyPIClient:
         return info
 
     async def probe_variants(self, name: str, config: SimilarityConfig) -> list[Match]:
+        import asyncio
+        from rapidfuzz.distance import Levenshtein
         variants = generate_variants(name, config)
 
         async def probe(variant: str) -> Match | None:
@@ -463,6 +466,7 @@ class PyPIClient:
         return sorted((r for r in results if r is not None), key=lambda m: (m.distance, m.normalized))
 
     async def _get_with_retry(self, normalized_name: str) -> ProjectInfo | None:
+        from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
         async for attempt in AsyncRetrying(stop=stop_after_attempt(self._max_retries), wait=wait_exponential(multiplier=self._backoff_multiplier, min=self._backoff_multiplier, max=8 * self._backoff_multiplier), retry=retry_if_exception(_is_retryable), reraise=True):
             with attempt:
                 return await self._get_once(normalized_name)
@@ -783,6 +787,7 @@ def generate_candidates(name: str) -> list[tuple[str, str]]:
 
 def score_candidate(original: str, candidate: str, strategy: str) -> float:
     """Score candidate."""
+    from rapidfuzz.distance import Levenshtein
     distance = Levenshtein.distance(original, candidate)
     rank = STRATEGY_RANK.get(strategy, 5)
     score = 1.0 - 0.08 * distance - 0.04 * rank - 0.005 * len(candidate)
@@ -796,6 +801,7 @@ async def recommend(name: str, *, index: LocalIndex | None, client: PyPIClient |
     (404 + variant probe) whenever a client is supplied. Without a client the
     result is only verified against the (incomplete) local snapshot.
     """
+    from rapidfuzz.distance import Levenshtein
     survivors: list[tuple[str, str]] = []
     for candidate, strategy in generate_candidates(name):
         if (index is not None and index.available and is_too_similar(candidate, index.names_list, index.names_set, sim_config, length_buckets=index.length_buckets)):
@@ -960,6 +966,7 @@ def _emit_error(query: str, message: str, as_json: bool) -> None:
 
 def cmd_check(args: argparse.Namespace) -> int:
     """Run the check subcommand."""
+    import asyncio
     name: str = args.name
     as_json: bool = args.json
     try:

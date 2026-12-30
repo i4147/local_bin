@@ -19,7 +19,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import tomllib
 from typing import Any, Iterator
 import urllib.error
 import urllib.request
@@ -201,6 +200,7 @@ def add(
 
 
 def parse_file(filename: str) -> tuple[str, Any]:
+    import tomllib
     path = Path(filename)
     try:
         raw = path.read_text(encoding="utf-8")

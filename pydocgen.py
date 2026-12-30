@@ -9,10 +9,7 @@ libcst.
 from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
-import importlib
-import inspect
 from itertools import count
-from multiprocessing import get_context
 import os
 from pathlib import Path
 import sys
@@ -312,6 +309,8 @@ def process_file_task(task: FileTask) -> bool:
 
 def process_module_task(task: ModuleTask) -> bool:
     "Process module task."
+    import importlib
+    import inspect
     module_name, out_dir_str = task
     print(f"processing module {module_name}")
     try:
@@ -346,6 +345,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     "Run the command-line interface."
+    from multiprocessing import get_context
     args = build_parser().parse_args(argv)
     cwd = Path.cwd()
     out_dir = (Path(args.out) if args.out else Path(f"{cwd.name}_doc")).resolve()

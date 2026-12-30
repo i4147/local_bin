@@ -1,7 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/env python
 from __future__ import annotations
 import argparse
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -15,7 +14,6 @@ import time
 
 from dh import SKIP_DIRS
 import libcst as cst
-from loguru import logger
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -59,6 +57,7 @@ class StripCache:
         self._load()
 
     def _load(self) -> None:
+        from loguru import logger
         if not self.cache_path.is_file():
             return
         try:
@@ -244,6 +243,7 @@ def _process_single_file(path_str: str, dry_run: bool, cached_src_sha: str | Non
 
 
 def _iter_python_files(targets: list[Path], skip_dirs: set[str]) -> list[str]:
+    from loguru import logger
     files: list[str] = []
     seen: set[str] = set()
 
@@ -284,6 +284,8 @@ def _create_progress() -> Progress:
 
 
 def main() -> int:
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from loguru import logger
     parser = argparse.ArgumentParser(description="Strip Python type annotations fast with cache & resume.")
     parser.add_argument(
         "paths",

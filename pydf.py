@@ -16,7 +16,6 @@ import os
 from pathlib import Path
 import re
 import struct
-import subprocess
 import sys
 import termios
 from typing import Any
@@ -102,6 +101,7 @@ def get_terminal_width_termios() -> int | None:
 def get_terminal_width_resize() -> int | None:
     """Return terminal width resize."""
 
+    import subprocess
     status, output = subprocess.getstatusoutput("resize")
     if status != 0:
         return None
@@ -236,6 +236,7 @@ def makecolour(clist: str | list[str]) -> str:
 def get_all_mountpoints(mountfile: str | list[str]) -> dict[str, tuple[str, str, list[str]]]:
     """Return all mountpoints."""
 
+    import subprocess
     dummy_result = {"/": ("/", "", [])}
     f = None
     if isinstance(mountfile, str):

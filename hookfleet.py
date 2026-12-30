@@ -27,9 +27,7 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
-import tomllib
 from typing import Any
 import urllib.error
 import urllib.request
@@ -198,6 +196,7 @@ def load_baseline(value: str | None, cwd: Path) -> tuple[Any, str]:
 
 def load_policy(root: Path) -> dict[str, Any]:
 
+    import tomllib
     path = root / "hookfleet.toml"
     if not path.is_file():
         return {}
@@ -419,6 +418,7 @@ def write_config(path: Path, document: dict[str, Any]) -> None:
 def verify_tag(remote: str, rev: str) -> tuple[bool, str]:
     """Check that the requested revision exists as a remote Git tag."""
 
+    import subprocess
     command = ["git", "ls-remote", "--exit-code", "--tags", remote, f"refs/tags/{rev}", f"refs/tags/{rev}^{{}}"]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
@@ -447,6 +447,7 @@ def pin_config(document: dict[str, Any], hook_id: str, rev: str) -> int:
 def run_precommit(path: Path, autoupdate: bool) -> list[str]:
     """Run post-write maintenance; return human-readable problems or skip notes."""
 
+    import subprocess
     executable = shutil.which("pre-commit")
     if executable is None:
         return ["pre-commit not found; autoupdate/install-hooks skipped"]

@@ -26,13 +26,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 from typing import TYPE_CHECKING, Annotated, Any
 
 from loguru import logger
 from rich.console import Console
-from rich.table import Table
-from rich.text import Text
 import typer
 
 
@@ -119,6 +116,7 @@ def is_shallow(repo: Path) -> bool:
 
 
 def _patch_id_pipeline(repo: Path, producer_args: Sequence[str], stdin_lines: Iterable[str] | None = None) -> list[tuple[str, str]]:
+    import tempfile
     logger.debug("$ git {} | git patch-id --stable", " ".join(producer_args))
     env = _git_env()
     with tempfile.TemporaryFile() as stdin_file, tempfile.TemporaryFile() as producer_err:
@@ -814,6 +812,7 @@ _MERGED_CELL: dict[Classification, tuple[str, str]] = {Classification.MERGED: ("
 
 
 def _say(console: Console, message: str, style: str = "") -> None:
+    from rich.text import Text
     console.print(Text(message, style=style), soft_wrap=True)
 
 
@@ -824,6 +823,8 @@ def _notes(report: BranchReport) -> str:
 
 
 def render_scan_table(result: ScanResult, console: Console) -> None:
+    from rich.table import Table
+    from rich.text import Text
     if not result.reports:
         _say(console, f"No branches to examine (mainline: {result.mainline}).")
         return
@@ -848,6 +849,8 @@ def render_scan_table(result: ScanResult, console: Console) -> None:
 
 
 def render_delete_plan(candidates: Sequence[BranchReport], kept: int, console: Console) -> None:
+    from rich.table import Table
+    from rich.text import Text
     _say(console, f"Dry run - nothing was deleted. Would delete {_plural(len(candidates), 'branch')}:")
     table = Table(show_header=False, box=None, pad_edge=False)
     table.add_column("Branch", overflow="fold")

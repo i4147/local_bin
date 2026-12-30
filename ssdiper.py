@@ -11,7 +11,6 @@ import shutil
 import sys
 import time
 
-import ssdeep as _pkg
 
 
 # ---------------------------------------------------------------------------
@@ -50,6 +49,7 @@ class _Ssdeep:
     """Uniform interface around ssdeep.hash()/compare() semantics."""
 
     def __init__(self):
+        import ssdeep as _pkg
         try:
             self._pkg = _pkg
             self._mode = "package"

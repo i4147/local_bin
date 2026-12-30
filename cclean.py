@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import ast
 import bz2
-from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import dataclass, field
 import difflib
@@ -27,11 +26,8 @@ from pathlib import PurePosixPath
 import re
 import stat
 import sys
-import tarfile
-import tempfile
 import tokenize
 from typing import Any, Iterable, Optional, Sequence
-import zipfile
 
 
 __version__: str = "1.0.0"
@@ -196,6 +192,7 @@ def encode_source(text: str, encoding: str, newline: str) -> bytes:
 
 def write_source_file(path: str, text: str, encoding: str, newline: str) -> None:
     """Write `text` to `path` atomically, preserving mode and following symlinks."""
+    import tempfile
     real = os.path.realpath(path)
     st = os.stat(real)
     data = encode_source(text, encoding, newline)
@@ -602,6 +599,8 @@ def _process_member(raw: bytes, name: str, display: str, cfg: Config, reports: l
 
 
 def process_archive(path: str, display: str, cfg: Config) -> list[FileReport]:
+    import tarfile
+    import zipfile
     reports: list[FileReport] = []
     kind = _archive_kind(path)
     try:
@@ -871,6 +870,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    from concurrent.futures import ThreadPoolExecutor
     parser = build_parser()
     args = parser.parse_args(argv)
 

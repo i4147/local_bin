@@ -54,7 +54,6 @@ import zlib
 
 from dh import atomic_write
 from loguru import logger
-from PIL import Image, ImageDraw, ImageFont
 
 
 if TYPE_CHECKING:
@@ -1686,6 +1685,7 @@ def _font_candidates(bold: bool) -> list[str]:
 def _find_pil_font(px: int, bold: bool = False) -> Any:
     """Locate a truetype font, falling back to Pillow's default font."""
 
+    from PIL import Image, ImageDraw, ImageFont
     seen: set[str] = set()
     for cand in _font_candidates(bold):
         if not cand or cand in seen:
@@ -1747,6 +1747,7 @@ def canvas_to_png(
 ) -> bytes:
     """Rasterize a :class:`Canvas` to PNG bytes using Pillow."""
 
+    from PIL import Image, ImageDraw, ImageFont
     try:
         pass
     except ImportError as exc:  # pragma: no cover - depends on environment

@@ -7,7 +7,6 @@ import difflib
 import fnmatch
 import io
 import json
-from multiprocessing import Pool
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +16,6 @@ from typing import Any, Iterable, Iterator, Sequence
 
 import libcst as cst
 from libcst import CSTTransformer, CSTVisitor, RemovalSentinel
-from libcst.helpers import get_full_name_for_node
 from libcst.metadata import (
     ExpressionContext,
     ExpressionContextProvider,
@@ -25,7 +23,6 @@ from libcst.metadata import (
     ParentNodeProvider,
     PositionProvider,
 )
-from loguru import logger
 
 
 PROG: str = "cleanimports"
@@ -146,6 +143,7 @@ class _ImportInfo:
 
 def _import_alias_bound_name(alias: Any):
 
+    from libcst.helpers import get_full_name_for_node
     asname = alias.asname
     if asname is not None and isinstance(asname.name, cst.Name):
         return asname.name.value
@@ -534,6 +532,7 @@ def _load_cache(path: Path):
 
 def _save_cache(path: Path, entries: list[Any]) -> None:
 
+    from loguru import logger
     payload = {"version": CACHE_VERSION, "entries": entries}
     try:
         tmp = path.with_name(path.name + ".tmp")
@@ -607,6 +606,7 @@ def _apply_write(path: Path, new_source: str, encoding: str, backup: Any) -> Non
 
 def _do_undo(paths: list[Path], excludes: Any, style: Any) -> int:
 
+    from loguru import logger
     count = 0
     for root in paths:
         if not root.exists():
@@ -652,6 +652,7 @@ def _make_diff(display: str, old: str, new: str, style: Any) -> str:
 
 def _print_result(result: Any, args: list[Any], style: Any, stats: Any) -> None:
 
+    from loguru import logger
     stats.scanned += 1
     if result.from_cache:
         stats.cached += 1
@@ -757,6 +758,8 @@ def _build_parser():
 
 def main(argv: list[str] | None = None):
 
+    from multiprocessing import Pool
+    from loguru import logger
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.dry_run and (args.write or args.undo or args.check):

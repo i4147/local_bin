@@ -7,13 +7,11 @@ from difflib import unified_diff
 import errno
 import gc
 import io
-import multiprocessing as mp
 import os
 import re
 import signal
 import stat
 import sys
-import tempfile
 import textwrap
 import time
 import token
@@ -293,6 +291,7 @@ def signature(s: os.stat_result) -> tuple[int, ...]:
 
 def replace_file(path: str, data: bytes, before: os.stat_result) -> None:
 
+    import tempfile
     if before.st_nlink > 1:
         msg = "Refusing to break hard links; edit this file separately"
         raise OSError(msg)
@@ -403,6 +402,7 @@ def row(done: int, total: int, result: Result, width: int) -> None:
 
 def results(workers: int) -> Iterator[Result]:
 
+    import multiprocessing as mp
     total = len(TARGETS)
     count = min(total, workers)
     if total < 4 or count < 2 or "fork" not in mp.get_all_start_methods():

@@ -2,7 +2,6 @@
 from __future__ import annotations
 import argparse
 import builtins
-from concurrent.futures import ProcessPoolExecutor, as_completed
 import contextlib
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -20,10 +19,6 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable, TypedDict, cast
 
 from dh import SKIP_DIRS
 import libcst as cst
-from libcst.codemod import CodemodContext
-from libcst.codemod.visitors import AddImportsVisitor
-from libcst.helpers import filter_node_fields
-from loguru import logger
 
 
 if TYPE_CHECKING:
@@ -2063,6 +2058,8 @@ class _AnnotateTransformer(cst.CSTTransformer):
 
 def _apply_needed_imports(tree: cst.Module, *, typing_names: Iterable[Any], need_re: Any, need_path: Path, need_future: Any):
 
+    from libcst.codemod import CodemodContext
+    from libcst.codemod.visitors import AddImportsVisitor
     defined = names_defined_in(tree)
     missing_typing = sorted(n for n in typing_names if n and n not in defined)
     add_path = need_path and "Path" not in defined
@@ -2318,6 +2315,7 @@ class ResumeCache:
             return len(self.entries)
 
     def flush(self, *, force: bool = False) -> None:
+        from loguru import logger
         with self._lock:
             if not self._dirty and not force:
                 return
@@ -2370,6 +2368,7 @@ class _AnnotationStripper(cst.CSTTransformer):
 
 
 def _cst_structure(node: cst.CSTNode) -> cst.CSTNode:
+    from libcst.helpers import filter_node_fields
     if isinstance(node, cst.CSTNode):
         fields = filter_node_fields(node, show_defaults=False, show_syntax=False, show_whitespace=False)
         return (type(node).__name__, tuple((f.name, _cst_structure(cast("object", getattr(node, f.name)))) for f in fields))
@@ -2564,6 +2563,7 @@ class _Interrupt:
 
 def _install_sigint_handler(interrupt: Any, cache: dict[str, Any]) -> None:
 
+    from loguru import logger
     def handler(signum: int, frame: Any) -> None:
         if interrupt.requested:
             logger.warning("Second interrupt — forcing exit.")
@@ -2608,6 +2608,7 @@ def _process_single(path: Path, opts: Any, cache: dict[str, Any]):
 
 
 def _log_result(result: dict[str, Any], *, verbose: bool) -> None:
+    from loguru import logger
     status = result["status"]
     file = result["file"]
     if status in ERROR_STATUSES:
@@ -2663,6 +2664,8 @@ def _collect_python_files(paths: list[Path]):
 
 
 def _run_batch(files: list[Path], opts: dict[str, Any], cache: dict[str, Any], interrupt: Any, *, verbose: bool):
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from loguru import logger
     results = []
     jobs = int(opts.get("jobs", DEFAULT_JOBS))
     if jobs <= 1 or len(files) <= 1:
@@ -2719,6 +2722,7 @@ def _run_batch(files: list[Path], opts: dict[str, Any], cache: dict[str, Any], i
 
 
 def _summarize(results: list[Any], *, check: bool) -> int:
+    from loguru import logger
     by_status = {}
     for r in results:
         by_status[r["status"]] = by_status.get(r["status"], 0) + 1
@@ -2731,6 +2735,7 @@ def _summarize(results: list[Any], *, check: bool) -> int:
 
 
 def main(argv: list[str] | None = None):
+    from loguru import logger
     parser = argparse.ArgumentParser(prog="annot", description="Infer and insert type annotations into Python files.")
     parser.add_argument("paths", nargs="*", type=Path, default=[Path()], help="Files or directories to process (default: '.').")
     parser.add_argument("--jobs", "-j", type=int, default=DEFAULT_JOBS, help=f"Parallel worker count (default {DEFAULT_JOBS}).")

@@ -23,13 +23,11 @@ import importlib
 import importlib.util
 import io
 import json
-import multiprocessing
 import os
 from pathlib import Path
 import random
 import re
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -37,18 +35,8 @@ import tokenize
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 from dh import MAX_WORKERS, atomic_write
-from joblib import Parallel, delayed
 from loguru import logger
-from pathspec.gitignore import GitIgnoreSpec
-from rich.console import (
-    Console,
-    Console as RichConsole,
-)
-from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
-from rich.table import Table
-from send2trash import send2trash
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
-from watchdog.observers import Observer
 
 
 if TYPE_CHECKING:
@@ -506,6 +494,7 @@ class _SimpleGitignore:
 class _PathMatcher:
     def __init__(self, patterns: Sequence[str], gitignore_style: bool) -> None:
         "Initialize the instance state from the supplied arguments."
+        from pathspec.gitignore import GitIgnoreSpec
         cleaned = [p for p in patterns if p.strip() and not p.strip().startswith("#")]
         self._simple: _SimpleGitignore | None = None
         self._spec: Any = None
@@ -992,6 +981,7 @@ def _run_mp_pool(
     paths: Sequence[str], cfg: WorkerConfig, workers: int, operation: str, on_complete: Callable[[], None] | None
 ) -> list[WorkerResult]:
 
+    import multiprocessing
     results: list[WorkerResult] = []
     pool = multiprocessing.Pool(processes=workers)
     worker = functools.partial(process_file, cfg=cfg)
@@ -1041,6 +1031,7 @@ def _run_mp_pool(
 def _run_joblib(
     paths: Sequence[str], cfg: WorkerConfig, workers: int, on_complete: Callable[[], None] | None
 ) -> list[WorkerResult]:
+    from joblib import Parallel, delayed
     try:
         pass
     except ImportError as error:
@@ -1080,6 +1071,11 @@ def process_files(
     method: str = "cf.ProcessPoolExecutor",
 ) -> tuple[list[WorkerResult], int]:
     "Process files."
+    from rich.console import (
+        Console,
+        Console as RichConsole,
+    )
+    from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
     pending: list[FileEntry] = []
     results: list[WorkerResult] = []
     cache_hits = 0
@@ -1982,6 +1978,7 @@ def _filter_baseline(groups: list[DuplicateGroup], baseline: set[tuple[str, ...]
 
 
 def _changed_since_paths(roots: Sequence[Path], ref: str) -> set[str] | None:
+    import subprocess
     changed: set[str] = set()
     repositories = 0
     commands = (
@@ -2139,6 +2136,11 @@ def _print_groups_plain(groups: Sequence[DuplicateGroup]) -> None:
 
 
 def _print_groups_rich(groups: Sequence[DuplicateGroup]) -> bool:
+    from rich.console import (
+        Console,
+        Console as RichConsole,
+    )
+    from rich.table import Table
     try:
         pass
     except ImportError:
@@ -2427,6 +2429,7 @@ def _quarantine_target(directory: Path, path: Path) -> Path:
 
 
 def _delete_one(path: Path, entry: FileEntry | None, args: argparse.Namespace, record: dict[str, Any]) -> str | None:
+    from send2trash import send2trash
     guard_error = _guard_unchanged(path, entry)
     if guard_error is not None:
         record["error"] = guard_error
@@ -2784,6 +2787,7 @@ def _emit_outcome(outcome: ScanOutcome, args: argparse.Namespace) -> None:
 
 
 def _watch(args: argparse.Namespace) -> int:
+    from watchdog.observers import Observer
     try:
         pass
     except ImportError:

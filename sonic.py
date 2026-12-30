@@ -25,7 +25,6 @@ import random
 import re
 import shutil
 import sys
-import tempfile
 import time
 from typing import Any, TextIO
 
@@ -498,6 +497,7 @@ class LineSorter(LineProcessor):
         self, lines: Iterable[str], *, chunk_size: int, reverse: bool, key: Callable[[str], Any], encoding: str
     ) -> list[Path]:
         "Create sorted chunks."
+        import tempfile
         self.log(f"External sort enabled (chunk size: {chunk_size:,} lines)")
         temp_dir = Path(tempfile.gettempdir())
         temp_files: list[Path] = []
@@ -738,6 +738,7 @@ class OutputWriter(LineProcessor):
         source_for_meta: Path | None = None,
         is_binary_stdout: bool = False,
     ) -> tuple[int, int]:
+        import tempfile
         if self.dry_run:
             size = 0
             count = 0

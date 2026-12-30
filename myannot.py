@@ -17,17 +17,7 @@ from typing import TYPE_CHECKING, Annotated, Optional, TypeVar
 
 from codeutils import Annotator
 from dh import atomic_write
-from loguru import logger
 from rich.console import Console
-from rich.progress import (
-    BarColumn,
-    MofNCompleteColumn,
-    Progress,
-    SpinnerColumn,
-    TaskProgressColumn,
-    TextColumn,
-    TimeElapsedColumn,
-)
 import typer
 
 
@@ -135,6 +125,7 @@ app = typer.Typer(
 
 
 def setup_logging(verbose: bool = False) -> None:
+    from loguru import logger
     logger.remove()
     level: Literal["DEBUG", "INFO"] = "DEBUG" if verbose else "INFO"
     logger.add(sink=lambda msg: console.print(msg, end=""), level=level, colorize=True)
@@ -159,6 +150,16 @@ def parallel_runner(
     use_threads: bool = False,
     max_in_flight: int | None = None,
 ) -> Iterator[T]:
+    from loguru import logger
+    from rich.progress import (
+        BarColumn,
+        MofNCompleteColumn,
+        Progress,
+        SpinnerColumn,
+        TaskProgressColumn,
+        TextColumn,
+        TimeElapsedColumn,
+    )
     workers: int = max_workers or os.cpu_count() or 4
     buffer_limit: int = max(1, max_in_flight if max_in_flight is not None else workers * 2)
     executor_cls = ThreadPoolExecutor if use_threads else ProcessPoolExecutor
@@ -213,6 +214,7 @@ def parallel_runner(
 
 
 def process_file(path: Path) -> Path:
+    from loguru import logger
     logger.debug(f"Processing {path}")
     code: str = path.read_text(encoding="utf-8")
     new_code = Annotator(silent=True).run(code)
@@ -236,6 +238,7 @@ def run(
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
 ) -> None:
     """Walk target files and process them in parallel."""
+    from loguru import logger
     setup_logging(verbose)
     if not targets:
         targets = [Path()]

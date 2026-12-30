@@ -7,32 +7,20 @@ import html
 import json as j
 import os
 from pathlib import Path
-from pprint import pprint
 import re
 import sys
-import tempfile
 import time
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urljoin
 import urllib.request
 import urllib.robotparser
-import webbrowser
 
 import diskcache
 import extruct
-from extruct.w3cmicrodata import MicrodataExtractor
 import just
 import justext
-import langdetect
 from loguru import logger
-import lxml.html
-from lxml.html import fromstring
-from metadate import parse_date
-from pyxdameraulevenshtein import damerau_levenshtein_distance
 import requests
 from requests_viewer import view_html, view_tree
-from tldextract import tldextract
-import ujson as json
 
 
 if TYPE_CHECKING:
@@ -90,6 +78,7 @@ def get_full_text(tree: Any) -> str:
 def extract_domain(url: str) -> tuple[str, str]:
     "Extract domain."
 
+    from tldextract import tldextract
     tld = tldextract.extract(url)
     name = ".".join([x for x in (tld.subdomain, tld.domain, tld.suffix) if x])
     protocol = url.split("//", 1)[0]
@@ -99,6 +88,7 @@ def extract_domain(url: str) -> tuple[str, str]:
 def extract_links(tree: Any, domain: str, only_this_domain: bool = True) -> list[str]:
     "Extract links."
 
+    from urllib.parse import urljoin
     links = tree.xpath("//a/@href")
     links = [urljoin(domain, x) for x in links]
     if only_this_domain:
@@ -118,6 +108,7 @@ def extract_headings(tree: Any) -> list[str]:
 def get_language(tree: Any, domain: str | None = None, lang_default: str = "en") -> str:
     "Return language."
 
+    import langdetect
     lang = None
     if lang is None and "lang" in tree.attrib:
         lang = tree.attrib["lang"]
@@ -248,6 +239,7 @@ def get_title_index(tree: Any, title: str) -> int | None:
 def general_ok_img(img_candidate: Any, original_url: str, wrong_imgs: list[str]) -> bool:
     """Return whether general ok img."""
 
+    from urllib.parse import urljoin
     link = None
     if img_candidate.tag == "img":
         if "src" not in img_candidate.attrib:
@@ -283,6 +275,7 @@ def dimensions_ok(img_candidate: Any) -> bool:
 def get_images(tree: Any, original_url: str, title_index: int | None, wrong_atts: list[str] | None = None) -> list[str] | None:
     "Return images."
 
+    from urllib.parse import urljoin
     if title_index is None:
         return None
     if wrong_atts is None:
@@ -327,6 +320,7 @@ HTML_OR_JS_COMMENTLINE = re.compile(r"^\s*(//.*|<!--.*-->)")
 def extract_jsonld(tree: Any) -> list[Any]:
     "Extract jsonld."
 
+    import ujson as json
     results = []
     for script in tree.xpath('//script[@type="application/ld+json"]/text()'):
         try:
@@ -353,6 +347,7 @@ def edge_distance(i: int, lower: int, upper: int) -> int:
 
 def different(text: str, title: str, date_str: str, simple: bool = True) -> bool:
     """Return whether different."""
+    from pyxdameraulevenshtein import damerau_levenshtein_distance
     if not simple:
 
         return damerau_levenshtein_distance(text, title) > 3 and damerau_levenshtein_distance(text, date_str) > 3
@@ -365,6 +360,8 @@ def different(text: str, title: str, date_str: str, simple: bool = True) -> bool
 def get_content(response_body: bytes, title: str, language: str, url: str) -> tuple[Any, str | None]:
     "Return content."
 
+    import lxml.html
+    from metadate import parse_date
     language = language if language in lang_to_stoplist else "en"
     stoplist = lang_to_stoplist[language]
     good_inds = []
@@ -413,6 +410,7 @@ class Article:
     def __init__(self, response_body: bytes, response_url: str) -> None:
         "Initialize the instance state from the supplied arguments."
 
+        from lxml.html import fromstring
         self.response_body = response_body
         self.tree = fromstring(response_body)
         self.url = response_url
@@ -493,6 +491,7 @@ class Article:
     @lazy_property
     def microdata(self) -> Any:
 
+        from extruct.w3cmicrodata import MicrodataExtractor
         me = MicrodataExtractor()
         return me.extract_items(self.tree, self.url)
 
@@ -714,6 +713,7 @@ class Crawler:
     def get_robo_parser_domain(self, domain: str) -> Any:
         "Return robo parser domain."
 
+        from urllib.parse import urljoin
         rp = UpfrontRobotFileParser()
         robot_url = urljoin(domain, "robots.txt")
         rp.set_url(robot_url)
@@ -761,6 +761,7 @@ class Crawler:
 
     def view_tree(self) -> None:
 
+        import lxml.html
         for seed_url in self.seed_urls:
             content = self.get(seed_url)
             if content is not None:
@@ -775,6 +776,7 @@ class Crawler:
     def get_links(self) -> dict[str, str]:
         "Return links."
 
+        import lxml.html
         links: dict[str, str] = {}
         self.seed_error = 0
         for seed_url, domain in zip(self.seed_urls, self.domains):
@@ -870,6 +872,8 @@ def article(title: str, date: str, image: str, body: str, url: str) -> str:
 
 def view_html(x: str) -> None:
 
+    import tempfile
+    import webbrowser
     with tempfile.NamedTemporaryFile(mode="w", suffix=".html", delete=False) as f:
         f.write(x)
         f.flush()
@@ -880,6 +884,7 @@ def view_html(x: str) -> None:
 def main() -> None:
     "Run the command-line interface."
 
+    from pprint import pprint
     pprint(test_url(sys.argv[1]))
 
 

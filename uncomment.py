@@ -3,12 +3,10 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import fnmatch
 from fnmatch import translate
 import glob
-import importlib
 import json
 import os
 from pathlib import Path
@@ -16,7 +14,6 @@ import re
 import sys
 from typing import TYPE_CHECKING, Any
 
-from tree_sitter import Language, Parser
 import tspack
 
 
@@ -275,6 +272,7 @@ _TSPACK_NAMES: dict[str, str] = {
 
 def load_language(ext: str) -> Any:
 
+    import importlib
     if ext not in _EXTENSION_TO_MODULE:
         raise UnsupportedExtensionError(ext)
     tspack_name = _TSPACK_NAMES.get(ext)
@@ -294,6 +292,7 @@ def load_language(ext: str) -> Any:
 
 def parse(source: str, language: Any) -> Any:
 
+    from tree_sitter import Language, Parser
     if not isinstance(language, Language):
         language = Language(language)
     parser = Parser(language)
@@ -577,6 +576,7 @@ def _process_files_parallel(
     files: list[str], args: argparse.Namespace, max_workers: int = DEFAULT_WORKERS
 ) -> list[FileResult]:
 
+    from concurrent.futures import ThreadPoolExecutor
     unique_files = list(dict.fromkeys(files))
     if not unique_files:
         return []

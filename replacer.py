@@ -66,7 +66,6 @@ mutual-exclusion check; kept for config compatibility.
 from __future__ import annotations
 import argparse
 import ast
-import concurrent.futures
 import contextlib
 from dataclasses import dataclass, field
 import difflib
@@ -78,9 +77,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 from typing import TYPE_CHECKING, Any, NoReturn, TypeAlias, TypedDict
@@ -672,6 +669,7 @@ def _do_undo(journal_path: Path) -> int:
 
 def _git_is_clean() -> bool:
     """True when `git status --porcelain` succeeds and is empty."""
+    import subprocess
     try:
         r = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=False)
         return r.returncode == 0 and not r.stdout.strip()
@@ -698,6 +696,7 @@ def _line_of(text: str, pos: int) -> int:
 
 def _atomic_write(path: Path, data: bytes) -> None:
     """Write via tempfile+rename in the target directory (2.0 behavior)."""
+    import tempfile
     fd, tmp = tempfile.mkstemp(prefix=".replacer_", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as f:
@@ -1140,6 +1139,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point; returns the process exit code."""
+    import concurrent.futures
     args = _build_parser().parse_args(argv)
 
     if args.fixed_strings and args.regex:

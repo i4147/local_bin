@@ -8,7 +8,6 @@ service similarly to the whois command.
 
 from __future__ import annotations
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 from dataclasses import dataclass
 import datetime as dt
@@ -18,21 +17,15 @@ import os
 from pathlib import Path
 import platform
 import re
-import subprocess
 import sys
 import textwrap
 import threading
 import time
-import tomllib
 import traceback
 from typing import Any
-from urllib.parse import urlencode
 
 from dh import atomic_write
 from loguru import logger
-from pygments import highlight
-from pygments.formatters.terminal import TerminalFormatter
-from pygments.lexers.data import JsonLexer
 import requests
 
 
@@ -277,6 +270,7 @@ def default_cache_dir() -> Path:
 
 def load_config(path: Path | None) -> dict[str, Any]:
     "Load config."
+    import tomllib
     if path is not None:
         candidates = [path]
     else:
@@ -339,6 +333,7 @@ def find_api_key(args: argparse.Namespace, profile: dict[str, Any]) -> tuple[str
 
 def build_url_for_target(target: str, mode: str, api_key: str, args: argparse.Namespace) -> tuple[str, bool]:
     "Build url for target."
+    from urllib.parse import urlencode
     if mode == "reverse":
         if ":" not in target:
             msg = f"--reverse expects TYPE:VALUE, got {target!r}"
@@ -575,6 +570,9 @@ def wrap_output(text: str, width: int) -> str:
 
 def render_json(record: dict[str, Any], args: argparse.Namespace, color_on: bool, theme: str) -> str:
     "Render json."
+    from pygments import highlight
+    from pygments.formatters.terminal import TerminalFormatter
+    from pygments.lexers.data import JsonLexer
     indent: int | None = 1
     separators: tuple[str, str] | None = None
     if args.compact:
@@ -652,6 +650,7 @@ def write_csv_results(results: list[QueryResult], stream: Any) -> None:
 
 def write_output(results: list[QueryResult], args: argparse.Namespace, color_on: bool, theme: str) -> None:
     "Write output."
+    import subprocess
     if args.output and args.output != "-":
         with open(args.output, "w", encoding="utf-8") as f:
             _write_to_stream(results, args, color_on, theme, f)
@@ -755,6 +754,7 @@ def execute_targets(
     rate_limiter: RateLimiter | None,
 ) -> list[QueryResult]:
 
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     def run(target: str) -> QueryResult:
         try:
             return query_one(

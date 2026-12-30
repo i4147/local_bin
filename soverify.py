@@ -6,7 +6,6 @@ from fnmatch import translate
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 from dh import cprint
@@ -132,6 +131,7 @@ class CtypesVerifier:
             return (False, error_msg)
 
     def verify_with_symbols(self, path: Path) -> tuple[bool, dict]:
+        import subprocess
         can_load, msg = self.verify_so_file(path)
         symbol_info = {"can_load": can_load, "message": msg, "has_symbols": False, "symbol_count": 0}
         if not can_load:

@@ -20,8 +20,6 @@ from pathlib import Path
 import random
 import re
 import shutil
-import statistics
-import subprocess
 import sys
 import time
 from typing import Any
@@ -77,6 +75,7 @@ def percentile(values: list[float], fraction: float) -> float:
 
 
 def median_spread(values: list[float]) -> str:
+    import statistics
     if not values:
         return "—"
     med = statistics.median(values)
@@ -84,6 +83,7 @@ def median_spread(values: list[float]) -> str:
 
 
 def call_command(args: list[str], timeout: float = 3.0) -> str | None:
+    import subprocess
     if not shutil.which(args[0]):
         return None
     try:

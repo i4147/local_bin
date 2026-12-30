@@ -27,13 +27,10 @@ import platform
 import re
 import shlex
 import stat
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 from typing import BinaryIO, Sequence
-import zipfile
 
 
 # Output is capped independently for stdout and stderr. The child process keeps
@@ -170,6 +167,7 @@ def _read_capped(stream: BinaryIO, limit: int, storage: bytearray, discarded: li
 
 def _capture_command(arguments: Sequence[str]) -> CommandResult:
     """Run argv directly, without a shell, while bounding captured output."""
+    import subprocess
     stdout_bytes = bytearray()
     stderr_bytes = bytearray()
     stdout_discarded = [0]
@@ -267,6 +265,7 @@ def _stream_section(name: str, captured: CapturedStream, redact: bool) -> str:
 
 def _git_context(cwd: Path) -> str:
     """Collect small, non-secret Git summaries where Git is available."""
+    import subprocess
     details: list[str] = []
     commands: tuple[tuple[str, ...], ...] = (("git", "branch", "--show-current"), ("git", "rev-parse", "HEAD"))
 
@@ -430,6 +429,7 @@ def _safe_archive_name(name: str) -> bool:
 
 def _make_archive(report: str) -> bytes:
     """Create an in-memory ZIP containing only a fixed, safe report path."""
+    import zipfile
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         info = zipfile.ZipInfo("report.md")
@@ -440,6 +440,7 @@ def _make_archive(report: str) -> bytes:
 
 def _write_output(path: Path, data: bytes, force: bool) -> None:
     """Write atomically where possible, using owner-only permissions."""
+    import tempfile
     parent = path.parent if str(path.parent) else Path()
     if not parent.is_dir():
         msg = "The output directory does not exist."
@@ -523,6 +524,7 @@ def run_command(args: argparse.Namespace) -> int:
 
 def inspect_archive(args: argparse.Namespace) -> int:
     """Validate a ZIP report and print its report.md without extracting files."""
+    import zipfile
     path = Path(args.archive)
     try:
         with zipfile.ZipFile(path, "r") as archive:

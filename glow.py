@@ -36,11 +36,6 @@ import urllib.request
 
 from bs4 import BeautifulSoup, Comment, Doctype, NavigableString, Tag
 from dh import atomic_write
-from markdown_it import MarkdownIt
-from markdownify import markdownify
-from rich.console import Console
-from rich.markdown import Markdown
-from rich.theme import Theme
 
 
 if TYPE_CHECKING:
@@ -1533,6 +1528,7 @@ def _taskify_html(fragment: str) -> str:
 
 def markdown_to_html(text: str, opts: Options) -> str:
 
+    from markdown_it import MarkdownIt
     if opts.allow_html:
         logger.warning(
             "--allow-html is on: raw HTML (including scripts) is passed through "
@@ -1642,6 +1638,7 @@ def _code_language(pre: Any) -> str:
 
 def html_to_markdown_markdownify(cleaned: str, opts: Options) -> str:
 
+    from markdownify import markdownify
     result: str = markdownify(
         cleaned,
         heading_style="ATX",
@@ -1913,6 +1910,9 @@ def preprocess_for_rich(text: str) -> str:
 def render_with_rich(text: str, opts: Options) -> str:
     "Render with rich."
 
+    from rich.console import Console
+    from rich.markdown import Markdown
+    from rich.theme import Theme
     text = preprocess_for_rich(text)
 
     color = resolve_color(opts)

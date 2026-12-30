@@ -5,21 +5,11 @@ import ast
 from datetime import datetime, timezone
 from itertools import combinations
 import json
-from multiprocessing import Pool, cpu_count
 import os
 from pathlib import Path
 import sys
 
 from rich.console import Console
-from rich.progress import (
-    BarColumn,
-    MofNCompleteColumn,
-    Progress,
-    SpinnerColumn,
-    TaskProgressColumn,
-    TextColumn,
-    TimeElapsedColumn,
-)
 
 
 CATEGORIES: tuple[str, str, str] = ("functions", "classes", "constants")
@@ -138,6 +128,16 @@ def collect_files(inputs: list[str]) -> list[str]:
 
 def run_analysis(files: list[str], jobs: int, show_progress: bool) -> list[dict]:
     """Analyze files in parallel, optionally showing a rich progress bar."""
+    from multiprocessing import Pool, cpu_count
+    from rich.progress import (
+        BarColumn,
+        MofNCompleteColumn,
+        Progress,
+        SpinnerColumn,
+        TaskProgressColumn,
+        TextColumn,
+        TimeElapsedColumn,
+    )
     workers = min(jobs, len(files))
     if not show_progress:
         with Pool(processes=workers) as pool:
@@ -201,6 +201,7 @@ def print_summary(analysis: dict) -> None:
 
 
 def main() -> int:
+    from multiprocessing import Pool, cpu_count
     parser = argparse.ArgumentParser(description="Compare Python files and directories.")
     parser.add_argument("inputs", nargs="*", default=["."], help="files or directories to scan (default: '.')")
     parser.add_argument(

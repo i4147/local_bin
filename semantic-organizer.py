@@ -33,16 +33,11 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import time
 from typing import Any
 import unicodedata
-from xml.etree import ElementTree as ET
-import zipfile
 
-from PIL import ExifTags, Image
-from pypdf import PdfReader
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -205,6 +200,8 @@ class TextCollector(html.parser.HTMLParser):
 
 
 def extract_docx(path: Path) -> str:
+    from xml.etree import ElementTree as ET
+    import zipfile
     with zipfile.ZipFile(path) as archive:
         xml = archive.read("word/document.xml")
     root = ET.fromstring(xml)
@@ -213,6 +210,11 @@ def extract_docx(path: Path) -> str:
 
 def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> str:
     """Extract a small, useful text sample. Optional OCR is explicit and local."""
+    import subprocess
+    from xml.etree import ElementTree as ET
+    import zipfile
+    from PIL import ExifTags, Image
+    from pypdf import PdfReader
     suffix = path.suffix.casefold()
 
     if suffix in {".txt", ".md", ".rst", ".csv", ".tsv", ".log", ".json", ".yaml", ".yml", ".xml"}:

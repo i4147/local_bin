@@ -9,7 +9,6 @@ Uses watchfiles if available, otherwise falls back to watchdog.
 
 from __future__ import annotations
 import argparse
-import logging
 from pathlib import Path
 import shutil
 import signal
@@ -70,6 +69,7 @@ def should_ignore(path: Path, ignore_patterns: Iterable[str], dest: Path) -> boo
 
 
 def copy_file(src: Path, watch_root: Path, dest_root: Path, flatten: bool, dry_run: bool) -> None:
+    import logging
     if not src.is_file():
         return
 
@@ -104,6 +104,7 @@ def copy_file(src: Path, watch_root: Path, dest_root: Path, flatten: bool, dry_r
 def run_watchfiles(
     watch_path: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce_ms: int
 ) -> None:
+    import logging
     logging.info("Using watchfiles backend (debounce=%d ms)", debounce_ms)
 
     for changes in watch(watch_path, recursive=True, debounce=debounce_ms, step=50, raise_interrupt=False):
@@ -166,6 +167,7 @@ class CopyHandler(FileSystemEventHandler):
 def run_watchdog(
     watch_path: Path, dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce_ms: int
 ) -> None:
+    import logging
     logging.info("Using watchdog backend (debounce=%d ms)", debounce_ms)
     handler = CopyHandler(watch_path, dest, ignore, flatten, dry_run, debounce_ms / 1000.0)
     observer = Observer()
@@ -206,6 +208,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    import logging
     args = parse_args()
 
     logging.basicConfig(

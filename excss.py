@@ -27,14 +27,12 @@ from __future__ import annotations
 import argparse
 import base64
 from collections.abc import Iterator
-import concurrent.futures
 import csv
 from dataclasses import dataclass, field
 from fnmatch import translate
 import gzip
 import hashlib
 from html.parser import HTMLParser
-import http.cookiejar as _cj
 import ipaddress
 import json
 import mimetypes
@@ -51,7 +49,6 @@ from typing import TYPE_CHECKING, Any
 import urllib.error
 import urllib.parse
 import urllib.request
-import zipfile
 import zlib
 
 from dh import atomic_write
@@ -556,6 +553,7 @@ class Fetcher:
 
     def __init__(self, opts: Options) -> None:
         """Initialize the instance state from the supplied arguments."""
+        import http.cookiejar as _cj
         self.opts = opts
         self._ssl_ctx: ssl.SSLContext | None = None
         if opts.insecure:
@@ -1213,6 +1211,7 @@ class PageProcessor:
     def _fetch_remotes(
         self, refs: list[Ref], html_path: Path, page_dir: Path, edits: list[Edit], result: PageResult
     ) -> None:
+        import concurrent.futures
         fetcher = self.fetcher
         assert fetcher is not None
         referer = html_path.as_uri() if self.opts.referer_from_page and html_path.is_absolute() else None
@@ -1539,6 +1538,7 @@ def write_checksums(assets_dir: Path) -> None:
 
 
 def zip_assets(assets_dir: Path) -> None:
+    import zipfile
     zpath = assets_dir.with_suffix(".zip")
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for p in _scandir_glob(assets_dir, "*", recursive=True):

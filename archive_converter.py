@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import bz2
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
 from fnmatch import translate
@@ -34,11 +33,9 @@ import shutil
 import stat
 import sys
 import tarfile
-import tempfile
 import threading
 import time
 from typing import IO, TYPE_CHECKING, Any, Literal, cast
-import zipfile
 
 from loguru import logger
 
@@ -610,6 +607,7 @@ def safe_path(root: Path, pure: PurePosixPath) -> Path:
 
 def extract_zip(src: Path, root: Path) -> None:
     """Extract a ZIP archive, rejecting traversal and unsafe symlinks."""
+    import zipfile
     with zipfile.ZipFile(src) as archive:
         for info in archive.infolist():
             pure = check_name(info.filename)
@@ -708,6 +706,7 @@ def pack_tar(root: Path, items: list[Path], part: Path, codec: Codec | None, lev
 
 def pack_zip(root: Path, items: list[Path], part: Path, level: int) -> None:
     """Pack *items* into a ZIP archive, preserving symlinks."""
+    import zipfile
     method = zipfile.ZIP_DEFLATED if level > 0 else zipfile.ZIP_STORED
     with zipfile.ZipFile(
         part, "w", compression=method, compresslevel=level, allowZip64=True, strict_timestamps=False
@@ -758,6 +757,7 @@ def recode(src: Path, src_codec: Codec | None, part: Path, dst_codec: Codec | No
 
 def staged(src: Path, fmt: Fmt, stem: str, dst: Fmt, part: Path, level: int, base: Path) -> None:
     """Extract *src* to a temporary directory, then pack into *dst*."""
+    import tempfile
     base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".archconv-", dir=base) as workdir:
         root = Path(workdir).resolve()
@@ -767,6 +767,7 @@ def staged(src: Path, fmt: Fmt, stem: str, dst: Fmt, part: Path, level: int, bas
 
 def verify_output(out: Path, dst: Fmt, digest: str | None) -> None:
     """Verify that *out* is readable and, when possible, matches *digest*."""
+    import zipfile
     if digest is not None:
         check = hashlib.sha256()
         with open_reader(out, dst.codec) as reader:
@@ -918,6 +919,7 @@ def main(
     quiet: bool = False,
 ) -> int:
     """Run conversions and return a process exit code."""
+    from concurrent.futures import ThreadPoolExecutor
     if list_formats:
         print_formats()
         return 0

@@ -7,7 +7,6 @@ Homeprobe: a small, concurrent health checker for homelab services.
 
 from __future__ import annotations
 import argparse
-import asyncio
 from dataclasses import asdict, dataclass
 import datetime as dt
 import json
@@ -15,11 +14,8 @@ import os
 from pathlib import Path
 import re
 import socket
-import ssl
-import subprocess
 import sys
 import time
-import tomllib
 from typing import Any
 import urllib.error
 import urllib.parse
@@ -117,6 +113,7 @@ def _tls_expiry(url: str, timeout: float, insecure: bool, sni: str | None = None
     the leaf certificate's expiry.
     """
 
+    import ssl
     parsed = urllib.parse.urlsplit(url)
     host = parsed.hostname
     if not host:
@@ -142,6 +139,7 @@ def _tls_expiry(url: str, timeout: float, insecure: bool, sni: str | None = None
 
 def _http_request(url: str, timeout: float, headers: dict[str, str], insecure: bool) -> tuple[int, bytes, float]:
 
+    import ssl
     context = ssl.create_default_context()
     if insecure:
         context.check_hostname = False
@@ -190,6 +188,7 @@ def _resolve_headers(raw_headers: Any) -> dict[str, str]:
 
 def _run_http(check: dict[str, Any], insecure: bool, sni: str | None) -> Result:
 
+    import ssl
     name = str(_required(check, "name"))
     url = str(_required(check, "url"))
     timeout = _check_timeout(check)
@@ -326,6 +325,7 @@ def _run_cron(check: dict[str, Any], now: float) -> Result:
 
 def _run_command(check: dict[str, Any]) -> Result:
 
+    import subprocess
     name = str(_required(check, "name"))
     command = str(_required(check, "command"))
     timeout = _check_timeout(check)
@@ -378,6 +378,7 @@ def _run_command(check: dict[str, Any]) -> Result:
 
 def _run_ping(check: dict[str, Any]) -> Result:
 
+    import subprocess
     name = str(_required(check, "name"))
     host = str(_required(check, "host"))
     count = int(check.get("count", 3))
@@ -457,6 +458,7 @@ def _run_check(check: dict[str, Any], index: int, insecure: bool, sni: str | Non
 
 async def _run_one(check: dict[str, Any], index: int, insecure: bool, sni: str | None, now: float) -> Result:
 
+    import asyncio
     try:
         return await asyncio.to_thread(_run_check, check, index, insecure, sni, now)
     except Exception as exc:
@@ -466,6 +468,7 @@ async def _run_one(check: dict[str, Any], index: int, insecure: bool, sni: str |
 
 async def run_checks(checks: list[dict[str, Any]], *, insecure: bool, sni: str | None, deadline: float) -> list[Result]:
 
+    import asyncio
     now = time.time()
     tasks = [asyncio.create_task(_run_one(check, i, insecure, sni, now)) for i, check in enumerate(checks)]
     done, pending = await asyncio.wait(tasks, timeout=deadline)
@@ -556,6 +559,8 @@ def _prometheus(results: list[Result]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
 
+    import asyncio
+    import tomllib
     parser = argparse.ArgumentParser(description="One dashboard for the services you run.")
     parser.add_argument("-c", "--config", default="homeprobe.toml", help="TOML config file")
     parser.add_argument("-j", "--json", action="store_true", help="emit JSON")

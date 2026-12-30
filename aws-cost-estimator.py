@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 from typing import Any
 
 
@@ -171,6 +170,7 @@ def load_price_cache() -> dict[str, Any]:
 
 
 def save_price_cache(cache: dict[str, Any]) -> None:
+    import tempfile
     try:
         PRICE_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=PRICE_CACHE_PATH.parent, delete=False) as file:

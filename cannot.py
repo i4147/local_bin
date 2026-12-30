@@ -6,18 +6,15 @@ import contextlib
 from dataclasses import dataclass
 import difflib
 import functools
-import multiprocessing as mp
 import os
 from pathlib import Path
 import re
 import shutil
 import sys
-import tempfile
 from typing import Any, Iterable, Iterator, Optional, Sequence
 
 import libcst as cst
 from libcst.codemod import CodemodContext
-from libcst.codemod.visitors import AddImportsVisitor
 
 
 SKIP_DIRS: set[str] = {
@@ -418,6 +415,7 @@ class Annotator(cst.CSTTransformer):
         self._module_counts: dict[str, int] = {}
 
     def _need_imports(self, type_str: str) -> None:
+        from libcst.codemod.visitors import AddImportsVisitor
         for name in ("Optional", "Any"):
             if re.search(rf"\b{name}\b", type_str):
                 AddImportsVisitor.add_needed_import(self.context, "typing", name)
@@ -640,6 +638,7 @@ class Result:
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    import tempfile
     target = path.resolve()
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
@@ -656,6 +655,7 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
 
 
 def process_file(path: Path, opts: Options) -> Result:
+    from libcst.codemod.visitors import AddImportsVisitor
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -810,6 +810,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    import multiprocessing as mp
     args = build_parser().parse_args(argv)
     files = collect_files(args.paths)
     if not files:

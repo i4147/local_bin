@@ -17,18 +17,13 @@ Usage:
 from __future__ import annotations
 import argparse
 from datetime import datetime
-import importlib
 import os
 from pathlib import Path
-import pydoc
 import sys
 import sysconfig
 from typing import TYPE_CHECKING
 
 from loguru import logger
-import pdfkit
-from weasyprint import HTML
-from xhtml2pdf import pisa
 
 
 if TYPE_CHECKING:
@@ -60,6 +55,8 @@ def get_module_names():
 
 def render_module(name: str) -> str | None:
     """Import a module and return its pydoc HTML body, or None on failure."""
+    import importlib
+    import pydoc
     try:
         module = importlib.import_module(name)
     except BaseException:
@@ -95,6 +92,9 @@ def build_html(sections: Sequence[tuple[str, str]]) -> str:
 
 def html_to_pdf(html_path: Path, pdf_path: Path) -> str | None:
     """Try several backends; return the backend name on success, else None."""
+    import pdfkit
+    from weasyprint import HTML
+    from xhtml2pdf import pisa
     try:
 
         HTML(filename=html_path).write_pdf(pdf_path)

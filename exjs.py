@@ -12,7 +12,6 @@ import argparse
 from collections.abc import Iterator
 from fnmatch import translate
 import hashlib
-from multiprocessing import Pool
 import os
 from os.path import relpath
 from pathlib import Path
@@ -196,6 +195,7 @@ def collect_html_files(paths) -> list:
 
 
 def main() -> None:
+    from multiprocessing import Pool
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "paths",

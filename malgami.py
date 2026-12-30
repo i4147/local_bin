@@ -11,7 +11,6 @@ from collections import namedtuple
 from collections.abc import Mapping
 from itertools import repeat
 import os
-import pprint
 import sys
 
 
@@ -259,6 +258,7 @@ def make_graph(pkg, exclude=None):
 
 def depsort(graph):
     """Sort modules by dependency."""
+    import pprint
     remaining = set(graph.keys())
     seder = []
     solved = set()
@@ -529,6 +529,7 @@ def rewrite_init(pkg, order, debug="DEBUG"):
 
 
 def main(args=None):
+    import pprint
     parser = argparse.ArgumentParser(description="Amalgamate Python packages into single modules.")
     parser.add_argument(
         "paths", nargs="*", default=["."], help="package director(ies) to amalgamate (default: current directory)"

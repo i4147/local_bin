@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 import difflib
 from fnmatch import translate
@@ -40,7 +39,6 @@ from typing import Final, Optional
 
 import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
-from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -349,6 +347,8 @@ def process_files(
     files: list[Path], target_n: int, workers: int, show_progress: bool
 ) -> tuple[list[FileReport], list[FileReport]]:
     """Process files in parallel. Returns (reports_with_matches, errors)."""
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn
     reports: list[FileReport] = []
     errors: list[FileReport] = []
 

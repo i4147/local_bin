@@ -12,17 +12,13 @@ Requires: - binutils `strip` on PATH - rich (pip install rich)
 from __future__ import annotations
 import argparse
 from fnmatch import translate
-import multiprocessing as mp
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 from loguru import logger
-from rich.console import Console
-from rich.text import Text
 
 
 if TYPE_CHECKING:
@@ -141,6 +137,7 @@ def walk_so_files(root: Path) -> Iterator[Path]:
 def strip_one(path_str: str):
     """Strip a single file.  Returns (path, orig, new, ok, err)."""
 
+    import subprocess
     p = Path(path_str)
     try:
         orig = p.stat().st_size
@@ -196,6 +193,9 @@ def collect_files(paths: list[str]) -> list[Path]:
 
 def main() -> None:
     """Run the command-line interface."""
+    import multiprocessing as mp
+    from rich.console import Console
+    from rich.text import Text
     parser = argparse.ArgumentParser(description="Recursively strip all shared libraries (.so*) in the given paths.")
     parser.add_argument(
         "paths", nargs="*", default=["."], help="files or directories to strip (default: current directory, recursive)"

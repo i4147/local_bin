@@ -33,7 +33,6 @@ Usage:
 
 from __future__ import annotations
 import argparse
-from concurrent.futures import ProcessPoolExecutor
 import contextlib
 import csv
 from dataclasses import dataclass, replace
@@ -762,6 +761,7 @@ def iter_input_files(opts: Options, exclude: ExcludePatterns | None) -> Iterator
 
 
 def _run_jobs(tasks: list[tuple[str, str]], opts: Options) -> list[tuple[str, str, Stats | None]]:
+    from concurrent.futures import ProcessPoolExecutor
     if opts.jobs > 1 and len(tasks) >= 32:
         try:
             with ProcessPoolExecutor(max_workers=opts.jobs) as pool:

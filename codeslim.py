@@ -9,9 +9,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from fnmatch import translate
-import importlib
-from importlib.metadata import version as _pkg_version
-import inspect
 import json
 import os
 from pathlib import Path
@@ -19,9 +16,7 @@ import platform
 import re
 import shlex
 import shutil
-import subprocess
 import sys
-import tempfile
 import textwrap
 from typing import Any
 
@@ -779,6 +774,7 @@ class FileEntry(Entry):
 
 class StringEntry(Entry):
     def __init__(self, entries: str | tuple[str, str] | Sequence[Any], roots: Sequence[str] | None = None) -> None:
+        import tempfile
         if isinstance(entries, (str, tuple)):
             entries = [entries]
         self.root = Path(tempfile.mkdtemp(prefix="autoslim-src-"))
@@ -845,6 +841,7 @@ class SegmentEntry(Entry):
         owner_file: str | Path | None = None,
         keep: bool = False,
     ) -> None:
+        import tempfile
         self.owner_file = str(Path(owner_file).resolve()) if owner_file else None
         self.imports = (textwrap.dedent(imports).strip("\n") + "\n\n") if imports else ""
         self.segments: OrderedDict[str, str] = OrderedDict()
@@ -1171,6 +1168,7 @@ class _ImportNode:
         return unique
 
     def _importlib_lookup(self) -> str | None:
+        import importlib
         if not self.module_name:
             return None
         try:
@@ -3230,6 +3228,7 @@ class CodeGenerator:
         return makedirs(path)
 
     def format(self, file_path: str | Path, command: str | None = None) -> None:
+        import subprocess
         command = command or self.format_with
         if not command:
             return
@@ -3507,6 +3506,7 @@ class AutoSlim:
         return self
 
     def generate(self) -> AutoSlim:
+        import inspect
         entry = self.entries if isinstance(self.entries, Entry) else self._entry_type.build(self.entries)
         self.parser = Parser(entry, endpoints=self._endpoints)
         kwargs = dict(self._options)
@@ -3727,6 +3727,7 @@ def write_demo_package(root: str | Path) -> Path:
 
 
 def _run_python(cwd: Path, args: Sequence[str]) -> str:
+    import subprocess
     proc = subprocess.run([sys.executable, *args], cwd=str(cwd), capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
         msg = f"`{' '.join(args)}` failed in {cwd}:\n{proc.stdout}\n{proc.stderr}"
@@ -3735,6 +3736,7 @@ def _run_python(cwd: Path, args: Sequence[str]) -> str:
 
 
 def run_demo(workdir: str | Path | None = None, verbose: bool = True) -> dict[str, Any]:
+    import tempfile
     tmp = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="autoslim-demo-"))
     tmp.mkdir(parents=True, exist_ok=True)
     src_root = tmp / "src"
@@ -4079,6 +4081,7 @@ def cmd_graph(args: argparse.Namespace) -> int:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
+    import subprocess
     entry = _build_entry(args)
     parser = Parser(entry, endpoints=_endpoints_for(args, entry))
     out = Path(args.out)
@@ -4126,6 +4129,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 
 def cmd_selftest(args: argparse.Namespace) -> int:
+    import tempfile
     results: list[tuple[str, bool, str]] = []
 
     def record(label: str, func: Callable[[], str]) -> None:
@@ -4212,6 +4216,7 @@ def cmd_selftest(args: argparse.Namespace) -> int:
 
 
 def libcst_version() -> str:
+    from importlib.metadata import version as _pkg_version
     try:
         return _pkg_version("libcst")
     except Exception:
@@ -4289,6 +4294,7 @@ COMMANDS: tuple[str, ...] = ("slim", "inspect", "graph", "verify", "demo", "self
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    import tempfile
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] not in COMMANDS and not argv[0].startswith("-"):
         argv.insert(0, "demo")

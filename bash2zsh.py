@@ -12,7 +12,6 @@ migration (atomic writes, rollback on failure)
 
 from __future__ import annotations
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import dataclass, field
 import fnmatch
@@ -21,9 +20,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import subprocess
 import sys
-import tempfile
 from typing import TYPE_CHECKING, Final, Literal, TypeAlias, cast
 
 
@@ -345,6 +342,7 @@ def rewrite_zsh_to_sh(text: str) -> str:
 # Filesystem / git helpers
 # --------------------------------------------------------------------------- #
 def atomic_write(dest: Path, data: bytes, mode: int | None = None) -> None:
+    import tempfile
     fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
@@ -361,6 +359,7 @@ def atomic_write(dest: Path, data: bytes, mode: int | None = None) -> None:
 
 
 def find_git_root(start: Path) -> Path | None:
+    import subprocess
     try:
         result = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=start, text=True, capture_output=True, check=False)
     except (OSError, subprocess.SubprocessError):
@@ -370,6 +369,7 @@ def find_git_root(start: Path) -> Path | None:
 
 
 def git_move(root: Path, source: Path, dest: Path) -> bool:
+    import subprocess
     try:
         result = subprocess.run(["git", "-C", str(root), "mv", "--", str(source), str(dest)], capture_output=True, check=False)
     except (OSError, subprocess.SubprocessError):
@@ -378,6 +378,7 @@ def git_move(root: Path, source: Path, dest: Path) -> bool:
 
 
 def list_repo_files(root: Path, use_git: bool, excludes: Sequence[str]) -> list[Path]:
+    import subprocess
     if not use_git:
         return list(iter_entries(root, excludes))
     try:
@@ -634,6 +635,7 @@ def find_bash_only_syntax(path: Path, text: str) -> list[str]:
 
 
 def run_syntax_check(task: tuple[str, Path, str]) -> list[str]:
+    import subprocess
     interpreter, path, shell_name = task
     try:
         result = subprocess.run([interpreter, "-n", str(path)], text=True, capture_output=True, check=False)
@@ -646,6 +648,7 @@ def run_syntax_check(task: tuple[str, Path, str]) -> list[str]:
 
 
 def validate_syntax(scripts: Sequence[Script], jobs: int, log: Log) -> list[str]:
+    from concurrent.futures import ThreadPoolExecutor
     zsh = shutil.which("zsh")
     bash = shutil.which("bash")
     tasks: list[tuple[str, Path, str]] = []

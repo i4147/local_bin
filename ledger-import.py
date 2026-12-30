@@ -25,11 +25,8 @@ import os
 from pathlib import Path
 import re
 import sys
-import tomllib
 from typing import Any, Iterable
 
-from beancount import loader
-from beancount.core.data import Transaction as BeancountTransaction
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -313,6 +310,7 @@ def fingerprint(path: Path) -> tuple[Fingerprint, list[dict[str, str]]]:
 
 def load_rules(path: Path | None) -> list[tuple[re.Pattern[str], str]]:
 
+    import tomllib
     if path is None:
         return []
     with path.open("rb") as f:
@@ -413,6 +411,8 @@ def render_transaction(tx: Transaction, rules: list[tuple[re.Pattern[str], str]]
 def journal_transactions(path: Path) -> list[Transaction]:
     """Read Beancount transactions, preferring Beancount's own loader."""
 
+    from beancount import loader
+    from beancount.core.data import Transaction as BeancountTransaction
     try:
         entries, errors, _ = loader.load_file(str(path))
         if errors:
@@ -493,6 +493,7 @@ def escape_beancount_string(value: str) -> str:
 
 
 def validate_beancount(path: Path) -> None:
+    from beancount import loader
     try:
         pass
     except ImportError:
@@ -693,6 +694,8 @@ def reconcile(args: argparse.Namespace) -> int:
 
 def learn(args: argparse.Namespace) -> int:
 
+    from beancount import loader
+    from beancount.core.data import Transaction as BeancountTransaction
     transactions = journal_transactions(Path(args.journal))
     source = Path(args.from_path)
     source_paths = {

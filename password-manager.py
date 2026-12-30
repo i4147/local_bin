@@ -32,14 +32,11 @@ import json
 import msvcrt
 import os
 from pathlib import Path
-import secrets
 import struct
 import sys
-import tempfile
 import time
 from typing import Iterator
 
-import pyperclip
 
 
 try:
@@ -205,6 +202,7 @@ def decode_vault(data: bytes, password: str) -> dict[str, str]:
 
 
 def encode_vault(entries: dict[str, str], password: str) -> bytes:
+    import secrets
     salt = secrets.token_bytes(SALT_SIZE)
     nonce = secrets.token_bytes(NONCE_SIZE)
     header = HEADER.pack(
@@ -243,6 +241,7 @@ def fsync_directory(directory: Path) -> None:
 
 
 def atomic_write(path: Path, data: bytes) -> None:
+    import tempfile
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temporary_path = Path(temporary_name)
@@ -328,6 +327,7 @@ def read_entry_secret(args: argparse.Namespace) -> str:
 
 
 def copy_entry_to_clipboard(secret: str) -> None:
+    import pyperclip
     try:
         pass
     except ImportError as exc:

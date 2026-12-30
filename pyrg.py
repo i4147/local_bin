@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import bisect
 from collections import deque
-from concurrent.futures import ProcessPoolExecutor, as_completed
 import contextlib
 from dataclasses import (
     dataclass,
@@ -42,15 +41,12 @@ from pathlib import Path
 import re
 from re import Match, Pattern
 import shutil
-import subprocess
 import sys
-import tempfile
 import time
 import tomllib
 from typing import TYPE_CHECKING, Any, TextIO
 
 from dh import atomic_write
-from loguru import logger
 import regex as _regex_mod
 import tomli as tomllib
 
@@ -141,6 +137,7 @@ def _preset(name: str) -> set[str]:
 
 def _setup_logging(log_path_override: str | None = None, level: str = "DEBUG") -> None:
     """Configure loguru: a debug log file plus stderr fallback."""
+    from loguru import logger
     logger.remove()
     if log_path_override is not None and log_path_override == "":
         logger.add(sys.stderr, level=level if level != "DEBUG" else "WARNING", format="{message}")
@@ -748,6 +745,7 @@ def _should_color(color_mode: str, is_stdout: bool) -> bool:
 
 
 def _load_config(path: str | None, no_config: bool) -> dict[str, Any]:
+    from loguru import logger
     if no_config:
         return {}
     target: Path | None = None
@@ -821,6 +819,7 @@ def _env_int(name: str) -> int | None:
 
 def subprocess_run(cmd: list[str], **kwargs: Any) -> Any:
 
+    import subprocess
     return subprocess.run(cmd, capture_output=True, check=False, **kwargs)
 
 
@@ -1711,6 +1710,7 @@ def emit_result(result: FileResult, opts: RenderOptions, out_fh: TextIO) -> None
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
+    import tempfile
     fd, tmp = tempfile.mkstemp(prefix=".pyrg_", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as f:
@@ -1923,6 +1923,7 @@ def _search_quiet(
     buffer_size: int,
     threads: int,
 ) -> bool:
+    from concurrent.futures import ProcessPoolExecutor, as_completed
     base_job = Job(
         path="",
         cwd=str(cwd),
@@ -2608,6 +2609,8 @@ def _pyrg_command(
     Use --help to see all options. The tool exits 0 if any match is found,
     1 if none, and 2 on usage/error.
     """
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from loguru import logger
     if version_flag:
         print(f"pyrg {__version__}")
         raise SystemExit(0)

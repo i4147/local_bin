@@ -55,7 +55,6 @@ import dataclasses
 import difflib
 import fnmatch
 from fnmatch import translate
-import multiprocessing as mp
 import os
 from pathlib import Path
 import re
@@ -1408,6 +1407,7 @@ def build_options(args: argparse.Namespace) -> Options:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    import multiprocessing as mp
     args = build_arg_parser().parse_args(argv)
     opts = build_options(args)
     if args.self_test:

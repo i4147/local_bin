@@ -15,11 +15,9 @@ Examples:
 
 from __future__ import annotations
 import argparse
-import concurrent.futures
 import csv
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 import fnmatch
 import io
 import json
@@ -30,7 +28,6 @@ import sys
 import threading
 import time
 from typing import Any
-from urllib.parse import urljoin, urlsplit, urlunsplit
 
 
 try:
@@ -107,6 +104,7 @@ class HostLimiter:
 
 
 def normalize_url(value: str) -> str:
+    from urllib.parse import urljoin, urlsplit, urlunsplit
     value = value.strip()
     if not value:
         msg = "empty URL"
@@ -170,6 +168,7 @@ def parse_patterns(values: list[str], option: str) -> list[tuple[str, str]]:
 
 
 def host_and_path(url: str) -> tuple[str, str]:
+    from urllib.parse import urljoin, urlsplit, urlunsplit
     parsed = urlsplit(url)
     host = parsed.hostname.casefold() if parsed.hostname else ""
     if parsed.port:
@@ -187,6 +186,7 @@ def matches_pattern(pattern: str, url: str) -> bool:
 def make_curl_command(url: str, timeout: float, follow: bool, max_redirects: int) -> str:
     # Avoid copying URL userinfo or query strings (which may contain secrets)
     # into terminal output. The original URL is still checked as supplied.
+    from urllib.parse import urljoin, urlsplit, urlunsplit
     parsed = urlsplit(url)
     safe_url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", "", ""))
     parts = ["curl", "--include", "--range", "0-1023", "--max-time", str(timeout)]
@@ -204,6 +204,7 @@ def _header_value(cert: dict[str, Any], key: str) -> str | None:
 
 
 def _certificate_info(curl: Any) -> tuple[str | None, str | None, str | None, float | None]:
+    from email.utils import parsedate_to_datetime
     try:
         certificates = curl.getinfo(pycurl.INFO_CERTINFO)
     except (AttributeError, pycurl.error):
@@ -233,6 +234,7 @@ def _certificate_info(curl: Any) -> tuple[str | None, str | None, str | None, fl
 def _perform_hop(
     url: str, *, timeout: float, insecure: bool, http2: bool, limiter: HostLimiter, retries: int
 ) -> dict[str, Any]:
+    from urllib.parse import urljoin, urlsplit, urlunsplit
     parsed = urlsplit(url)
     host = (parsed.hostname or "").casefold()
     if parsed.port:
@@ -367,6 +369,7 @@ def check_one(
     retries: int,
     limiter: HostLimiter,
 ) -> tuple[Result, bytes]:
+    from urllib.parse import urljoin, urlsplit, urlunsplit
     result = Result(url=original_url, curl_command=make_curl_command(original_url, timeout, follow, max_redirects))
 
     try:
@@ -537,6 +540,7 @@ def format_csv(results: list[Result]) -> str:
 
 
 def main() -> int:
+    import concurrent.futures
     parser = argparse.ArgumentParser(prog="urllist-check", description="Check a list of HTTP(S) URLs without crawling.")
     parser.add_argument("inputs", nargs="+", help="URL list file(s), literal URLs, or '-' for stdin.")
     parser.add_argument("--concurrency", type=int, default=20, help="Maximum concurrent requests (default: 20).")

@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 from fnmatch import translate
 import json
-import multiprocessing
 import os
 from pathlib import Path
 import re
@@ -21,7 +20,6 @@ from typing import TYPE_CHECKING, Any
 from dh import is_binary
 import gcld3
 from langdetect import DetectorFactory, detect_langs
-import pycld2 as cld2
 
 
 if TYPE_CHECKING:
@@ -228,6 +226,7 @@ def _sanitize(text: str) -> str:
 
 
 def _cld2_details(text: str) -> tuple[Any, ...] | None:
+    import pycld2 as cld2
     try:
         _, _, details = cld2.detect(text, bestEffort=True)
     except cld2.error:
@@ -352,6 +351,7 @@ def write_output(path: Path, results: list[dict[str, Any]]) -> None:
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    import multiprocessing
     parser = argparse.ArgumentParser(description="Detect the natural language of text files.")
     parser.add_argument("paths", nargs="*", type=Path, help="files or directories (default: current directory)")
     parser.add_argument(
@@ -379,6 +379,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def run_pool(tasks: list[tuple[Path, int]], jobs: int, stats: dict[str, int], *, quiet: bool) -> None:
+    import multiprocessing
     chunksize = max(1, min(16, len(tasks) // (jobs * 4)))
     pool = multiprocessing.Pool(processes=jobs)
     try:

@@ -37,10 +37,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import pydoc
 import re
 import signal
-import subprocess
 import sys
 import time
 from typing import TYPE_CHECKING, Any, ContextManager
@@ -258,6 +256,7 @@ def io_timeout(seconds: float | None) -> Generator[None]:
 
 
 def git_files(mode: str, root: Path) -> list[Path]:
+    import subprocess
     cmds = {"modified": ["git", "diff", "--name-only"], "staged": ["git", "diff", "--cached", "--name-only"], "diff": ["git", "diff", "--name-only", "HEAD"], "untracked": ["git", "ls-files", "--others", "--exclude-standard"]}
     try:
         result = subprocess.run(cmds[mode], cwd=root, capture_output=True, text=True, check=True)
@@ -844,6 +843,8 @@ def output_structured(views: Sequence[LoadedFile], args: argparse.Namespace) -> 
 
 
 def run_pager(text: str, cmd: str | None) -> None:
+    import pydoc
+    import subprocess
     if cmd:
         try:
             subprocess.run(cmd, input=text, text=True, shell=True, check=False)
@@ -859,6 +860,7 @@ def run_pager(text: str, cmd: str | None) -> None:
 
 
 def open_in_editor(path: Path) -> None:
+    import subprocess
     editor = os.environ.get("EDITOR") or os.environ.get("VISUAL") or "vi"
     try:
         subprocess.run([editor, str(path)], check=False)

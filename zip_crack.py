@@ -7,14 +7,12 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from fnmatch import translate
 from itertools import islice
-import multiprocessing
 import os
 from pathlib import Path
 import re
 import sys
 import time
 from typing import TYPE_CHECKING, Final
-import zipfile
 import zlib
 
 from loguru import logger
@@ -155,6 +153,7 @@ def format_duration(seconds: float) -> str:
 
 def check_password_batch(zip_path: Path, passwords: list[str]) -> tuple[str | None, int]:
 
+    import zipfile
     tested: int = 0
     try:
         with zipfile.ZipFile(zip_path) as zf:
@@ -198,6 +197,8 @@ def brute_force_zip(
     update_interval: float = DEFAULT_UPDATE_INTERVAL,
 ) -> CrackResult:
 
+    import multiprocessing
+    import zipfile
     if not zip_path.exists():
         print(f"❌ Error: Zip file not found: {zip_path}")
         return CrackResult()

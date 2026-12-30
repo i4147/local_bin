@@ -19,7 +19,6 @@ import re
 import sys
 from typing import TYPE_CHECKING, Any
 import unicodedata
-from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
@@ -196,6 +195,7 @@ def _inside_root(path: Path, root: Path) -> bool:
 
 def _candidate_paths(source: Path, link_path: str, root: Path, mkdocs: MkDocsConfig | None) -> list[Path]:
     """Resolve a local link to plausible source Markdown paths."""
+    from urllib.parse import unquote, urlsplit
     decoded = unquote(link_path)
     if not decoded:
         return [source]
@@ -240,6 +240,7 @@ def _candidate_paths(source: Path, link_path: str, root: Path, mkdocs: MkDocsCon
 
 def _resolve_markdown_target(source: Path, link_path: str, root: Path, mkdocs: MkDocsConfig | None) -> tuple[Path | None, bool]:
     """Return (target, should_report_missing_target)."""
+    from urllib.parse import unquote, urlsplit
     candidates = _candidate_paths(source, link_path, root, mkdocs)
 
     for candidate in candidates:
@@ -264,6 +265,7 @@ def _parse_markdown(path: Path, parser: MarkdownIt) -> list[Token]:
 
 
 def check_repository(root: Path, slug_choice: str | None = None) -> tuple[list[Problem], str]:
+    from urllib.parse import unquote, urlsplit
     root = root.resolve()
     mkdocs = _read_mkdocs_config(root)
 

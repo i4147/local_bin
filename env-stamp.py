@@ -29,14 +29,11 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import subprocess
 import sys
 import sysconfig
 import time
 from typing import Iterable, Sequence
-import zipfile
 
-import packaging.tags
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -243,6 +240,7 @@ def wheel_tags(dist: importlib.metadata.Distribution) -> list[str]:
 
 
 def command_version(command: str) -> str | None:
+    import subprocess
     executable = shutil.which(command)
     if not executable:
         return None
@@ -271,6 +269,7 @@ def packages_from_venv(venv_path: Path) -> list[dict]:
     availability for the target interpreter.  On this host, sys.path is
     intentionally not activated.
     """
+    import subprocess
     executable = venv_path / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not executable.is_file():
         msg = f"venv Python executable not found: {executable}"
@@ -440,6 +439,7 @@ def redact_environment(
 
 
 def platform_tag() -> str:
+    import packaging.tags
     try:
         tags = list(packaging.tags.sys_tags())
         return tags[0].lower() if tags else sysconfig_platform()
@@ -628,6 +628,7 @@ def package_requirement_name_from_dist_info(dist_info: Path) -> str | None:
 
 
 def discover_local_wheels(directory: Path) -> dict[str, Path]:
+    import zipfile
     wheels: dict[str, Path] = {}
     for wheel in _scandir_glob(directory, "*.whl", recursive=True):
         try:
@@ -652,6 +653,7 @@ def cache_key(packages: dict[str, str]) -> str:
 
 
 def run_test(test_command: str, cwd: Path) -> bool:
+    import subprocess
     try:
         result = subprocess.run(
             test_command,
@@ -675,6 +677,7 @@ def install_delta(venv_python: Path, package_delta: dict[str, str], absent: set[
     package_delta entries are name->target-version.
     absent entries are names to uninstall.
     """
+    import subprocess
     if absent:
         result = subprocess.run(
             [str(venv_python), "-m", "pip", "uninstall", "-y", *sorted(absent)],
@@ -702,6 +705,7 @@ def install_delta(venv_python: Path, package_delta: dict[str, str], absent: set[
 
 
 def bisect_packages(baseline: dict, candidate: dict, test_command: str, venv: Path, max_runs: int) -> dict:
+    import subprocess
     baseline_python = baseline.get("python", {})
     candidate_python = candidate.get("python", {})
     if baseline_python.get("implementation") != candidate_python.get("implementation") or major_version(
@@ -862,6 +866,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    import subprocess
     parser = build_parser()
     args = parser.parse_args(argv)
 

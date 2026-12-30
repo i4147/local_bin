@@ -13,7 +13,6 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import threading
 import time
@@ -362,6 +361,7 @@ class NanoPythonEditor:
             return False
 
     def run_python(self) -> None:
+        import subprocess
         if not self.filename:
             self.save()
         if not self.filename:

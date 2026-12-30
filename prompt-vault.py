@@ -21,7 +21,6 @@ There is deliberately no conditional template syntax.
 from __future__ import annotations
 import argparse
 from collections.abc import Iterator
-import concurrent.futures
 from dataclasses import dataclass
 import difflib
 from fnmatch import translate
@@ -30,16 +29,13 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import threading
 import time
 from typing import Any
 import urllib.error
 import urllib.request
-import xml.etree.ElementTree as ET
 
-from jsonschema import validate
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -422,6 +418,7 @@ def estimate_tokens(text: str) -> int:
 
 
 def assertion_results(output: str, expected: str | None, assertions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from jsonschema import validate
     checks = list(assertions)
     if expected is not None:
         checks.insert(0, {"type": "exact", "value": expected})
@@ -584,6 +581,7 @@ def attach_drift(rows: list[dict[str, Any]], baseline: dict[str, Any] | None) ->
 
 
 def save_report(rows: list[dict[str, Any]], path: Path, fmt: str) -> None:
+    import xml.etree.ElementTree as ET
     if fmt == "json":
         snapshots = {snapshot_key(row): row["output_hash"] for row in rows}
         payload = {"results": rows, "snapshots": snapshots}
@@ -628,6 +626,7 @@ def execute_eval(
     cache_path: Path,
     no_cache: bool,
 ) -> list[dict[str, Any]]:
+    import concurrent.futures
     cases = case_files(prompt)
     if not cases:
         msg = f"No cases found in {prompt.directory / 'cases'}"
@@ -645,6 +644,7 @@ def execute_eval(
 
 
 def git(*args: str, cwd: Path) -> str:
+    import subprocess
     try:
         result = subprocess.run(
             ["git", *args], cwd=cwd, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE

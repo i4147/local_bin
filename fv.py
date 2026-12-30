@@ -2,28 +2,18 @@
 from __future__ import annotations
 import argparse
 from collections.abc import Callable
-import dataclasses
 from dataclasses import dataclass
 import gzip
-import multiprocessing as mp
 import os
 from pathlib import Path
-import pydoc
 import re
 import shutil
 import sys
 import textwrap
 import time
-import tomllib
 from typing import TYPE_CHECKING, Any
 
-import argcomplete
-from loguru import logger
-from pygments import highlight
-from pygments.formatters import Terminal256Formatter
-from pygments.lexers import TextLexer, get_lexer_for_filename
 from pygments.styles import get_all_styles
-from pygments.util import ClassNotFound
 
 
 if TYPE_CHECKING:
@@ -162,6 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def load_config(path: Path) -> dict[str, Any]:
+    import tomllib
     if not path.is_file():
         return {}
     with path.open("rb") as fh:
@@ -170,6 +161,7 @@ def load_config(path: Path) -> dict[str, Any]:
 
 
 def configure_logging(verbose: bool, json_logs: bool, log_file: Path | None) -> None:
+    from loguru import logger
     logger.remove()
     level = "DEBUG" if verbose else "WARNING"
     if json_logs:
@@ -217,6 +209,7 @@ def load_task(task: tuple[int, Path, Options]) -> Result:
 
 
 def load_all(paths: list[Path], opts: Options) -> list[Result]:
+    import multiprocessing as mp
     tasks = [(index, path, opts) for index, path in enumerate(paths)]
     if len(paths) == 1 or opts.workers == 1:
         return [load_task(task) for task in tasks]
@@ -253,6 +246,10 @@ def select_entries(text: str, opts: Options) -> list[Entry]:
 
 
 def make_painter(source: Path, opts: Options) -> Painter:
+    from pygments import highlight
+    from pygments.formatters import Terminal256Formatter
+    from pygments.lexers import TextLexer, get_lexer_for_filename
+    from pygments.util import ClassNotFound
     if not opts.colour:
         return _plain
     try:
@@ -302,6 +299,7 @@ def render(entries: list[Entry], opts: Options, paint: Painter) -> str:
 
 
 def emit(text: str, opts: Options) -> None:
+    import pydoc
     if opts.no_pager or not sys.stdout.isatty():
         sys.stdout.write(text + "\n")
         sys.stdout.flush()
@@ -313,6 +311,7 @@ def emit(text: str, opts: Options) -> None:
 
 
 def follow_file(path: Path, opts: Options) -> int:
+    from loguru import logger
     logger.info("Following {} (Ctrl+C to stop)", path)
     position = path.stat().st_size
     errors = "strict" if opts.strict else "replace"
@@ -344,6 +343,10 @@ def follow_file(path: Path, opts: Options) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     # Pre-parse --config so the file can supply defaults before full parsing.
+    import dataclasses
+    import tomllib
+    import argcomplete
+    from loguru import logger
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("-O", "--config", type=Path, default=DEFAULT_CONFIG)
     known, _ = pre.parse_known_args(argv)

@@ -29,9 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from typing import TYPE_CHECKING, Any, Literal
-import urllib.request
 
 from dh import atomic_write
 from loguru import logger
@@ -285,6 +283,7 @@ def resolve_via_uv(specs: Sequence[str], *, pre: bool = False, constraints: Sequ
 
 def resolve_via_pip_tools(specs: Sequence[str], *, python_version: str | None = None, upgrade: bool = False, verbose: bool = False) -> list[Package]:
     """Resolve via pip tools."""
+    import tempfile
     pc = shutil.which("pip-compile")
     if not pc:
         msg = "backend 'pip-tools' requested but 'pip-compile' is not on PATH"
@@ -544,6 +543,7 @@ def why_not(pkgs: Sequence[Package], arg: str) -> str:
 
 def verify_hashes(pkgs: Sequence[Package]) -> int:
     """Verify hashes."""
+    import urllib.request
     failures = 0
     for p in pkgs:
         if not p.sha256:

@@ -15,7 +15,6 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import stat
-import subprocess
 import sys
 import tarfile
 from typing import BinaryIO
@@ -456,6 +455,7 @@ def collect(path: Path, only: list[str], ignore: list[str]):
 
 
 def main() -> int:
+    import subprocess
     args = parse_args()
     path_a, path_b = Path(args.a), Path(args.b)
     ignores = DEFAULT_IGNORES + args.ignore

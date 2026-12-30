@@ -15,7 +15,6 @@ import re
 import shlex
 import stat
 import sys
-import tempfile
 import threading
 from time import perf_counter
 import tokenize
@@ -23,7 +22,6 @@ import traceback
 from typing import TYPE_CHECKING, cast
 
 import libcst as cst
-from loguru import logger
 from rich.console import Console
 from rich.text import Text
 
@@ -247,6 +245,7 @@ class Stripper:
 
     @staticmethod
     def _atomic_write(path: Path, data: bytes, original: bytes, *, no_fsync: bool = False) -> None:
+        import tempfile
         mode = stat.S_IMODE(path.stat().st_mode)
         fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
         temp = Path(name)
@@ -320,6 +319,7 @@ class DiscoveryIssue:
 
 
 def record_discovery_error(path: Path, exc: Exception, issues: list[DiscoveryIssue] | None) -> None:
+    from loguru import logger
     error = f"{type(exc).__name__}: {exc}"
     if issues is not None:
         issues.append(DiscoveryIssue(path, error))
@@ -535,6 +535,7 @@ def format_result_line(console: Console, idx: int, total: int, fname: str, saved
 
 
 def main() -> int:
+    from loguru import logger
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("inputs", nargs="*", type=Path, metavar="PATH", help="Files/directories to process (default: current directory recursively)")
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
@@ -692,6 +693,7 @@ def main() -> int:
 
 
 def write_json_report(path: Path, report: dict[str, object]) -> None:
+    import tempfile
     data = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     temporary = Path(name)
@@ -707,6 +709,7 @@ def write_json_report(path: Path, report: dict[str, object]) -> None:
 
 
 def entrypoint() -> int:
+    from loguru import logger
     try:
         return main()
     except KeyboardInterrupt:

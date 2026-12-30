@@ -12,7 +12,6 @@ with contextlib.suppress(SystemExit):
 
 import argparse
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from fnmatch import translate
 import os
@@ -22,10 +21,7 @@ import sys
 from typing import Iterable, Optional
 
 import libcst as cst
-import libcst.matchers as m
-from loguru import logger
 from rich.console import Console
-from rich.text import Text
 
 
 def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
@@ -166,6 +162,7 @@ class MainGuardTransformer(cst.CSTTransformer):
         self._sys_still_needed = True
 
     def _is_main_guard(self, node: cst.If) -> bool:
+        import libcst.matchers as m
         return m.matches(
             node.test,
             m.Comparison(
@@ -180,6 +177,7 @@ class MainGuardTransformer(cst.CSTTransformer):
         )
 
     def _is_sys_exit_main(self, node: cst.SimpleStatementLine) -> bool:
+        import libcst.matchers as m
         if len(node.body) != 1:
             return False
         stmt = node.body[0]
@@ -307,6 +305,7 @@ def process_one_file(path: Path, dry_run: bool, make_backup: bool) -> ProcessRes
 
 
 def collect_python_files(paths: Iterable[Path]) -> list[Path]:
+    from loguru import logger
     files: list[Path] = []
     for p in paths:
         p = p.resolve()
@@ -340,6 +339,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from loguru import logger
+    from rich.text import Text
     parser = build_parser()
     args = parser.parse_args()
 
