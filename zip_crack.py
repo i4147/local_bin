@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import sys
 import time
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Any
 import zlib
 
 from loguru import logger
