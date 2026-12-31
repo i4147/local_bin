@@ -1,19 +1,162 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Conservative Docker cleanup with compose-project attribution.
+r"""PROMPT: docker-cleanup.py, a conservative Docker cleanup CLI.
 
-Python 3.11+, standard library only.
-Destructive actions are dry-run by default; pass --yes to execute.
-Volumes are only removed when explicitly selected by --project or
---volume.
+PURPOSE & SCOPE
+- Single-file CLI "docker-cleanup" for Linux and Termux/Android; shebang
+  "#!/data/data/com.termux/files/usr/bin/env python"; Python 3.11+, standard library only
+  (tomllib for config); shells out to the docker CLI for all inspection and mutation.
+- Previews and removes Docker resources with compose-project attribution. Destructive
+  actions are dry-run by default (--yes executes); volumes are only removed when explicitly
+  selected via --project or --volume; the tool fails closed when it cannot verify resource
+  references; image sizes are conservative (UniqueSize when available) and volume sizes are
+  never estimated.
 
-The tool intentionally fails closed when it cannot verify resource
-references.
-It reports conservative image sizes (UniqueSize when available) and
-does not estimate volume sizes.
+FUNCTIONAL REQUIREMENTS
+- Subcommands (argparse, prog "docker-cleanup", description "Preview and safely remove
+  Docker resources with compose attribution."; subparsers required):
+  - preview [-j/--json]: report reclaimable/protected resources; -j emits the full data
+    structure as JSON (indent=2, sort_keys=True).
+  - config: show the keep-list configuration.
+  - apply with a required mutually exclusive selector: -p/--project NAME (remove resources
+    labeled with that compose project) or -v/--volume NAME (repeatable, exact volume name);
+    plus -k/--keep-image (repeatable, protects an exact image name/tag) and -y/--yes
+    (without it, commands are printed but not executed, with the line
+    "  (dry run; pass --yes to execute)" after each).
+- Exit codes: 0 success; 2 on CleanupError (stderr "docker-cleanup: error: {exc}");
+  130 on KeyboardInterrupt (stderr "\nInterrupted.").
+- All docker invocations run without a shell and with stdin=DEVNULL; a missing docker binary
+  raises CleanupError("Docker CLI not found. Install Docker and ensure `docker` is on
+  PATH."); failing commands raise CleanupError("{shlex-joined command} failed (exit {rc}):
+  {stderr or stdout}") unless check=False.
+- Inventory (snapshot): docker ps -a, docker image ls -a --no-trunc, docker volume ls,
+  docker network ls (all with --format "{{json .}}", one JSON object per line, parse errors
+  are CleanupError), then docker inspect (containers with --size) per object. Compose
+  attribution reads the label "com.docker.compose.project" (PROJECT_LABEL). Containers
+  record id/name (leading "/" stripped)/state/project/image id/image names (Config.Image
+  split)/rw size (SizeRw) and referenced volumes/networks; images record id/tags (RepoTags
+  minus "<none>:<none>")/project/size/size source/dangling flag/container protection;
+  volumes record name/project/protection; networks record name/id/project/protection/builtin
+  (bridge, host, none).
+- Protection model: every container, including created and stopped ones, protects its image,
+  mounted volumes and connected networks (intentionally stricter than only running
+  containers); images referenced by any container are never candidates.
+- Keep configuration: TOML at ~/.config/docker-cleanup/keep.toml (CONFIG_PATH) with
+  [[keep]] tables {type = "image"|"project"|"volume", name, why}; unreadable or malformed
+  config raises CleanupError; a type "project" entry protects all resources carrying that
+  compose label; type "image" protects by displayed tag list or image id; type "volume"
+  protects by exact name.
+- preview output (text): "RECLAIMABLE {human bytes}"; then per non-empty group a line
+  "  {group name:<34} {human bytes:>10}   {details}" where details join "{n} images",
+  "{n} containers", "{n} volumes (size unknown)", "{n} networks"; groups are
+  'compose project "{name}"', "dangling images" (untagged, unattributed) and "unattributed
+  images", sorted by name; then "PROTECTED {human bytes}" with lines
+  "  {type} {name}  [{size} ]({why})" (size omitted for volumes/networks); then a blank
+  line and the fixed note: "Image sizes use UniqueSize where Docker provides it; container
+  writable layer sizes are from inspect --size. Volumes and networks are not included in
+  byte totals. macOS/Windows VM files may not shrink automatically after Docker reports
+  reclaimed bytes."
+- config output: "Config: {CONFIG_PATH}"; with no entries "No keep entries configured."
+  plus "\nExample:" and the sample block '  [[keep]]', '  type = "image"', '  name =
+  "postgres:16"', '  why = "needed offline"'; otherwise one line per entry
+  "  {type}: {name}{why}" where why renders as " {EM} {why}" when set ({EM} = chr(8212)).
+- apply --project: refuse when the project is config-protected ("Project {p!r} is protected
+  by config: {why or 'excluded'}") or has a running container ("Refusing to remove running
+  container {name!r}."); then remove the project's containers first with
+  "docker container rm {id}" (never -f, never -v); remove project-labeled images that are
+  not referenced by any container outside the project and whose tags/id do not match
+  --keep-image or config ("docker image rm {id}"); remove project-labeled volumes not
+  referenced by any container ("docker volume rm {name}"); remove project-labeled non-builtin
+  networks not referenced by any container ("docker network rm {id}"); with --yes, print
+  "\nAfter-action Docker disk usage:" followed by "docker system df" output (stdout or
+  stderr, rstripped; check=False).
+- apply --volume: refuse unknown names ("Unknown volume(s): {sorted, comma-joined}"),
+  in-use volumes ("Refusing to remove in-use volume {name!r}.") and protected volumes
+  ("Volume {name!r} is protected: {reason}"); otherwise "docker volume rm {name}" per
+  volume, sorted.
 
-"""
+PUBLIC INTERFACE
+- Constants: PROJECT_LABEL: str = "com.docker.compose.project"; CONFIG_PATH = Path.home() /
+  ".config" / "docker-cleanup" / "keep.toml"; _SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.
+  [0-9]+)?)\s*([kmgtpe]?i?b)?\s*$", re.IGNORECASE).
+- class CleanupError(RuntimeError).
+- Functions (exact signatures):
+  - run(args: list[str], *, check: bool = True, stdin: Any = subprocess.DEVNULL) ->
+    subprocess.CompletedProcess[str]: subprocess.run with PIPEd stdout/stderr, text=True,
+    check=False, then error handling as above.
+  - json_lines(text: str, command: str) -> list[dict[str, Any]]: parse "{{json .}}" lines;
+    blank lines skipped; non-dict values dropped; bad JSON -> CleanupError("Could not parse
+    JSON output from {command}: {line!r}").
+  - docker_list(*args: str) -> list[dict[str, Any]]: run ["docker", *args, "--format",
+    "{{json .}}"] and parse.
+  - inspect(kind: str, identifier: str, *, size: bool = False) -> dict[str, Any]: docker
+    inspect [--size] kind identifier; returns the first object; CleanupError("Could not
+    parse `{command}` output") on bad payloads.
+  - bytes_value(value: Any) -> int: parse Docker size strings ("1.2GB") with binary
+    multipliers (B, KB/KIB, MB/MIB, GB/GIB, TB/TIB, PB/PIB, EB/EIB -> powers 0..6 of 1024);
+    ints/floats cast; unknown -> 0.
+  - human_bytes(value: int) -> str: "{v} B" below 1024, else one decimal through
+    KB/MB/GB/TB/PB (PB cap; "{value} B" fallback).
+  - labels_from(inspected: dict[str, Any]) -> dict[str, str]: Config.Labels or {}.
+  - project_of(inspected: dict[str, Any]) -> str | None: PROJECT_LABEL value or None.
+  - load_config() -> list[dict[str, str]]: entries {"type", "name", "why"} for valid
+    [[keep]] tables; missing file -> []; OSError/TOMLDecodeError -> CleanupError("Cannot
+    read config {CONFIG_PATH}: {exc}"); non-array keep -> CleanupError("`keep` in
+    {CONFIG_PATH} must be an array of tables").
+  - keep_image_names(args: argparse.Namespace) -> set[str]: config image names union
+    --keep-image values.
+  - is_kept(kind: str, name: str, project: str | None, config: list[dict[str, str]],
+    cli_images: set[str]) -> str | None: reason string or None; image names in cli_images
+    -> "kept by --keep-image or config"; config matches -> why or "kept by config".
+  - snapshot() -> dict[str, Any]: {"containers", "images", "volumes", "networks"} lists
+    with the fields described above.
+  - preview_data(args: argparse.Namespace) -> dict[str, Any]: {"reclaimable_bytes",
+    "protected_bytes", "groups", "protected", "config_path", "config_entries", "note"}.
+  - print_preview(data: dict[str, Any], as_json: bool) -> None; print_config() -> None;
+    action(args: argparse.Namespace, command: list[str]) -> None (print the shlex-joined
+    command, execute only with --yes); apply_project(args: argparse.Namespace) -> None;
+    apply_volumes(args: argparse.Namespace) -> None; build_parser() ->
+    argparse.ArgumentParser; main() -> int; guard "if __name__ == '__main__':
+    raise SystemExit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- preview_data: builds groups (defaultdict with {"bytes": 0, "images": [], "containers":
+  [], "volumes": [], "networks": []}) and a protected list. Containers with a kept project
+  go to protected (bytes = rw size); otherwise they feed the project group's byte total.
+  Images: protected when referenced by a container ("referenced by a container (including
+  stopped/created)"), or project-kept, or kept by tag-list display (tags joined with ", "
+  when present, else id[:12]) or by image id; otherwise grouped under their compose project,
+  "dangling images" (no tags, no project) or "unattributed images", adding their size.
+  Image size uses UniqueSize when non-zero (size_source "UniqueSize"), else falls back to
+  Size with size_source "Size (fallback; not unique)". Volumes and networks join their
+  project groups without byte contributions (no portable per-volume size exists in the
+  CLI JSON); volume/network sizes in the protected list are None.
+- apply ordering: containers, then images, then volumes, then networks; each removal goes
+  through action() which prints the exact command line before running it.
+- Sizing arithmetic uses binary (1024-based) multipliers even though Docker prints decimal
+  units; keep that behavior.
+- All docker JSON is read via "--format {{json .}}" list commands plus per-object
+  "docker inspect"; no docker API client dependency.
+
+EDGE CASES & ERROR HANDLING
+- Empty/blank lines and non-dict JSON values in docker output are tolerated; malformed JSON
+  lines are hard errors.
+- Missing docker binary, failing docker commands, unreadable keep.toml, unknown volumes,
+  running containers, in-use volumes and protected resources all raise CleanupError and
+  exit 2; nothing is removed in those cases before the error is raised (checks run before
+  the first destructive command per selector).
+- Hard-linked semantics do not apply; the tool never uses rm -f or prune commands.
+- Builtin networks (bridge, host, none) and any container-referenced resource are never
+  removed.
+- "--format {{json .}}" placement: the format flag is appended after the subcommand args.
+
+NON-FUNCTIONAL
+- Dry-run by default; every executed command is echoed first (shlex.join) so runs are
+  auditable; no shell interpolation anywhere (shlex quoting only for display).
+- Deterministic output: groups and config entries printed sorted; volumes processed sorted.
+- Conservative reporting: UniqueSize preferred, no volume size estimates, explicit note
+  about macOS/Windows VM disk shrinkage.
+- Stdlib only; works anywhere the docker CLI is on PATH (Termux proot/chroot included)."""
 
 from __future__ import annotations
 import argparse

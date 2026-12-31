@@ -1,13 +1,333 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Group similar files under a directory tree by pairwise similarity
-score.
+r"""PROMPT: similarity_check.py -- a Typer-based CLI ("similarity
+check") that scans a directory tree (or an explicit list of files/directories), extracts
+multi-signal features from every file (normalized token n-grams, Python AST skeleton,
+imports, called APIs, CLI flags, definition names, doc/comment/filename vocabulary),
+scores every candidate pair with IDF-weighted cosine similarity plus token containment
+and filename similarity, clusters files that do nearly the same job, and writes a JSON
+report plus a Markdown report and a self-contained SVG dashboard.
 
-CLI entry point; writes Markdown and SVG reports to the output
-directory unless disabled.
+PURPOSE & SCOPE
+- Single-file CLI, Python 3.11+ (shebang "#!/data/data/com.termux/files/usr/bin/env
+  python"). Third-party: typer. Also imports atomic_write and should_skip from "dh", an
+  external personal helper module NOT part of this repo (atomic_write(path, text,
+  encoding="utf-8") writes atomically via temp file + rename; should_skip(path: Path)
+  -> bool excludes non-analyzable paths such as VCS dirs, caches and hidden entries --
+  reimplement equivalents if unavailable).
+- Analysis is static: no file is executed. Non-Python files use lexical, filename and
+  vocabulary features only (no AST). Python files that fail to parse fall back to
+  lexical features (recorded in the report).
+- All report artifacts go to --out-dir: similarity_report.json (always), similarity-
+  report.md (only when --no-md is passed, see CLI quirk below), similarity_report.svg
+  (unless --no-svg).
 
-"""
+CLI SURFACE (typer.Typer app with add_completion=False, context_settings
+{"help_option_names": ["--help"]}, pretty_exceptions_show_locals=False; a single
+@app.command() named main; __main__ guard calls app())
+- roots: optional list[Path] argument -- files/directories to scan (default: --root).
+- --root PATH: root directory to walk recursively (default: ROOT = Path.cwd().
+  resolve() evaluated at import).
+- --out-dir PATH: output directory (default: current working directory, resolved);
+  created with parents.
+- --threshold FLOAT: minimum score for two files to share a group (default 0.25).
+- --workers / -j INT: worker processes (default 0 = os.cpu_count() or 1).
+- --no-svg: boolean flag, default False; passing it sets it True and suppresses the
+  SVG report.
+- --no-md: boolean flag, default True -- the Markdown report is OFF by default; note
+  the Click/Typer quirk that a single-name boolean flag carries flag_value = not
+  default, so passing --no-md sets the value to False and therefore ENABLES the
+  Markdown report. Reproduce exactly.
+- Behavior: when several roots are given, or the first is a plain file, the file list
+  is the merge of the roots (each dir discovered recursively, each file taken as-is,
+  duplicates removed, final list sorted) and that list is scanned; a missing root
+  prints "root does not exist: {path}" to stderr and exits with code 2 (the source
+  forgets to import sys for this branch; implement the intended stderr + exit 2).
+- Console progress (stdout, flush=True): "[1/5] extracting features from {n} files
+  ({workers} workers) ...", "[2/5] computing IDF-weighted cosine similarity ...",
+  "      cos_all: {a}, cos_api: {b}, cos_purpose: {c} pairs", "[3/5] building
+  candidate pairs and scoring ...", "      candidate pairs: {n}", "[4/5] clustering
+  {n} scored pairs ...", then "[5/5] wrote {json path} ({KiB:.0f} KiB)", optional
+  "      wrote {md path}" / "      wrote {svg path} ({KiB:.0f} KiB)", and a final
+  "done: {g} groups covering {in}/{n} files; {s} singletons ({p} Python, {o} other)".
+
+MODULE CONSTANTS
+- ROOT = Path.cwd().resolve(); MAX_FILE_BYTES = 2 * 1024 * 1024; MAX_LEX_TOKENS =
+  30000; LEX_N = 5; AST_N = 6; SHINGLE_SAMPLE = 3; API_PREFIXES = ("call", "imp",
+  "opt"); _LEXICON: set[str] module global set by the pool initializer.
+- FEATURE_WEIGHTS = {lex: 1.0, anon: 0.7, ast: 0.9, call: 2.0, imp: 2.2, opt: 3.0,
+  word: 1.1, stem: 3.2, def: 1.2}.
+- _hash_shingle(s) = zlib.crc32(s.encode("utf-8", "replace")) & 0xFFFFFFFF.
+- STOPWORDS: frozenset (234 source entries, duplicates harmless) = the classic English
+  stopword list (a, about, above, after, again, against, all, also, am, an, and, any,
+  are, as, at, be, because, been, before, being, below, between, both, but, by, can,
+  cannot, could, did, do, does, doing, down, during, each, few, for, from, further,
+  had, has, have, having, he, her, here, hers, herself, him, himself, his, how, i, if,
+  in, into, is, it, its, itself, just, me, more, most, my, myself, no, nor, not, now,
+  of, off, on, once, only, or, other, our, ours, ourselves, out, over, own, same, she,
+  should, so, some, such, than, that, the, their, theirs, them, themselves, then,
+  there, these, they, this, those, through, to, too, under, until, up, very, was, we,
+  were, what, when, where, which, while, who, whom, why, will, with, would, you, your,
+  yours, yourself, yourselves) plus a code/CLI vocabulary (args, argv, arg, argument,
+  arguments, call, called, code, command, commands, data, default, defaults, file,
+  filename, files, function, functions, get, help, import, input, line, lines, list,
+  main, module, name, names, none, null, option, options, output, path, paths, print,
+  program, return, returns, run, script, scripts, self, set, str, string, strings,
+  sys, true, false, type, types, use, used, user, value, values, var, version,
+  versions, via, working, work, cli, tool, tools, utility, utils) plus path/system
+  tokens (com, termux, usr, local, home, env, python3, python, bin, sbin, opt, tmp,
+  etc, dev, var) plus editor/misc tokens (coding, utf, indent, expandtab, tabstop,
+  shiftwidth, fileencoding, http, https, www, html, wwwwww, newline, endcode,
+  operator, todo, note, fixme).
+- GENERIC_STEM_TOKENS (frozenset): to, from, into, and, the, a, an, of, for, with, by,
+  on, in, at, is, are, new, old, v1, v2, v3, py, python, simple, fast, auto, mini,
+  test, tests, tools, tool, utils, util, utility, cli, x, xx, extra, super, better,
+  best, small, big, my, run, runner, file, files, dir, dirs, the2, s, es, er, ing, ed,
+  2, 3, 4, 5, 10, one, two, three.
+- STEM_SEED (frozenset, 161 tokens): to, md, js, ts, rs, c, cpp, cc, py, ipynb, txt,
+  csv, json, xml, yaml, yml, toml, ini, cfg, sql, sqlite, db, pdf, png, jpg, jpeg,
+  gif, webp, svg, img, image, images, html, htm, css, lua, rst, srt, vcf, pkl, whl,
+  tar, zip, xz, gz, bz2, rar, 7z, ttf, otf, woff, woff2, url, uri, http, https, www,
+  web, api, cli, gui, ai, ml, nlp, ocr, tts, wav, mp3, mp4, mkv, avi, mov, vid, video,
+  audio, font, fonts, doc, docs, docx, xls, xlsx, ppt, pptx, git, gh, repo, repos,
+  pip, pypi, pkg, pkgs, lib, libs, env, venv, req, reqs, github, gitlab, gist, ghpy,
+  dh, log, logs, hash, dup, dedup, dups, dir, size, sizes, b64, base64, hex, bin, oct,
+  elf, elf64, qr, qrc, em, emoji, utf, ascii, unicode, trans, transwords, translate,
+  translator, langdict, dic, dict, word, words, list, clean, cleaner, cleanup, fmt,
+  format, formatter, pretty, min, minify, strip, stripper, rmc, rmcts, rmca, rmcst,
+  eximports, imports, importz, importtools, csv2json, pkl2json, sqltojson,
+  sqlite2json, xml_yaml2json, vcf2json.
+- PALETTE: 12 hex colors ["#5eead4", "#93c5fd", "#fca5a5", "#fcd34d", "#c4b5fd",
+  "#86efac", "#f9a8d4", "#67e8f9", "#fdba74", "#a5b4fc", "#bef264", "#d8b4fe"];
+  E = html.escape(str(x)) helper.
+- Non-ASCII literals in output strings (use chr()): middle dot chr(0xB7) (group
+  labels, Markdown/SVG separators), em dash chr(0x2014) (Markdown group headings and
+  member lines, SVG footer), en dash chr(0x2013) (Markdown similarity range), ellipsis
+  chr(0x2026) (truncation), left-right arrow chr(0x2194) (SVG top pairs), almost-
+  equal chr(0x2248) (SVG subtitle).
+
+FILE DISCOVERY & READING
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator
+  [Path]: a drop-in replacement for Path.glob/rglob with identical pattern semantics
+  (*, ?, [...], whole-component **, dotfiles matched, ** never descends symlinked
+  dirs) but driven by os.scandir so entries are classified without extra stat calls.
+  Rejects absolute patterns (NotImplementedError "Non-relative patterns are
+  unsupported"), empty non-recursive patterns (ValueError f"Unacceptable pattern:
+  {pattern!r}"), and "**" inside a component (ValueError "'**' can only be an entire
+  path component"); ".." components are allowed; a trailing "/" appends an empty
+  part; per-component matchers are fnmatch.translate regexes, cached per unique
+  part; recursion inserts a leading "**"; directories are yielded depth-first
+  (parent before children).
+- discover_files(root) -> sorted list of every file under root (via _scandir_glob(
+  root, "*", recursive=True)) that is a file and not should_skip(p).
+- read_source(path) -> (text, encoding): raw bytes capped at MAX_FILE_BYTES; decode
+  trying "utf-8", "utf-8-sig", "latin-1"; final fallback utf-8 with errors="replace"
+  reported as "utf-8/replace".
+
+FEATURE EXTRACTION
+- build_stem_lexicon(names) -> set[str]: counts tokens from every file's stem
+  (lowercased): runs of [a-z]{2,} after replacing digits with spaces, plus camelCase
+  splits (regex ([a-z])([A-Z]) -> "\1 \2", lowercased, [a-z]{2,} runs); keeps tokens
+  with count >= 2 and 2 <= len <= 18, unioned with STEM_SEED entries matching
+  [a-z]{2,18}.
+- normalise_stem(name, lexicon) -> (letters, toks, core): letters = stem lowercased
+  with non-[a-z] removed; a DP finds the best segmentation into lexicon words:
+  candidate substrings letters[i:j] for j in i+2 .. min(len, i+18) score
+  len(cand)**1.15 + 2.5 when in the lexicon else -1.1*len(cand); states below -1e8
+  are abandoned; toks = winning token tuple; core = toks not in GENERIC_STEM_TOKENS
+  with length >= 3.
+- _words(text): regex [a-zA-Z][a-zA-Z0-9_'-]{2,} over the lowercased text, strip
+  "_-'", split each into [a-z]+|[A-Z][a-z]*|[0-9]+ parts, keep parts with len >= 3
+  that are not STOPWORDS and not all digits.
+- _dotted(node): dotted attribute chain ("a.b.c"); a Call renders as "()" tail.
+- _generic_lex_tokens(text): regex [A-Za-z_]\w*|[0-9]+(?:\.[0-9]+)?|[^\s\w];
+  identifiers -> "n:" + lower, numbers -> "NUM", everything else -> "op:" + char.
+- _python_lex_tokens(text): tokenize.generate_tokens over io.StringIO; drop COMMENT,
+  NL, NEWLINE, INDENT, DEDENT, ENCODING, ENDMARKER, ERRORTOKEN; NAME -> "kw:" + s
+  when keyword.iskeyword(s) else "n:" + s.lower(); NUMBER -> "NUM"; STRING -> "STR";
+  OP -> "op:" + s; other non-blank -> "op:" + stripped; TokenError/IndentationError/
+  SyntaxError/ValueError are swallowed; empty result falls back to the generic lexer.
+- _shingles(seq, n, prefix, sampled=False) -> set[int]: when len(seq) < n, the whole
+  sequence is one shingle ("prefix" + "|".join(seq)) or an empty set; otherwise
+  every n-gram "prefix|tok|...|tok" is hashed with crc32; sampled=True keeps only
+  hashes with h % SHINGLE_SAMPLE == 0.
+- extract(path, lexicon) -> info dict. Base fields: name, is_python (suffix == ".py"),
+  extension, bytes (utf-8 length), lines (count of "\n" + 1), sha256 (first 16 hex),
+  encoding, ast_ok, parse_error, imports/calls/options/defs (lists), doc_words,
+  docstring, lex_shingles, features. Plus stem, stem_tokens, stem_core from
+  normalise_stem. Token stream (python or generic lexer) capped at MAX_LEX_TOKENS;
+  token_count recorded; lex_shingles = full (unsampled) LEX_N shingles with prefix
+  "lex:" (used for containment); sampled shingles feed "lex:{h}" features; the same
+  stream with identifier tokens ("n:*") replaced by "ID" feeds "anon:{h}" features.
+  Feature accumulation: feats[f"{prefix}:{value}"] += FEATURE_WEIGHTS[prefix] *
+  weight; values under prefixes call/imp/opt also go to an api vector. Word features
+  come from comments ("#..." lines of the first 4000 chars) for Python, or the first
+  8000 chars plus comments otherwise; top 60 words by count with weight 1.0 +
+  log(count) (Python docstring words use 1.5 + 1.5*log(count)); stem tokens add
+  weight 0.7 (all) / 1.0 (core) / 1.2 (whole letter string). Python-only AST pass
+  (ast.parse; SyntaxError/ValueError -> ast_ok False + parse_error recorded): module
+  docstring (first 300 whitespace-normalized chars); iterative skeleton walk pushing
+  node type names; ast.Call -> _dotted(func) recorded as a call (weight 1.0, plus
+  the last dotted segment at 0.6) and constant string args among the first 3
+  arguments: values starting with "-" of length <= 40 become CLI options (prefix
+  "opt"); other string constants under 40 chars not starting with "http" or "/"
+  contribute up to 6 words at weight 0.5; ast.Import -> module name (first segment
+  weight 1.0, full name 0.6); ast.ImportFrom -> module (first segment 1.0);
+  ast.Attribute -> "call" feature at 0.4; FunctionDef/AsyncFunctionDef/ClassDef ->
+  name recorded in defs, words added as "def" features; the node-type skeleton is
+  shingled with AST_N and prefix "ast:" (sampled). Post-processing: imports, calls,
+  options and defs sorted-unique; doc_words deduped (minus STOPWORDS) capped at 40;
+  call:* and word:* feature values capped at 5.0. A separate purpose vector is
+  built from the cleaned lists: imp:first-segment 3.0 + imp:full 1.2; call:full 0.9
+  + call:tail 0.4; opt 3.0; def word 1.0 per distinct word; doc word 1.0; stem
+  token 1.5 / core 2.0 / letters 1.0. info carries "features", "api_features",
+  "purpose_features".
+- _init_worker(lexicon) sets the module global _LEXICON; _extract_path(path) ->
+  extract(path, _LEXICON) (ProcessPoolExecutor entry points).
+
+SIMILARITY & CLUSTERING
+- cosine_pairs(vecs, n, min_score, max_df) -> {(i, j): cos}: postings per feature;
+  features with df < 2, df > max_df or df > n * 0.45 are dropped; idf = log((n+1)/
+  (df+1)) + 0.15; norms accumulate (idf-weighted values, filtered features only) and
+  every co-occurring pair accumulates a dot product; cos = dot / sqrt(norm_i *
+  norm_j); pairs below min_score are dropped.
+- containment(a, b) = |a & b| / min(|a|, |b|) (0 when either set is empty).
+- approx_containment_pairs(sets, min_score, max_df=180): postings per shingle; skips
+  shingles with df < 2 or df > max_df; overlap counts per pair; score = overlap /
+  max(1, min(sizes)); keeps pairs >= min_score.
+- name_candidates(infos) -> candidate index pairs: groups by stem tokens (core or
+  tokens) of length >= 3, by "w"+token for tokens >= 5 chars, and by stem prefixes
+  "^"+letters[:4] (stem >= 4) and "^"+letters[:6] (stem >= 6); groups larger than
+  400 are skipped; all within-group pairs become candidates.
+- name_similarity(a, b): equal letter strings -> 1.0, empty -> 0.0; otherwise
+  seq = difflib.SequenceMatcher(None, stemA, stemB).ratio(), jac = jaccard of the
+  core (or token) sets; sim = 0.55*seq + 0.45*jac; boosted to max(sim, 0.70 +
+  0.20*seq) when the token sets are identical and seq >= 0.55, and to max(sim, 0.62
+  + 0.18*seq) when one stem is a prefix or suffix of the other (min length >= 3);
+  capped at 1.0.
+- final_score(cos_all, cont, cos_api, cos_purpose, name): code = 0.55*cos_all +
+  0.30*cont + 0.15*cos_api; purpose = 0.50*cos_purpose + 0.25*cos_api + 0.25*name;
+  s = 0.52*code + 0.48*purpose; when name >= 0.72, s = max(s, 0.47 + 0.40 *
+  max(cos_purpose, cos_api, cos_all, cont)); when cont >= 0.85 and cos_all >= 0.55,
+  s = max(s, 0.86 + 0.12*cont); return min(1.0, s).
+- cluster(n, scores, threshold) -> (groups, density): neighbours are edges with
+  score >= threshold * 0.6 (sorted descending); density = sum of neighbour scores;
+  leaders processed by (density, neighbour count) descending; frontier expansion:
+  a candidate joins when its edge >= threshold, the average over its positive links
+  to the group is >= threshold * 0.45, and (groups of 5+) the average over ALL links
+  is >= threshold * 0.28; one refinement pass moves members to a group whose average
+  link exceeds the current one by more than 0.15 when it is >= threshold * 0.85.
+
+REPORT ASSEMBLY (build_report(root, threshold, workers, files=None) -> dict)
+- Extraction: ProcessPoolExecutor(max_workers=workers, initializer=_init_worker,
+  initargs=(lexicon,)) with chunksize = max(1, n // (workers * 8)) when workers > 1
+  and n > 1, otherwise sequential. Similarity stage: with workers > 1 the four
+  computations run in a pool capped at 4 processes: cosine_pairs(features, n, 0.05,
+  300), cosine_pairs(api, n, 0.12, 400), cosine_pairs(purpose, n, 0.12, 400),
+  approx_containment_pairs(lex_shingle_sets, 0.30); otherwise sequential. Candidates
+  = union of those four pair sets plus name_candidates; each candidate gets
+  components {cos_all, containment, cos_api, cos_purpose, name_sim} and a
+  final_score; pairs scoring >= 0.22 are kept as scores.
+- Groups: cluster(n, scores, threshold); multi-member groups sorted by (-size,
+  -density sum); each group record: signal_averages (rounded 4), id "G{gi:03d}",
+  label/keywords/stem_family from group_label (shared core tokens joined with "-",
+  then two spaces + chr(0xB7) + two spaces + up to 4 purpose words; falls back to
+  the first member's name), size, medoid (member with max in-group score sum),
+  basis (near-duplicate / heavily shared code when avg(cos_all, containment) >=
+  0.65; mixed when >= 0.40; same job family, different implementations when purpose
+  avg >= 0.60; else loosely related), confidence (high/medium/low at cohesion
+  0.72/0.58), cohesion, strong_link_density, avg/min/max similarity, shared
+  imports/CLI options/definitions (intersected, capped 15), recommendation
+  ("near-duplicate: consolidate into one file" when max intra >= 0.88; "strong
+  overlap: pick one canonical file, retire the rest" when avg >= 0.7; else
+  "review: files appear to do the same job"), members (file, lines, bytes, sha256,
+  ast_ok, is_python, nearest_in_group + nearest_score, imports/options/top_functions
+  capped 18, docstring; medoid listed first), top_pairs (6 best in-group pairs).
+- Also: top_pairs (all scored pairs >= 0.45, sorted, capped 80, with components and
+  same_group flag); exact_duplicate_sets (files grouped by 16-hex sha256, sets > 1);
+  functional_families (stem-core keywords with >= 5 files: keyword, scripts,
+  in_groups, up to 8 example names, sorted -scripts then keyword); singletons.
+- Report dict keys: schema_version "1.1", generated_at (UTC, seconds), repository
+  "i4147/bin_oct" (hardcoded brand string), root, method {goal "group files that do
+  nearly the same job", signals = FEATURE_WEIGHTS, score_formula text ("0.52*(0.55*
+  cos_all + 0.30*containment + 0.15*cos_api) + 0.48*(0.50*cos_purpose + 0.25*
+  cos_api + 0.25*name_sim); plus a filename-variant boost (name_sim >= 0.72) and a
+  near-literal-copy boost (containment >= 0.85)"), idf text ("log((N+1)/(df+1)) +
+  0.15; features with df > 300 or df > 45% of N are dropped"), candidate_generation
+  list, clustering description, group_threshold, workers, score_components
+  descriptions, caveats (4: static analysis only; non-Python lexical-only; parse
+  failures lexical-only; similarity is overlap not equivalence)}, summary
+  {files_analyzed, python_files, non_python_files, groups, files_in_groups,
+  singletons, largest_group, scored_pairs, pairs_at_or_above_threshold,
+  near_duplicate_pairs (score >= 0.88), exact_duplicate_sets, parse_failures,
+  total_lines}, exact_duplicate_sets, functional_families, unparseable_files,
+  groups, top_pairs, singletons (sorted names), files (per-file: name, is_python,
+  extension, lines, bytes, sha256, encoding, ast_ok, parse_error, stem, stem_words,
+  docstring, imports/options capped 25), pair_scores_for_heatmap (every scored pair
+  with components, rounded 4).
+
+OUTPUT RENDERING
+- render_markdown(rep, out): "# File similarity report"; a generated-at line with
+  chr(0xB7) separators and the summary counts; pointer to the JSON/SVG versions;
+  "## Method (short)" paragraph quoting the score formula and threshold; "##
+  Overview" table (first 60 groups: id, size, avg score 3 decimals, medoid in
+  backticks, label with "|" escaped) plus an ellipsis note for the rest; "## Groups
+  in detail": per group a "### {id} chr(0x2014) {label}" heading, size/avg line with
+  an en-dash range, suggested keeper, basis + confidence + cohesion, recommendation,
+  optional shared imports/CLI flags/definitions lines (backticked, capped 12), a
+  <details><summary>members</summary> block listing "`file` chr(0x2014) N lines"
+  with nearest neighbor; "## Strongest pairs overall" table (top 30: A, B, score,
+  containment, name); "## Functional domains" table (top 40 keywords with counts,
+  grouped counts and up to 4 examples); "## Caveats" bullet list. Written with
+  atomic_write(out, text + "\n", encoding="utf-8").
+- render_svg(rep, out): a 1920x1980 dark-themed SVG (monospace font family, dark
+  gradient background, helper functions rect(x, y, w, h, fill, **kw) and text(x, y,
+  s, size=12, fill="#cbd5e1", anchor="start", **kw) emitting html-escaped elements
+  with underscores in kw names turned into dashes). Layout: header ("bin_oct  /
+  file similarity" + subtitle with chr(0xB7) separators and chr(0x2248), generated
+  timestamp with "+00:00" replaced by "Z", threshold/files/lines line); six KPI
+  cards (FILES, GROUPS, IN A GROUP, LARGEST GROUP, NEAR-DUPLICATE PAIRS,
+  SINGLETONS); five framed panels: (1) "Cluster map" -- a treemap (squarify) of the
+  top 18 groups weighted size**0.85 plus two pseudo-cells for singletons and
+  smaller groups, each cell showing the group id, size and member names (truncated
+  with chr(0x2026)); (2) "Similarity network" -- top 14 groups, up to 9 members
+  each, placed on radial arcs around a center (rings at R - (k % 3) * 18), curved
+  quadratic paths for pair scores >= 0.55 colored by score_color, center labels
+  "{N} files" / "{edges} strong links"; (3) "Similarity heatmap" -- up to 22 groups
+  x 8 members (88 files cap), m x m cells with a yellow "#fcd34d" diagonal, white
+  group-boundary lines, colored group header bars and row labels (every other row
+  when cells are small); (4) "Strongest pairs & largest groups" -- top 16 pairs as
+  "a  chr(0x2194)  b" rows with score bars plus the 10 largest groups; (5)
+  "Functional domains across all files" -- up to 24 keyword rows in 3 columns with
+  total/grouped bar pairs; footer rule and a one-line method summary with
+  chr(0x2014) separators. score_color(s) interpolates fixed stops 0.0 -> (17,30,58),
+  0.25 -> (30,64,120), 0.5 -> (14,116,144), 0.7 -> (45,175,150), 0.85 -> (250,204,
+  21), 1.0 -> (248,113,113) into "#rrggbb". squarify(items, x, y, w, h): a strip
+  treemap -- rows = clamp(round(sqrt(count * h / w)), 1, count), forced to >= 2 for
+  more than 3 items; items sorted descending, strips filled greedily against
+  total/rows, each strip a horizontal band and its items laid left to right.
+  Written with atomic_write.
+
+EDGE CASES & ERROR HANDLING
+- Files larger than 2 MiB are truncated before decoding; undecodable bytes fall back
+  to utf-8/replace; latin-1 always succeeds so the replace path is a last resort.
+- Broken Python (tokenizer or parser errors) degrades to generic/lexical features
+  with parse_error recorded; the report lists unparseable files.
+- Empty corpora, single files, and multiple roots are all handled (n == 0 and n == 1
+  must not crash the math; cosine over zero vectors yields no pairs).
+- Missing roots exit code 2 with a stderr message; out_dir is created on demand.
+- The heatmap, network and treemap each cap how many groups/files they render; the
+  JSON always contains everything.
+
+NON-FUNCTIONAL
+- Determinism: discovery is sorted; sets only feed hashes/counts; groups and pairs
+  carry stable ids; the only timestamp is generated_at.
+- Performance: extraction parallelizes across processes (workers, chunked map);
+  IDF filtering drops ubiquitous features before the quadratic pairing; shingle
+  sampling (h % 3) and the 30000-token cap bound vector size; the four similarity
+  jobs run concurrently in up to 4 processes.
+- All output files are written atomically (temp file + rename) with encoding
+  "utf-8"."""
 
 from __future__ import annotations
 import ast

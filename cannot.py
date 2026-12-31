@@ -1,4 +1,206 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""PROMPT: cannot.py - LibCST CLI adding inferred type hints to .py files.
+
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python' (Termux env path) and 'from __future__ import annotations'.
+- It loads Python sources with LibCST, conservatively infers types from literal defaults and
+  simple expressions, inserts parameter/return/variable annotations, and rewrites files in place
+  only after an ast-based check proves nothing but annotations changed.
+- Hard third-party dependency: libcst (import libcst as cst; from libcst.codemod import
+  CodemodContext; import AddImportsVisitor lazily from libcst.codemod.visitors). No fallback.
+- Everything else is stdlib: argparse, ast, contextlib, dataclasses, difflib, functools, os,
+  pathlib.Path, re, shutil, sys, typing (Any, Iterable, Iterator, Optional, Sequence);
+  tempfile and multiprocessing are imported lazily inside the functions using them.
+
+CLI SURFACE (built by build_parser(); the parser description is the literal string
+'Add simple type hints to Python files in place (LibCST).', not the docstring)
+- paths: positional, nargs='*', type=Path; files and/or directories (default: recurse '.').
+- -j/--workers/--worker (dest='workers', type=int, default=None, metavar='N'): parallel worker
+  processes (default: min(CPUs, 8)).
+- -b/--backup: store_true; write FILE.py.bak before modifying a file.
+- Mutually exclusive group: -n/--dry-run (report what would change, write nothing) and
+  -w/--write (modify files in place; the default behavior).
+- -d/--diff: store_true; show a (colored) unified diff.
+- -c/--color: choices ('auto', 'always', 'never'), default 'auto'; colorize diff output.
+- -N/--no-returns: skip return-type annotations.
+- -o/--no-vars: skip annotating variables entirely (module, class and local).
+- -C/--class-vars: also annotate class-body variables (skips decorated classes and
+  Enum/NamedTuple/TypedDict/Protocol/pydantic-like classes).
+- -l/--local-vars: also annotate local variables inside functions (only names bound exactly
+  once in the function and never global/nonlocal).
+- -B/--bare-containers: emit bare 'list'/'dict'/... instead of 'list[str]'/'dict[Any, Any]'...
+  (use for Python < 3.9 without `from __future__ import annotations`).
+
+FUNCTIONAL REQUIREMENTS
+- Discovery (collect_files): default input list is [Path()]. A file argument must have suffix
+  .py, else print '[skip] {path}: not a .py file' to stderr; a directory is walked with os.walk
+  topdown, pruning dirnames in SKIP_DIRS or ending '.egg-info', then sorting dirnames and
+  filenames; any other argument prints '[skip] {path}: not found' to stderr. Deduplicate by
+  resolved path keeping first-seen order.
+- SKIP_DIRS = {'.git', '.hg', '.svn', '.tox', '.nox', '.venv', 'venv', 'env', 'node_modules',
+  '__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', 'build', 'dist',
+  'site-packages'}.
+- No .py files found: print 'No .py files found.' to stderr and exit 1.
+- Per changed file print '{tag} {path}: {verb} {params} param + {returns} return + {variables}
+  variable hints' on stdout, where tag is '[done]' when applying and '[dry] ' (trailing space)
+  otherwise, verb is 'added' or 'would add'. Unchanged files print nothing.
+- Per failing file print '[FAIL] {path}: {error}' to stderr.
+- With -d, print the file's unified diff (colored, see below) then one blank line.
+- Final summary on stdout after a blank line: 'Summary: files={n} changed={c} unchanged={u}
+  errors={e} | {verb} {tp} param + {tr} return + {tv} variable hints' plus ' (dry run, nothing
+  written)' when not applying.
+- Exit code 1 if any file errored, else 0.
+- Colors: BOLD, RED, GREEN, CYAN, RESET are chr(27) followed by '[1m', '[31m', '[32m', '[36m',
+  '[0m'. In print_diff: lines starting '---' or '+++' bold, '@@' cyan, '+' green, '-' red,
+  others plain; without color print raw lines. Color enabled when --color always, or auto AND
+  stdout is a tty AND env NO_COLOR is unset.
+
+TYPE INFERENCE (class Inferer)
+- Inferer.__init__(self, generics: bool = True) -> None; generics toggles subscripted vs bare
+  container types.
+- infer(self, node: cst.BaseExpression) -> Optional[str] returns None when unknown:
+  Integer 'int'; Float 'float'; Imaginary 'complex'; SimpleString 'bytes' if its prefix has 'b'
+  (case-insensitive) else 'str'; FormattedString 'str'; ConcatenatedString recurses on .left;
+  Name True/False 'bool', None 'None'.
+- List/Set/Tuple: bare kind when not generics; else inner type is 'Any' when empty or any
+  element is not a plain cst.Element, otherwise the common type of element values; render
+  'tuple[{inner}, ...]' for tuple, '{kind}[{inner}]' otherwise.
+- Dict: 'dict' bare when not generics; 'dict[Any, Any]' when empty or any element is not a
+  cst.DictElement; else 'dict[{common keys}, {common values}]'. ListComp/SetComp/DictComp map
+  to container forms of list/set/dict.
+- Comparison 'bool'. UnaryOperation: Not 'bool'; Minus/Plus propagate operand type only when it
+  is int/float/complex. BinaryOperation: Modulo with str/bytes left keeps that type; Multiply
+  of str and int (either order) 'str'; Add/Subtract/Multiply/FloorDivide/Modulo with equal left
+  and right types from _PLAIN {'int','float','str','bytes'} keeps the type; else None.
+- IfExp returns body type when equal to orelse type and not None. Call of a bare Name:
+  len/hash/id 'int'; repr/ascii 'str'; isinstance/issubclass/callable/any/all 'bool'; the
+  scalar ctors int/float/str/bool/bytes/bytearray/complex return themselves; the container
+  ctors list/dict/set/frozenset/tuple and sorted return container forms; else None.
+- _common: infer each expr with None becoming 'Any'; the single distinct value if all equal,
+  else 'Any'. _GENERIC_FORMS: list 'list[Any]', dict 'dict[Any, Any]', set 'set[Any]',
+  frozenset 'frozenset[Any]', tuple 'tuple[Any, ...]'.
+
+RETURN-TYPE INFERENCE (infer_return_type(func: cst.FunctionDef, inferer: Inferer) -> Optional[str])
+- Return None (skip) when: an annotation already exists; a decorator named overload or
+  abstractmethod is present (Name, Attribute, or Call-wrapped); the body contains a Yield
+  (detected by _BodyScan, which does not descend into nested defs/classes/lambdas); the body is
+  a stub (only simple statements, docstrings ignored, exactly one Expr(Ellipsis)); there are no
+  returns and the body cannot fall off the end; or any return value fails to infer.
+- __init__ whose return statements are all value-less (or absent) gets 'None'.
+- _exits control-flow analysis: a SimpleStatementLine/Suite containing Return or Raise; an
+  IndentedBlock when any child exits; If only when both body and orelse exit (False without
+  else; elif chains recurse); With when body exits; Try when finalbody exits, else when (body
+  or orelse exits) and every handler exits; all other nodes False.
+- Collect return types ('None' for bare returns); add 'None' when control can fall off the end;
+  no non-None types -> 'None'; exactly one non-None type -> that type, wrapped 'Optional[...]'
+  when 'None' is present; more than one non-None type -> None.
+
+VARIABLE ANNOTATION RULES
+- Candidates are Assign statements with exactly one target that is a plain Name; conversion to
+  AnnAssign preserves the original '=' spacing and any semicolon; parameter annotations use an
+  AssignEqual with single spaces on both sides (module constant _EQ).
+- Bindings are counted on the ORIGINAL tree by _BindingCounter (cst.CSTVisitor): function and
+  class definition names (no descent into nested defs/classes/lambdas); targets of
+  AssignTarget, AnnAssign, AugAssign, For, CompFor, NamedExpr; AsName aliases; ImportAlias
+  without asname reduced to its leftmost dotted Name. _target_names recurses through
+  Tuple/List elements and StarredElement.
+- Annotate only names with count exactly 1; names declared global/nonlocal (collected by
+  _ScopeDecls) get +2 so they are never annotated; in the local pass all parameters count as
+  bindings; the class pass skips dunder names; values inferring to None or failing to infer are
+  skipped; type imports Optional/Any are registered via AddImportsVisitor when a word-boundary
+  regex finds them in the type string.
+- SimpleStatementLines whose trailing comment is a type comment (regex: '#' optional spaces
+  'type' optional spaces ':') are left untouched.
+- Only cst.IndentedBlock suites are processed. Recursion into compound statements covers If,
+  For, While (body plus else/elif chains), With, Try and TryStar, and Match cases; TryStar and
+  Match are used only when present in the installed libcst (getattr guards).
+
+TRANSFORMER (class Annotator(cst.CSTTransformer))
+- __init__(self, context: CodemodContext, *, add_returns: bool = True, variables: bool = True,
+  class_vars: bool = False, local_vars: bool = False, generics: bool = True) -> None; counts
+  n_params, n_returns, n_vars.
+- leave_FunctionDef annotates posonly/regular/kwonly params that have a default and no
+  annotation with the type inferred from the default, then the return annotation when enabled
+  and missing, then (variables and local_vars) annotates the body suites recursively.
+- visit_Module computes module-level counts (global/nonlocal +2); leave_Module annotates
+  top-level simple statements non-recursively when variables is on.
+- leave_ClassDef annotates class-body statements when variables and class_vars are on and the
+  class is 'plain': no decorators, no keywords, and every base name (Name value, Attribute
+  attr, Subscript root) outside _UNSAFE_BASES {Enum, IntEnum, StrEnum, Flag, IntFlag,
+  NamedTuple, TypedDict, Protocol, BaseModel, Struct, Model, Schema}; dunders skipped.
+
+VALIDATION (safety gate)
+- validate(original: bytes, new: bytes, filename: str) -> None parses the NEW bytes first; a
+  SyntaxError raises ValueError('generated code does not parse: {exc}').
+- Both trees are normalized by _StripAnnotations (ast.NodeTransformer): clear arg annotations
+  and function/async-function return annotations; AnnAssign with a value becomes a plain
+  Assign; drop every 'from typing import ...' statement. After ast.fix_missing_locations,
+  compare ast.dump(tree, include_attributes=False); mismatch raises ValueError('generated code
+  differs from the original beyond annotations'). Normalization affects only the comparison.
+
+PUBLIC INTERFACE (exact signatures)
+- def infer_return_type(func: cst.FunctionDef, inferer: Inferer) -> Optional[str]
+- def validate(original: bytes, new: bytes, filename: str) -> None
+- def process_file(path: Path, opts: Options) -> Result
+- def collect_files(inputs: Sequence[Path]) -> list[Path]
+- def print_diff(diff: str, color: bool) -> None
+- def build_parser() -> argparse.ArgumentParser
+- def main(argv: Optional[Sequence[str]] = None) -> int
+- @dataclass(frozen=True) Options: apply: bool = True; backup: bool = False; diff: bool = False;
+  add_returns: bool = True; variables: bool = True; class_vars: bool = False; local_vars:
+  bool = False; generics: bool = True.
+- @dataclass Result: path: Path; status: str; params: int = 0; returns: int = 0; variables:
+  int = 0; diff: str = ''; error: str = ''. Statuses: 'changed', 'unchanged', 'error'.
+- Private but load-bearing: _walk(root: Path) -> Iterator[Path]; _atomic_write_bytes(path:
+  Path, data: bytes) -> None; classes _BodyScan, _BindingCounter, _ScopeDecls (CSTVisitor
+  subclasses), _StripAnnotations (NodeTransformer); helpers _exits, _is_stub_body,
+  _has_decorator, _target_names, _count_bindings, _declared_names, _base_name, _class_is_plain,
+  _normalized_dump.
+
+PROCESSING PIPELINE (process_file)
+- Read bytes; OSError -> Result(path, 'error', error='read failed: {exc}').
+- cst.parse_module(raw); any Exception -> error 'cannot parse with libcst: {exc}'.
+- Transform with Annotator(CodemodContext(filename=str(path))) then
+  AddImportsVisitor(context).transform_module; any Exception -> error 'transform failed:
+  {exc!r}'.
+- Output bytes equal input -> Result(path, 'unchanged').
+- validate(raw, new_raw, str(path)); ValueError/SyntaxError -> error '{exc} - file NOT
+  modified' (the file is untouched).
+- Diff when requested: ''.join(difflib.unified_diff(old.code.splitlines(keepends=True),
+  new.code.splitlines(keepends=True), fromfile='a/{path}', tofile='b/{path}')).
+- Apply: optional shutil.copy2(path, path.with_name(path.name + '.bak')); then atomic write;
+  OSError -> error 'write failed: {exc}'. Success returns Result(path, 'changed',
+  n_params, n_returns, n_vars, diff).
+- _atomic_write_bytes: tempfile.mkstemp(dir=parent, prefix='.{name}.', suffix='.tmp'); write,
+  flush, os.fsync; shutil.copymode(target, tmp); os.replace(tmp, target); on any exception
+  unlink tmp (suppressing OSError) and re-raise.
+
+ORCHESTRATION (main)
+- Options: apply = not dry_run; add_returns = not no_returns; variables = not no_vars;
+  generics = not bare_containers.
+- workers = args.workers if given else min(os.cpu_count() or 1, 8), clamped to
+  max(1, min(workers, len(files))). workers > 1 uses multiprocessing.Pool(processes=workers)
+  with pool.imap(functools.partial(process_file, opts=opts), files, chunksize=max(1,
+  len(files) // (workers * 4))); otherwise plain map. The pool is closed and joined in finally.
+- __main__ guard: raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Parse/transform/validation failures never modify the file; processing continues.
+- Non-.py or nonexistent arguments are skipped with '[skip]' stderr notes.
+- Empty or already-fully-annotated files come back 'unchanged'.
+- 'from typing import' statements are only dropped inside the validator's AST comparison; the
+  written output keeps existing imports and gains typing.Optional/typing.Any as needed.
+
+NON-FUNCTIONAL
+- Deterministic pure tree transforms; comments and formatting preserved except added
+  annotations (LibCST round-trip).
+- Safety: mkstemp+fsync+os.replace atomic writes preserving file mode; validation gate before
+  any write; optional .bak backups; -n dry run.
+- Performance: process pool with chunked imap for multi-file batches; single-process path for
+  one file or workers=1.
+- Portability: Termux shebang, POSIX-only operations, no GNU tooling."""
+
 from __future__ import annotations
 import argparse
 import ast

@@ -1,4 +1,157 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: wp.py packs directories into wheels and removes them.
+
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI that runs "wheel pack" over selected
+  directories (explicit list, or every top-level directory of "."), verifies the
+  produced wheels, then removes (or trashes) only the directories that packed
+  successfully, with dry-run, resume state, logging, and a JSON report.
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux).
+- Stdlib: argparse, dataclasses (asdict, dataclass), fnmatch, glob, json, os,
+  pathlib.Path, shutil, sys, time, typing Optional, zipfile imported lazily;
+  "from __future__ import annotations".
+- Helper dependency: from dh import fsz, gsz, runcmd (personal helper module, not part
+  of this file). Contracts used here: runcmd(cmd: list[str]) runs the command capturing
+  output and returns (exit_code: int, stdout: str, stderr: str); fsz(size: int)
+  formats a byte count as a compact human-readable string (e.g. "1.5G"); gsz(path)
+  returns the recursive byte size of a directory (int). If the dh package is
+  unavailable, inline helpers with these semantics are acceptable.
+
+PUBLIC INTERFACE (exact)
+- _SIZE_SUFFIXES: dict[str, int] = {"tb": 1024**4, "gb": 1024**3, "mb": 1024**2,
+  "kb": 1024, "t": 1024**4, "g": 1024**3, "m": 1024**2, "k": 1024, "b": 1}.
+- def parse_size(text: str) -> int: argparse type; strip+lowercase; try each suffix in
+  dict order (matching only when more characters precede the suffix) computing
+  int(float(prefix) * multiplier); fall back to a plain int; any failure raises
+  argparse.ArgumentTypeError(f"invalid size: {text!r}").
+- def is_hidden(name: str) -> bool: name starts with ".".
+- def matches_filters(name: str, include: list[str], exclude: list[str]) -> bool:
+  False when include is non-empty and no fnmatch pattern matches; False when any
+  exclude pattern matches (fnmatch, not fnmatchcase).
+- def snapshot_wheels(dest: str) -> set[str]: set(glob.glob(dest/*.whl)).
+- def verify_wheel(path: str) -> Optional[str]: open with zipfile.ZipFile and run
+  testzip(); a corrupt member returns f"corrupt member in wheel: {name}";
+  OSError/zipfile.BadZipFile returns f"invalid wheel: {exc}"; valid wheels return None.
+- def move_to_trash(path: str, trash_dir: str) -> str: makedirs(trash_dir); target the
+  basename inside trash_dir; on collision append ".1", ".2", ...; shutil.move; return
+  the final path.
+- def build_pack_cmd(directory: str, args: argparse.Namespace) -> list[str]: ["wheel",
+  "pack", directory], plus ["-d", args.dest] when set, ["--build-number", str(n)] when
+  not None, then every extra --wheel-arg in order.
+- def load_state(path: str) -> set[str]: JSON object's "completed" list as a set;
+  OSError/ValueError return an empty set.
+- def save_state(path: str, completed: set[str]) -> None: write {"completed":
+  sorted(completed)} with indent=2; OSError prints "warning: cannot write state file
+  {path}: {exc}" to stderr.
+- @dataclass DirResult: directory: str; success: bool; skipped: bool = False; reason:
+  str = ""; wheel: Optional[str] = None; size: Optional[int] = None; duration: float
+  = 0.0; removed: bool = False.
+- def process_dir(directory: str, size: int, args: argparse.Namespace, state:
+  set[str]) -> DirResult: builds one wheel, never removes the directory (removal is a
+  separate pass in main). Order: state-file resume (directory already in state ->
+  skipped=True, success=True, reason "already completed (state file)"); --skip-existing
+  (a dest/{basename}-*.whl glob hit -> skipped, success, reason "wheel already exists:
+  {name}"); --dry-run (success, reason "dry-run", wheel "(would create *.whl in
+  {dest})", dest defaults to "."). Real runs: snapshot wheels in dest before; unless
+  --quiet print "packing {directory} ({fsz(size)})" to stderr; run the built command
+  via runcmd; --verbose prints stdout as-is; stderr from the command is always printed
+  to stderr; non-zero exit -> reason f"wheel pack failed (exit {code})" with success
+  False. New wheels = sorted(snapshot after minus before); res.wheel = the last
+  (lexicographically greatest) new wheel. Unless --no-verify: no new wheel -> reason
+  "no wheel produced"; each new wheel must pass verify_wheel (its message becomes the
+  reason on failure). Success sets reason "kept (--keep)" with -k else "built" and
+  records duration (time.monotonic).
+- def main() -> int: CLI wiring and two-phase processing below. Entry guard:
+  raise SystemExit(main()).
+
+CLI SURFACE (argparse, description="Pack and remove directories with `wheel pack`.",
+formatter_class=argparse.RawDescriptionHelpFormatter)
+- Selection: -a/--all ("process every top-level directory in '.' one by one");
+  positional "dirs" nargs="*" metavar="DIR" help "directories to pack (relative to
+  '.')"; -s/--skip-hidden ("in -a mode, skip dotfiles/dot-dirs"); -e/--exclude and
+  -i/--include (action="append", default=[], metavar="GLOB", help "... dirs matching
+  GLOB (repeatable; -a mode)" with "exclude"/"only include"); -m/--min-size and
+  -M/--max-size (type=parse_size, default=None, metavar="SIZE", help "skip dirs
+  smaller than SIZE (e.g. 100M; -a mode)" / "skip dirs larger than SIZE (-a mode)");
+  -S/--skip-symlinks ("skip top-level symlinks (-a mode)").
+- Sorting: -o/--sort choices ["size", "name", "mtime"] default "name" (help text is
+  exactly "sort key for -a mode (default: size)"); -r/--reverse ("reverse default
+  order (default: size desc, name asc, mtime desc)").
+- Behavior: -n/--dry-run ("show what would happen; do nothing"); -k/--keep ("pack but
+  do not remove directories"); -N/--no-verify ("skip verifying the produced wheel");
+  -t/--trash (nargs="?", const=os.path.expanduser("~/.local/share/Trash/files"),
+  default=None, metavar="DIR", help "move dirs to DIR instead of deleting (default:
+  XDG trash)"); -f/--fail-fast ("stop at first failure"); -A/--max-delete (type=int,
+  default=None, metavar="N", help "refuse to remove more than N dirs in one run");
+  -K/--skip-existing ("skip dirs whose wheel already exists in dest"); -T/--state-file
+  (default=None, metavar="FILE", help "resume-able state file (JSON)"); -d/--dest
+  (default=None, metavar="DIR", help "pass -d DIR to `wheel pack`"); -b/--build-number
+  (type=int, default=None, metavar="N", help "pass --build-number N to `wheel pack`");
+  -w/--wheel-arg (action="append", default=[], metavar="ARG", help "extra arg passed
+  to `wheel pack` (repeatable)").
+- Output: -v/--verbose ("show wheel pack stdout"); -q/--quiet ("only print errors");
+  -l/--log (default=None, metavar="FILE", help "append per-dir log lines to FILE");
+  -R/--report (default=None, metavar="FILE", help "write JSON summary report to FILE").
+
+MAIN FLOW
+- Validation: -a with explicit dirs -> parser.error("-a/--all cannot be combined with
+  explicit directories"); neither -a nor dirs -> behave as -a (process every top-level
+  directory of ".").
+- -a candidate collection: list "." entries, keep directories (Path.is_dir), optionally
+  drop symlinks (-S), hidden names (-s), and non-matching include/exclude filters.
+  Empty -> "no candidate directories found" to stderr, exit 1. Compute (name, gsz,
+  mtime) per candidate (mtime 0.0 on OSError); apply --min-size (>=) and --max-size
+  (<=) filters; empty -> "no candidate directories after size filters", exit 1.
+  Default sort directions: size desc, name asc, mtime desc; -r flips the chosen key's
+  direction (XOR). Unless --quiet print "processing order (sort={key}, {asc|desc}):
+  {name (fsz), ...}" to stderr. Explicit-dirs mode uses the arguments as-is with
+  sizes from gsz.
+- Safety: without --dry-run, when --max-delete is set and more dirs are selected,
+  print "refusing: {n} directories selected, exceeds --max-delete {N}" to stderr and
+  exit 1.
+- Phase 1 (build): per directory, print "[{i}/{n}]" to stderr (unless --quiet, with
+  end=" " and flush), run process_dir, then report "{dir}: skipped ({reason})" /
+  "{dir}: ok ({reason})" (quiet-suppressed) or "{dir}: FAILED ({reason})" (always);
+  append a log line "{ISO timestamp}\t{skip|ok|fail}\t{dir}\t{size or 0}\t{reason}"
+  (tab-separated, timestamp time.strftime("%Y-%m-%dT%H:%M:%S"), flushed) when --log;
+  --fail-fast stops after a failure ("stopping build due to --fail-fast").
+- Phase 2 (remove): only when neither --keep nor --dry-run. For each result that
+  succeeded and was not skipped and still exists: move to the --trash dir (reason
+  "moved to {final}") or shutil.rmtree (reason "removed"); removed=True; on OSError
+  mark success=False, reason f"removal failed: {exc}", increment failures, print
+  "{dir}: REMOVAL FAILED ({exc})" to stderr; add the removal time to duration; print
+  "  {dir}: {reason}" unless quiet; write an ok/fail log line; on success record the
+  directory in the state file (save immediately); --fail-fast stops ("stopping removal
+  due to --fail-fast"). With --keep or --dry-run (and a state file), successful
+  non-skipped builds are still recorded in the state.
+- KeyboardInterrupt anywhere in the phases prints "\ninterrupted" to stderr and marks
+  the run interrupted; the log file handle is closed in finally.
+- Summary (unless --quiet, stderr): "summary: {total} processed, {succeeded} ok,
+  {skipped} skipped, {failures} failed, {removed} removed ({fsz(bytes_freed)} freed)"
+  where succeeded counts success and not skipped and bytes_freed sums sizes of removed
+  dirs.
+- --report FILE: json.dump({"summary": {"total", "succeeded", "skipped", "failed",
+  "removed", "bytes_freed", "interrupted"}, "results": [asdict(r) ...]}, indent=2);
+  OSError -> "warning: cannot write report {path}: {exc}".
+- Exit codes: 130 when interrupted; 1 when any failure; else 0.
+
+EDGE CASES & ERROR HANDLING
+- No inputs at all defaults to -a over "."; -a plus explicit dirs is a parser error
+  (exit 2).
+- Directories whose build fails are never removed and never enter the state file.
+- Skipped dirs (state resume / existing wheel) count as success for summary purposes
+  but are never removed.
+- Trash collisions get numeric suffixes; trash dir is created as needed.
+- Unwritable state/report/log files produce warnings, not failures.
+- Invalid --min-size/--max-size values are argparse type errors.
+
+NON-FUNCTIONAL
+- Two-phase design: every directory is built before any removal, so a mid-run failure
+  never removes an unpacked directory. Dry-run touches nothing. State file is saved
+  incrementally after each successful removal, enabling resume.
+- All human output goes to stderr; only "wheel pack" stdout (with --verbose) goes to
+  stdout. Deterministic processing order per the sort options."""
+
 from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass

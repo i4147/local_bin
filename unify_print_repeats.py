@@ -1,27 +1,144 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Unify print("char" * N) repetition counts to a target N across .py
-files.
+r"""PROMPT: unify_print_repeats.py -- a LibCST-based refactor CLI that
+rewrites print("<char>" * N) calls across .py files so N equals one target count (terminal
+width by default), with a fast regex pre-filter, parallel processing, colored diffs, backups,
+undo, and dry-run/check/list modes.
 
-The default target N is auto-detected from the current terminal width
-(override with --target); when width cannot be detected it falls back
-to 80.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+  Dependencies: libcst (+ libcst.metadata MetadataWrapper/PositionProvider) for lossless
+  rewriting, rich for the progress bar; stdlib argparse/ast/difflib/shutil/concurrent.futures.
+- Two-stage pipeline: (1) a deliberately loose regex scan of raw source acts as a candidate
+  filter so files without candidates skip LibCST parsing entirely (false positives are fine;
+  false negatives are not); (2) LibCST performs precise lossless detection and alteration,
+  and the transformed source must reparse with BOTH LibCST and stdlib ast before it may be
+  written.
+- With no path arguments it scans the current directory recursively. It never rewrites
+  itself (its own filename is excluded from directory scans).
 
-Two-stage pipeline for speed: 1.
-A fast regex scan of the raw source text acts as a candidate filter;
-files with no candidates skip LibCST parsing entirely.
-2.
-LibCST performs precise, lossless detection and alteration (preserving
-all formatting, comments, and quoting), and the transformed source is
-verified to parse cleanly with both LibCST and stdlib ast before
-anything is written.
+PUBLIC INTERFACE (exact)
+- Must include the shared repo helper _scandir_glob(root: Path, pattern: str, *, recursive:
+  bool = False) -> Iterator[Path]: drop-in for Path.glob()/rglob() (same semantics for *, ?,
+  [...], whole-component **, dotfiles matched, ** never descends symlinked dirs) implemented
+  with os.scandir(); raises NotImplementedError("Non-relative patterns are unsupported"),
+  ValueError("Invalid pattern: '**' can only be an entire path component"), and ValueError for
+  an empty non-recursive pattern.
+- class C: plain ANSI constants RED "\033[91m", GREEN "\033[92m", YELLOW "\033[93m", BLUE
+  "\033[94m", MAGENTA "\033[95m", CYAN "\033[96m", RESET "\033[0m", BOLD "\033[1m", DIM
+  "\033[2m".
+- Constants: FALLBACK_TARGET: Final[int] = 80; BACKUP_SUFFIX: Final[str] = ".bak";
+  SCRIPT_NAME: Final[str] = Path(__file__).name; DEFAULT_WORKERS: Final[int] = 4;
+  CANDIDATE_RE: Final[re.Pattern[str]] = re.compile(r"print[\s\\]*\(.*?\*(?:\s|#[^\n]*)*
+  [\d_]+", re.DOTALL) -- must be a superset of every textual form stage 2 can match (whitespace
+  or line-continuations between print and "(", anything up to *, optional comments/whitespace
+  after *, then a decimal integer possibly with underscores).
+- detect_terminal_width() -> int: max(1, shutil.get_terminal_size((FALLBACK_TARGET,
+  24)).columns) -- COLUMNS env var, then stdout TTY, else 80.
+- @dataclass Match(line_number: int, original_line: str, new_line: str, n_value: int,
+  char: str).
+- @dataclass FileReport(path: Path, old_content: str = "", new_content: str = "", matches:
+  list[Match] = field(default_factory=list), backup_path: Optional[Path] = None, error:
+  Optional[str] = None) with property changed -> bool (any matches).
+- class PrintRepeatTransformer(cst.CSTTransformer) with METADATA_DEPENDENCIES =
+  (PositionProvider,) and __init__(self, target_n: int) -> None keeping self.matches:
+  list[tuple[int, int, str]] of (line, old_n, char). leave_Call(self, original_node:
+  cst.Call, updated_node: cst.Call) -> cst.Call: rewrite ONLY calls shaped print(<SimpleString>
+  * <Integer>) -- func must be the Name "print", exactly one positional arg (no keyword), a
+  Multiply BinaryOperation whose left is a SimpleString and right an Integer parseable by
+  int(); skip when n == target_n (no change, no match record); record (PositionProvider start
+  line, n, char = left.value with surrounding quotes stripped via [1:-1]); return the call
+  with the right Integer's value replaced by str(target_n). f-strings, keywords, extra args,
+  and non-decimal integers stay untouched.
+- verify_code(code: str) -> Optional[str]: "LibCST parse error: {e}" when cst.parse_module
+  fails (broad except), "ast parse error: {e}" on ast SyntaxError, else None.
+- process_file(path: Path, target_n: int) -> FileReport (module-level so it pickles to
+  workers): read UTF-8 (UnicodeDecodeError/PermissionError -> report.error); stage-1 regex
+  gate (no hit -> empty report); cst.parse_module (cst.ParserSyntaxError -> silent skip);
+  MetadataWrapper(module).visit(transformer).code; no matches -> report; verify_code on the
+  new content (error -> report.error, new content discarded); else fill new_content and one
+  Match per transformer match, pulling original/new lines from splitlines() with an ""
+  fallback when the line number exceeds the file.
+- resolve_py_files(paths: list[Path], recursive: bool) -> tuple[list[Path], list[Path]]:
+  directories expand via _scandir_glob(p, "*.py", recursive=True) when recursive else
+  _scandir_glob(p, "*.py"), keeping regular files whose name != SCRIPT_NAME; plain files need
+  suffix ".py" else they are invalid; nonexistent paths are invalid; returns (sorted
+  deduplicated files, invalid list).
+- resolve_backup_files(paths: list[Path], recursive: bool) -> list[Path]: directories expand
+  via _scandir_glob(p, "*.bak", recursive per flag); plain files map to their sibling
+  "{name}.bak" when it exists; sorted.
+- process_files(files: list[Path], target_n: int, workers: int, show_progress: bool) ->
+  tuple[list[FileReport], list[FileReport]]: single file processes inline; otherwise
+  ProcessPoolExecutor(max_workers=workers) over process_file, collecting into (changed,
+  errors) -- reports with .error go to errors, reports with matches to changed, worker
+  exceptions become FileReport(path, error=str(e)); when show_progress, a rich Progress
+  (SpinnerColumn, TextColumn "[bold blue]{task.description}", BarColumn,
+  TaskProgressColumn, TimeElapsedColumn) with task description "Processing {n} files ({w}
+  workers)" advances per completed future; both lists sorted by str(path).
+- colored_diff(old: str, new: str, path: Path) -> str: difflib.unified_diff with
+  keepends=True, fromfile "a/{path.name}", tofile "b/{path.name}", lineterm=""; ---/+++ lines
+  cyan, @@ hunks magenta, "-" lines red, "+" lines green, context lines plain; joined with
+  "\n".
+- create_backup(path: Path) -> Path: shutil.copy2 to "{name}.bak" sibling; undo_backup(backup:
+  Path) -> bool: False when the backup is missing; else copy2 back to the removesuffix path
+  and unlink the backup.
+- main(argv: Optional[list[str]] = None) -> int; __main__ guard: raise SystemExit(main()).
 
-Accepts one or more files/directories as input; with no input it scans
-the current directory recursively.
-Multiple files are processed in parallel with a process pool, and a
-Rich progress bar is displayed unless --quiet.
+CLI SURFACE (argparse; description 'Unify print("char" * N) repetition counts to a target N
+in .py files (LibCST-based).'; RawDescriptionHelpFormatter; epilog listing example
+invocations for: no args, file+dir, --write src/, --write --backup ., --diff tests/, --check
+src/, --undo src/, --target 60 foo.py, --no-recursive logs/, -j 8 src/)
+- paths: nargs "*", type Path, help "Files or directories to process. Defaults to the current
+  directory, scanned recursively.".
+- --write (apply in place; default is dry-run); --dry-run (documentational no-op flag);
+  --check ("Exit with code 1 if changes are needed or errors occurred (CI-friendly).");
+  --backup (".bak backups before modifying"); --undo ("Restore files from .bak backups and
+  remove them."); --diff ("Show a colored diff of proposed changes.").
+- --target: int, default = detected terminal width at startup, help f"Target repetition count
+  N (default: current terminal width = {width} columns).".
+- --no-recursive; --workers / -j: int, default 4; --list / -l: "Only list files that would be
+  changed."; --quiet / -q: "Suppress non-essential output, including the progress bar.".
 
-"""
+COMMAND SEMANTICS (main)
+- inputs default to [Path.cwd()]; recursive = not --no-recursive.
+- --undo: resolve backups; none -> yellow "No .bak files found." and 0; per backup restore
+  (undo_backup) printing green "Restored: {original}" unless --quiet; final blue "Restored {n}
+  file(s) from backup."; return 0.
+- Invalid inputs (non-.py files, missing paths): red stderr "Invalid input path (not a .py
+  file or directory): {p}" per item, exit 1. No valid files: yellow "No .py files found in
+  the given input path(s)." and 0.
+- Run process_files; per-error red stderr "Error processing {path}: {error}".
+- Zero matches: unless --quiet print yellow "No changes made; {n} file(s) had errors." when
+  errors occurred, else green "No patterns found. All files already use N={target} or have no
+  repeats."; return 1 when (--check and errors) else 0.
+- --check: unless --quiet print yellow "Found {m} pattern(s) in {f} file(s) needing update to
+  N={target}."; return 1.
+- --list: one "{path}  ({n} match(es))" line per changed file; return 0.
+- --diff: print colored_diff per changed file followed by a blank line.
+- Default summary (when not --quiet and not --diff): per file a bold cyan path header, then
+  per match a dim line "Line {n} (N={old} -> {target}, char={char!r}):" followed by "    -"
+  red + stripped original line and "    +" green + stripped new line.
+- --write: per changed file optionally create_backup first, then write_text(new_content,
+  encoding="utf-8"); green "Updated: {path}" plus dim "  (backup: {name})" when backed up
+  (suppressed by --quiet); PermissionError -> red stderr "Error writing {path}: {e}"; final
+  blue "\nUpdated {n} file(s); {m} pattern(s) now use N={target}." unless --quiet.
+- Without --write (and not --quiet): yellow "\nDry-run: {m} pattern(s) in {f} file(s) would
+  be changed to N={target}." plus dim "Re-run with --write to apply changes."; return 0.
+
+EDGE CASES & ERROR HANDLING
+- Unparseable Python (e.g. legacy source) is silently left alone; only files whose
+  transformed output passes BOTH parsers are ever written.
+- Read errors (encoding, permission) and worker crashes become per-file error reports, never
+  aborting the batch; failed writes are reported per file.
+- The script excludes its own file from directory scans (SCRIPT_NAME).
+- Terminal width unavailable (piped) -> 80; width 0 -> clamped to 1.
+
+NON-FUNCTIONAL
+- Dry-run by default; --write is the only mutating mode, with optional .bak copies and a
+  matching --undo.
+- Deterministic output: sorted file lists, line-ordered matches.
+- Parallelism via ProcessPoolExecutor (default 4 workers); one file runs inline.
+- Lossless formatting: LibCST preserves quotes, spacing, comments everywhere except the
+  rewritten integer literal."""
 
 from __future__ import annotations
 import argparse

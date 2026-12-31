@@ -1,10 +1,285 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Command-line utility to query domains in the WhoisXML API WHOIS
-service similarly to the whois command.
+r"""PROMPT: whoiser.py -- "bestwhois", a whois-like CLI that queries the
+WhoisXML API (domain WHOIS, WHOIS history, reverse WHOIS, IP, DNS) with caching, retries, rate
+limiting, parallel batch lookups, and text/JSON/YAML/CSV/raw/JSONPath output.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (Termux-friendly; file starts with shebang
+  "#!/data/data/com.termux/files/usr/bin/env python") that queries WhoisXML API endpoints and
+  renders results like the classic whois command.
+- Query modes: domain WHOIS, WHOIS history (with date filters), reverse WHOIS (TYPE:VALUE),
+  IP WHOIS, DNS records.
+- Targets come from the positional argument (literal, @FILE, or "-"), --file, or --stdin;
+  multi-target runs emit NDJSON by default.
+
+PUBLIC CONSTANTS
+- VERSION: str = "0.2.0"
+- MYNAME = (sys.argv[0] if sys.argv else "bestwhois").replace("./", "")
+- CHANGELOG: str = f'bestwhois {VERSION}' followed by six lines each starting "- Added":
+  batch/parallel/rate-limited execution; YAML, CSV, JSONPath, raw-whois output formats; reverse,
+  IP, DNS query modes; TOML config, profiles, dotenv, caching; retries, timeouts, proxy, TLS
+  controls; shell completion, manpage, --version-full.
+- TEXT_FIELDS: tuple[str, ...] = ("rawText", "strippedText", "cleanText", "header", "footer")
+- HISTORY_BASE = "https://whois-history-api.whoisxmlapi.com/api/v1"
+- WHOIS_BASE = "https://www.whoisxmlapi.com/whoisserver/WhoisService"
+- DNS_BASE = "https://www.whoisxmlapi.com/whoisserver/DNSService"
+- REVERSE_BASE = "https://reverse-whois-api.whoisxmlapi.com/api/v2"
+- ACCOUNT_BASE = "https://user.whoisxmlapi.com"
+- RC_FILE_LOCS: tuple[Path, ...] = (Path(".bestwhoisrc"), Path("~/.bestwhoisrc").expanduser(),
+  Path("data/data/com.termux/files/usr/etc/bestwhois/bestwhoisrc"))
+
+PUBLIC INTERFACE - CLASSES
+- @dataclass QueryResult: domain: str; records: list[dict[str, Any]]; record_count: int;
+  is_history: bool; error: str | None = None. One target's outcome (error set, records empty on
+  failure).
+- class RateLimiter: __init__(self, rate: float) -> None sets self.interval = 1.0 / rate if
+  rate > 0 else 0.0, guarded by threading.Lock, last-fire timestamp 0.0; wait(self) -> None is a
+  no-op when interval <= 0, else under the lock sleeps interval minus elapsed-since-last
+  (time.monotonic()) and updates the timestamp.
+
+PUBLIC INTERFACE - FUNCTIONS (exact signatures)
+- redact_key(url: str) -> str: re.sub(r"(apiKey=)[^&]+", r"\1***", url).
+- valid_date(s: str) -> str: argparse type validating dt.date.fromisoformat; on ValueError
+  raise argparse.ArgumentTypeError(f"invalid date: {s} (expected YYYY-MM-DD)").
+- is_empty_field(field: Any, *, keep_null: bool = False) -> bool
+- purge_empty_fields(structure: dict[str, Any], *, keep_null: bool = False, recurse: bool = True)
+  -> dict[str, Any]: drop None (unless keep_null) and empty str/dict/list; recurse into dicts.
+- _format_text(structure: dict[str, Any], depth: int, lines: list[str]) -> None and
+  format_text(structure: dict[str, Any]) -> str: nested "field: value" lines, one tab per depth,
+  lists joined with ", ", dict children get a bare "field: " line then deeper lines.
+- get_dotted(d: Any, path: str) -> Any; set_dotted(d: dict[str, Any], path: str, value: Any)
+  -> None; del_dotted(d: dict[str, Any], path: str) -> None: dotted-path access where numeric
+  segments index lists (get returns None when a segment is missing); set auto-creates dicts.
+- select_fields(record: dict[str, Any], include: list[str] | None, exclude: list[str] | None)
+  -> dict[str, Any]: include builds a new dict from dotted paths (skipping blanks/missing);
+  exclude deletes dotted paths in place.
+- flatten(d: Any, parent: str = "", out: dict[str, Any] | None = None) -> dict[str, Any]:
+  dicts recurse into dotted keys; lists are stored json.dumps(..., ensure_ascii=False); scalars
+  stored as-is.
+- encode_domain(domain: str) -> str: idna.encode(...).decode("utf-8") when the optional idna
+  package is importable; otherwise non-ASCII domains write 'Please install the "idna" Python
+  package to query non-ASCII unicode domain names.\nExiting.\n' to stderr and sys.exit(3).
+- cache_path(cache_dir: Path, url: str) -> Path: sha256(url).hexdigest()[:16] + ".json".
+- cache_get(cache_dir: Path, url: str, ttl: int) -> dict[str, Any] | None: None when ttl <= 0,
+  file missing, OSError/ValueError on read, ts older than ttl, or non-dict "data".
+- cache_put(cache_dir: Path, url: str, data: dict[str, Any]) -> None: mkdir -p then
+  dh.atomic_write of json {"ts": time.time(), "data": data}; OSError swallowed.
+- default_cache_dir() -> Path: $XDG_CACHE_HOME (or ~/.cache) / "bestwhois".
+- load_config(path: Path | None) -> dict[str, Any]: tomllib (lazy import); candidates are [path]
+  when given, else [$XDG_CONFIG_HOME/bestwhois/config.toml (or ~/.config/...),
+  ~/.bestwhoisrc.toml]; first existing, parseable file wins; OSError/TOMLDecodeError skip; {}
+  fallback.
+- load_dotenv(path: Path) -> None: KEY=VALUE lines (split on first "="), skip blank/# lines,
+  os.environ.setdefault with value stripped of surrounding quotes.
+- find_api_key(args: argparse.Namespace, profile: dict[str, Any]) -> tuple[str | None,
+  str | None]: (key, source); precedence described under STARTUP AND CONFIG.
+- build_url_for_target(target: str, mode: str, api_key: str, args: argparse.Namespace)
+  -> tuple[str, bool]: URL + is_history flag (see URL BUILDING).
+- fetch(url: str, *, timeout: float, retries: int, backoff: float, verify: bool | str,
+  proxies: dict[str, str] | None, headers: dict[str, str] | None) -> requests.Response
+- postprocess_record(record: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]
+- parse_response(target: str, data: dict[str, Any], mode: str, is_history: bool,
+  args: argparse.Namespace) -> QueryResult
+- query_one(target: str, mode: str, api_key: str, args: argparse.Namespace, *, timeout: float,
+  retries: int, retry_backoff: float, verify: bool | str, proxies: dict[str, str] | None,
+  headers: dict[str, str] | None, cache_dir: Path | None, cache_ttl: int,
+  rate_limiter: RateLimiter | None) -> QueryResult
+- diff_records(old: Any, new: Any, prefix: str = "") -> list[str]
+- resolve_color(mode: str) -> bool
+- wrap_output(text: str, width: int) -> str: text unchanged when width <= 0, else
+  textwrap.fill per line.
+- render_json(record: dict[str, Any], args: argparse.Namespace, color_on: bool, theme: str) -> str
+- render_record(record: dict[str, Any], args: argparse.Namespace, color_on: bool, theme: str)
+  -> str
+- format_single_result(result: QueryResult, args: argparse.Namespace, color_on: bool,
+  theme: str) -> str
+- write_csv_results(results: list[QueryResult], stream: Any) -> None
+- write_output(results: list[QueryResult], args: argparse.Namespace, color_on: bool,
+  theme: str) -> None (private _write_to_stream(..., stream: Any) -> None does the writing)
+- collect_domains(args: argparse.Namespace) -> list[str]; read_domains_file(path: Path)
+  -> list[str]; read_domains_stdin() -> list[str]
+- execute_targets(targets: list[str], mode: str, api_key: str, args: argparse.Namespace, *,
+  parallel: int, timeout: float, retries: int, retry_backoff: float, verify: bool | str,
+  proxies: dict[str, str] | None, headers: dict[str, str] | None, cache_dir: Path | None,
+  cache_ttl: int, rate_limiter: RateLimiter | None) -> list[QueryResult]
+- run_check_key(api_key: str, args: argparse.Namespace) -> int
+- print_config(args: argparse.Namespace, profile: dict[str, Any], api_key: str | None,
+  key_source: str | None) -> None
+- version_full() -> str: f"{MYNAME} {VERSION}\nPython {platform.python_version()}\n
+  {platform.platform()}\n(c) WhoisXML API Inc."
+- generate_manpage(parser: argparse.ArgumentParser) -> str
+- generate_completion(parser: argparse.ArgumentParser, shell: str) -> str
+- build_parser() -> argparse.ArgumentParser; main() -> int; guard
+  "if __name__ == '__main__': raise SystemExit(main())".
+
+CLI SURFACE (build_parser; parser description "Command-line utility to query domains in the
+WhoisXML API WHOIS service similarly to the whois command.")
+- Positional domainName (nargs="?", default None): "The domain to be queried (or @FILE, or - for
+  stdin). Unicode/IDN accepted."
+- --version (action="version", version f"{MYNAME} ver. {VERSION}\n    (c) WhoisXML API Inc.");
+  --version-full; --changelog (both store_true).
+- --rcfile PATH (type=Path); --config PATH; --profile NAME; --dotenv PATH; --apikey KEY.
+- --print-key-source; --print-config; --check-key; --balance (alias wiring: sets check_key);
+  all store_true.
+- --file PATH; --stdin; --batch (store_true).
+- --parallel N (int); --rate-limit N (float); --stop-on-error; --skip-empty (accepted but has
+  no effect in this version).
+- --ip ADDRESS; --dns; --reverse TYPE:VALUE.
+- --history; --since-date, --created-date-from, --created-date-to, --updated-date-from,
+  --updated-date-to, --expired-date-from, --expired-date-to (all type=valid_date, metavar
+  YYYY-MM-DD); --history-limit N; --history-offset N; --history-sort FIELD.
+- --rawtext {none,stripped,full} (default None); hidden flags --fullrawtext and --strippedrawtext
+  (help=argparse.SUPPRESS) map to rawtext full/stripped when --rawtext is unset.
+- --keep-empty; --keep-null; --no-purge-nested.
+- --text; --json; --yaml; --csv; --raw-whois; --jsonpath EXPR; --fields A,B.C,...;
+  --exclude-fields A,B.C,...
+- --compact; --indent N (int, default None meaning 1); --sort-keys; --theme NAME; hidden
+  --nocolor (SUPPRESS, sets color="never"); --color {auto,always,never} default "auto";
+  --no-header.
+- --quiet/-q; --verbose/-v; --debug; --trace; --wrap N (int, default 0); --pager/-P;
+  --output/-o FILE.
+- --timeout SECS (float); --retries N (int); --retry-backoff SECS (float); --no-verify;
+  --ca-bundle PATH; --user-agent UA; --proxy URL; --dry-run.
+- --cache-dir PATH; --no-cache; --cache-ttl SECS (int); --reconcile PATH; --shell-completion
+  {bash,zsh,fish}; --manpage.
+
+URL BUILDING (build_url_for_target; urlencode imported lazily from urllib.parse)
+- reverse: target must contain ":"; split on first colon into TYPE/VALUE; else ValueError
+  f"--reverse expects TYPE:VALUE, got {target!r}". Params apiKey, searchType=current,
+  mode=purchase, basicSearchTerms=json.dumps({TYPE: [VALUE]}); REVERSE_BASE; is_history False.
+- ip: params apiKey, outputformat=JSON, ip=target; WHOIS_BASE.
+- dns: params apiKey, domainName=target, type=_all, outputFormat=JSON (capital F); DNS_BASE.
+- whois: domain = encode_domain(target). History mode when args.history or any of the seven date
+  options is set; params apiKey, outputformat=JSON, mode=purchase, domainName, plus when set:
+  sinceDate, createdDateFrom/To, updatedDateFrom/To, expiredDateFrom/To, maxRecords
+  (--history-limit), offset (--history-offset), sort (--history-sort); HISTORY_BASE; True.
+- plain whois: params apiKey, outputformat=JSON, ip=1 (integer), domainName; WHOIS_BASE; False.
+
+FUNCTIONAL REQUIREMENTS - STARTUP AND CONFIG
+- Normalize after parse: --nocolor sets color="never"; rawtext None resolves to "full" with
+  --fullrawtext, "stripped" with --strippedrawtext, else "none"; --quiet sets no_header;
+  --balance sets check_key.
+- Early exits returning 0: --version-full prints version_full(); --changelog prints CHANGELOG;
+  --shell-completion prints generate_completion; --manpage prints generate_manpage.
+- config = load_config(args.config); profile = config.get(args.profile, {}) when --profile is
+  given else the whole config; --dotenv loads that file first (no default dotenv load).
+- API key precedence (find_api_key): --apikey (source "--apikey"); env WHOISXML_API_KEY
+  ("env:WHOISXML_API_KEY"); rc files in order --rcfile, $BESTWHOIS_RC, then RC_FILE_LOCS (whole
+  file content stripped is the key; source f"rc:{rc}"); profile["apikey"] ("config"); else none.
+- Missing API key: stderr "No API key found. Check rc files, TOML config, env var
+  WHOISXML_API_KEY, or specify --apikey.\n" then return 1.
+- --print-key-source prints "API key source: {source}" and continues.
+- --check-key: GET f"{ACCOUNT_BASE}/service/account-balance?apiKey={key}" with
+  timeout=args.timeout or 30 and verify False if --no-verify else (--ca-bundle or True); print
+  r.json() with indent=2 sort_keys=True; on requests.RequestException or ValueError stderr
+  "check failed: {exc}\n" and return 1; else return 0.
+- Target/mode selection: --reverse wins (targets [args.reverse], mode "reverse"), then --ip
+  ([args.ip], mode "ip"), else collect_domains; empty list -> parser.error("domainName is
+  required (or use --file, --stdin, --ip, --reverse)"); mode "dns" if --dns else "whois".
+- Per-option profile fallbacks when the flag is unset: timeout 30.0, retries 0, retry_backoff
+  0.5, theme "monokai", parallel 1, rate_limit 0.0, cache_ttl 0.
+- headers: {"User-Agent": str(ua)} only when --user-agent or profile user_agent set; proxies:
+  {"http": url, "https": url} with --proxy; verify: False / --ca-bundle / True.
+- cache_dir None when --no-cache, else --cache-dir or default_cache_dir().
+- rate_limiter = RateLimiter(rate_limit) only when rate_limit > 0.
+- --dry-run: for each target print redact_key(build_url_for_target(...)[0]) to stdout; build
+  failures (ValueError, UnicodeError) go to stderr as "{target}: {exc}"; return 0.
+
+FUNCTIONAL REQUIREMENTS - EXECUTION AND OUTPUT
+- execute_targets runs query_one per target; ThreadPoolExecutor(max_workers=parallel) only when
+  parallel > 1 and len(targets) > 1, mapping futures to input indexes and reassembling input
+  order; per-target exceptions yield QueryResult(records=[], record_count=0, error=str(exc)),
+  with full traceback printed when --debug; --stop-on-error cancels pending futures (parallel)
+  or stops the loop (sequential).
+- query_one: verbose stderr lines "[verbose] GET {redacted url}", "[verbose] cache hit",
+  "[verbose] HTTP {status} in {elapsed:.2f}s ({len(r.content)} bytes)"; cache checked before
+  rate limiting; rate_limiter.wait() before fetch; --trace adds "[trace] url={redacted}" plus
+  "[trace] response-header: {k}: {v}" per header; r.json() ValueError is re-raised as
+  RuntimeError(f"invalid JSON response from API: {exc}"); successful JSON cached via cache_put.
+- fetch: up to retries + 1 attempts; on status in (429, 500, 502, 503, 504) (when attempts
+  remain) or requests.RequestException sleep backoff * 2**attempt and retry; final attempt calls
+  r.raise_for_status() and returns the response.
+- --reconcile PATH: json.loads(file); per record diff versus that object; changes printed to
+  stderr as "Reconcile changes for {domain}:" then "  {change}" per line; no changes prints
+  "Reconcile: no changes for {domain}" unless --quiet; unreadable file prints "reconcile: cannot
+  read {path}: {exc}\n" and processing continues.
+- write_output: --output FILE (not "-") writes utf-8; --pager pipes through
+  subprocess.Popen(os.environ.get("PAGER", "less -R"), shell=True, text=True) only when stdout
+  is a tty, platform is not win32, and not --csv; on OSError falls through to stdout.
+- Streaming rules (_write_to_stream): --csv writes the CSV table; --batch or multiple results
+  emit one json.dumps(..., ensure_ascii=False) line per record as {"domain": ..., "record":
+  ...}; failed targets emit {"domain": ..., "error": ...} unless --quiet; with --text each
+  result is rendered once via format_single_result plus newline; single-result mode joins the
+  rendered texts with newline and appends a trailing newline.
+- format_single_result: error with no records -> "# {domain}: {error}" (empty string with
+  --quiet); history records prefixed "Historic record no. {i} of {count} for {domain}:\n-----
+  -------\n" (the dashes line is exactly 12 hyphens) unless --no_header.
+- CSV: rows = flatten(record) plus "domain": result.domain per record; fieldnames = ["domain"]
+  plus keys in first-seen order; csv.DictWriter(extrasaction="ignore"); no rows -> no output.
+- render_record: --raw-whois -> str(record.get("rawText", "")); --text -> format_text; --yaml ->
+  yaml.safe_dump(sort_keys=args.sort_keys, allow_unicode=True) or RuntimeError "PyYAML is not
+  installed; install with `pip install pyyaml`"; --jsonpath EXPR -> jsonpath_ng.ext parse,
+  matches' values (unwrapped when exactly one) json.dumps(indent=1, ensure_ascii=False,
+  sort_keys=args.sort_keys) or RuntimeError "jsonpath-ng is not installed; install with `pip
+  install jsonpath-ng`"; else render_json. --wrap N applies only to --text/--raw-whois.
+- render_json: indent 1 by default, None with separators (",", ":") when --compact, N with
+  --indent; sort_keys and ensure_ascii=False; pygments (lazy import) highlight with JsonLexer +
+  TerminalFormatter(style=theme) only when color_on and not --json.
+- postprocess_record: unless --keep-empty purge empty fields (keep_null=--keep-null, recurse =
+  not --no-purge-nested); rawtext "stripped" truncates TEXT_FIELDS strings to 64 chars + "..."
+  at top level and inside each dict value one level deep; rawtext "none" removes those fields
+  the same two levels (this is the default); --fields then --exclude-fields applied last.
+- parse_response: ip/reverse/dns wrap the whole dict (non-dict becomes {"value": data}) as one
+  record; history: count = int(data.get("recordsCount", 0) or 0), 0 -> error "no history
+  records", else postprocess data.get("records", []); whois: data["WhoisRecord"], missing ->
+  error "no WhoisRecord in response".
+- Domain collection: positional "@name" reads that file, "-" reads stdin, else literal; --file
+  appends; --stdin appends unless the positional was "-"; dedupe preserving first occurrence
+  (dict.fromkeys). File/stdin readers skip blank lines and lines whose original text starts
+  with "#"; file read failure stderr "cannot read {path}: {exc}\n" and empty list.
+- Exit code: 1 when any result carries an error, else 0.
+- diff_records (used only by --reconcile): differing types -> "~ {prefix}: type X -> Y"; dicts
+  emit "- {path}" / "+ {path}" for removed/added keys and recurse; unequal lists -> "~ {prefix}";
+  unequal scalars -> "~ {prefix}: {old!r} -> {new!r}".
+- resolve_color: "never" False, "always" True, env NO_COLOR False, env FORCE_COLOR True,
+  win32 False, else sys.stdout.isatty().
+
+SHELL INTEGRATION
+- generate_manpage: roff ".TH {PROG} 1", sections NAME (f"{prog} \\- {description}"), SYNOPSIS
+  (".B {prog}" + "[options] [domainName]"), OPTIONS with ".TP" / ".B {opts}" / help (newlines
+  replaced by spaces) per action that has option_strings.
+- generate_completion: bash compgen -W over all option strings in a function
+  "_{prog}_completion"; zsh "#compdef {prog}" + compadd; fish one "complete -c {prog} -l {opt}"
+  per long option (leading dashes stripped, "-" replaced by "_"); other shells return "".
+
+ARCHITECTURE & DEPENDENCIES
+- Imports: argparse, csv, datetime as dt, hashlib, json, os, platform, re, sys, textwrap,
+  threading, time, traceback, pathlib.Path, typing.Any, dataclasses.dataclass; third-party
+  requests, loguru; sibling helper module dh provides atomic_write(path, data) (atomic
+  temp-file + replace) used only for cache files.
+- At import: logger.remove(); logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL",
+  "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>
+  {message}</level>"). No logger calls exist; keep this wiring.
+- Optional imports wrapped in try/except ImportError setting the name to None: idna, yaml,
+  jsonpath_ng.ext.parse (as jsonpath_parse). Module import must never fail on their absence.
+- Lazy imports inside functions: tomllib (load_config), urllib.parse.urlencode
+  (build_url_for_target), subprocess (write_output), pygments pieces (render_json).
+- concurrent.futures imported inside execute_targets.
+
+EDGE CASES & ERROR HANDLING
+- IDN domains without the idna package: exact stderr message then exit code 3.
+- Cache read/write errors never propagate (cache_get returns None, cache_put swallows OSError).
+- stop_on_error leaves later targets unprocessed; returned list holds only processed results in
+  input order.
+- All URLs printed or logged must pass through redact_key.
+
+NON-FUNCTIONAL
+- Deterministic output ordering regardless of parallelism; flush after each stream write.
+- Windows: color and pager disabled; Termux rc path honored in RC_FILE_LOCS.
+- Performance: parallelism via threads (I/O bound), exponential backoff retries, optional
+  client-side response cache keyed by URL hash; requests issued at most rate_limit per second
+  globally across threads."""
 
 from __future__ import annotations
 import argparse

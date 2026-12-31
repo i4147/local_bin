@@ -1,18 +1,172 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Compare dependency licences between lockfiles and evaluate a policy.
+r"""PROMPT: license-diff.py compares lockfile licences against a policy.
 
-Examples:
-    python licence_diff.py --from old.lock --to uv.lock --policy
-    licences.toml python licence_diff.py --from requirements-old.txt
-    --to requirements.txt --policy licences.toml python
-    licence_diff.py --from poetry-old.lock --to poetry.lock --policy
-    licences.toml --installed Policy format (licences.toml):
-    distribution = "wheel" # "wheel", "saas", or "internal" allow =
-    ["MIT", "BSD-3-Clause", "Apache-2.0"] deny = ["AGPL-3.0-only",
-    "AGPL-3.0-or-later"]
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI (no third-party deps; tomllib is stdlib) that
+  reads two dependency lockfiles (old and new), identifies ADDED and CHANGED packages,
+  normalizes their licence expressions, optionally enriches them from installed
+  distribution metadata and licence-file text, evaluates an allow/deny policy, and
+  prints a table or JSON; exit 1 when any change is denied.
+- IMPORTANT: argparse uses description=__doc__, so this module docstring is also the
+  parser help text; keep it self-describing (purpose, usage examples, policy format).
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux).
+- Stdlib: argparse, dataclasses (dataclass, field), importlib.metadata, json,
+  pathlib.Path, re, sys, typing Any, tomllib (imported lazily inside the functions that
+  need it, plus once in main for exception handling); "from __future__ import
+  annotations".
 
-"""
+PUBLIC INTERFACE (exact)
+- ALIASES: dict[str, str] mapping lowercased names to SPDX ids, exactly:
+  "apache license 2.0"/"apache 2.0"/"apache-2.0" -> Apache-2.0; "bsd"/"bsd license" ->
+  BSD-3-Clause; "bsd-2-clause" -> BSD-2-Clause; "bsd-3-clause" -> BSD-3-Clause;
+  "gpl-2.0" -> GPL-2.0-only; "gpl-2.0+"/"gpl-2.0-or-later" -> GPL-2.0-or-later;
+  "gpl-2.0-only" -> GPL-2.0-only; "gpl-3.0" -> GPL-3.0-only; "gpl-3.0+"/"gpl-3.0-
+  or-later" -> GPL-3.0-or-later; "gpl-3.0-only" -> GPL-3.0-only; "lgpl-2.1" ->
+  LGPL-2.1-only; "lgpl-2.1-or-later" -> LGPL-2.1-or-later; "lgpl-3.0" -> LGPL-3.0-only;
+  "mit license"/"mit" -> MIT; "mpl-2.0"/"mozilla public license 2.0" -> MPL-2.0;
+  "isc license"/"isc" -> ISC; "unlicense"/"public domain" -> Unlicense; "python
+  software foundation license"/"psf" -> PSF-2.0; "artistic license 2.0" -> Artistic-2.0;
+  "cc0 1.0 universal" -> CC0-1.0; "eclipse public license 2.0"/"epl-2.0" -> EPL-2.0;
+  "agpl-3.0" -> AGPL-3.0-only; "agpl-3.0-or-later" -> AGPL-3.0-or-later.
+- TEXT_LICENSES: dict[str, tuple[Any, ...]] of conservative licence-text fingerprints
+  (all phrases, casefolded, must appear in the file): MIT -> ("permission is hereby
+  granted, free of charge",); Apache-2.0 -> ("apache license", "version 2.0");
+  BSD-3-Clause -> ("neither the name of", "may be used to endorse"); BSD-2-Clause ->
+  ("redistribution and use in source and binary forms",); GPL-2.0-only -> ("gnu
+  general public license", "version 2"); GPL-3.0-only -> ("gnu general public
+  license", "version 3"); LGPL-2.1-only -> ("gnu lesser general public license",
+  "version 2.1"); MPL-2.0 -> ("mozilla public license", "version 2.0"); ISC ->
+  ("permission to use, copy, modify, and/or distribute",); Unlicense -> ("this is free
+  and unencumbered software",).
+- def canonical_name(value: str) -> str: re.sub(r"[-_.]+", "-", value).lower().
+- def normalize_license(value: str | None) -> str: empty/None or casefold in
+  {"unknown","none","n/a"} -> "UNKNOWN"; strip; a direct ALIASES hit on the casefolded
+  whole string returns the mapping; otherwise tokenize with
+  re.findall(r"\(|\)|\bAND\b|\bOR\b|\bWITH\b|[A-Za-z0-9.+-]+", text, re.IGNORECASE)
+  (empty -> "UNKNOWN"); operators/parens upper-case; other tokens mapped via ALIASES
+  when known, kept verbatim when they fullmatch r"[A-Za-z0-9][A-Za-z0-9.+-]*", else
+  "UNKNOWN"; join with spaces; a single-token result whose original text contained a
+  space is "UNKNOWN"; adjacent operators (regex \b(?:AND|OR|WITH)\s*(?:AND|OR|WITH)\b)
+  are "UNKNOWN"; otherwise return the expression.
+- @dataclass Package: name: str; version: str; license: str = "UNKNOWN";
+  confidence: float = 0.0; evidence_source: str = "none"; evidence_location: str = "";
+  conflicting_evidence: list[str] = field(default_factory=list).
+- def extract_name_version(line: str) -> tuple[str, str] | None: strip; skip empty
+  lines and lines starting with "#", "-", or "--"; a [#&]egg=NAME URL fragment yields
+  (name-before-any-operator, "UNKNOWN"); else match
+  ^\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9_.+!-]*)
+  for a pinned (name, version); else a bare leading package name yields (name,
+  "UNKNOWN"); else None.
+- def read_requirements(path: Path) -> dict[str, Package]: utf-8 lines, strip, skip
+  blanks and "#" comments; each parsed pin becomes Package(name, version) keyed by
+  canonical_name.
+- def read_toml_lock(path: Path) -> dict[str, Package]: tomllib.loads of the file;
+  entries = data["package"] when a list (uv.lock and poetry.lock shapes) else [];
+  entries need "name" and "version" (skipped otherwise); a "license" value may be a
+  string or a table with "text" or "file"; when present the package gets
+  license=normalize_license(str(value)), confidence 0.8 (0.0 when UNKNOWN), and
+  evidence_source "lockfile licence field"; keyed by canonical_name.
+- def read_lockfile(path: Path) -> dict[str, Package]: .txt suffix (casefolded) or a
+  filename starting with "requirements" -> read_requirements; otherwise
+  read_toml_lock.
+- def license_files(dist) -> list[Path]: resolve every declared "License-File"
+  metadata entry that exists; then scan dist.files for entries whose uppercased leaf
+  name is LICENSE/LICENCE/COPYING/NOTICE or starts with "LICENSE."/"LICENCE."/
+  "COPYING.", or whose lowercased path starts with "licenses/" or "license/"; resolve
+  each (backslashes normalized to "/"), skipping OSError/ValueError and duplicates.
+- def detect_text_license(path: Path) -> tuple[str, float] | None: read utf-8 with
+  errors ignored (OSError -> None); an "SPDX-License-Identifier:" match (regex
+  SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+), case-insensitive) returns
+  (normalize_license(id), 0.95) when not UNKNOWN; otherwise the first TEXT_LICENSES
+  entry whose phrases all appear in the casefolded text returns (id, 0.75); else None.
+- def installed_evidence() -> dict[tuple[str, str], Package]: for every
+  importlib.metadata.distributions() entry with a name and version, collect candidate
+  (license, confidence, source, location) tuples: License-Expression metadata (0.98),
+  License metadata (0.7), each "License :: OSI Approved :: " classifier (0.65), and
+  the first detect_text_license hit among license_files(dist) (its confidence, source
+  "licence file", the path). UNKNOWN candidates are discarded; with none left the
+  package stays default; otherwise pick by source priority License-Expression 4 >
+  License 3 > classifier 2 > licence file 1 (first wins ties), compute conflicts as
+  the sorted set of other distinct licences, multiply the chosen confidence by 0.7
+  when conflicts exist, and build the Package with all evidence fields. Keyed by
+  (canonical_name(name), version).
+- def enrich(packages: dict[str, Package], installed: dict[tuple[str, str], Package])
+  -> None: for each package, an exact (canonical key, version) match in installed
+  replaces licence fields when the package licence is UNKNOWN or the installed
+  confidence is higher (license, confidence, evidence_source, evidence_location,
+  conflicting_evidence all copied).
+- def load_policy(path: Path | None) -> tuple[str, set[str], set[str]]: None ->
+  ("unspecified", set(), set()); parse TOML; distribution = data "distribution"
+  (default "wheel") and must be one of "saas", "wheel", "internal" (else ValueError
+  "policy distribution must be saas, wheel, or internal"); per-distribution section
+  data["policies"][distribution] supplies defaults for "allow"/"deny" lists when the
+  top-level keys are absent; both lists are normalized through normalize_license.
+- def license_ids(expression: str) -> set[str]: re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]*")
+  tokens excluding AND/OR/WITH (case-insensitive).
+- def verdict(package: Package, allow: set[str], deny: set[str]) -> tuple[str, str]:
+  UNKNOWN licence -> ("DENIED", "licence is unknown"); any identifier in deny ->
+  ("DENIED", "policy denial for {sorted, ', '-joined}"); non-empty allow with
+  identifiers outside it -> ("DENIED", "not allowed by policy: {sorted unlisted}");
+  empty allow and empty deny -> ("UNASSESSED", "no allow/deny rules configured");
+  else ("OK", "allowed by policy").
+- def github_annotation(level: str, message: str) -> None: percent-escape the message
+  ("%": "%25", CR: "%0D", LF: "%0A") and print
+  "::{level} title=Dependency licence policy::{escaped}" to stderr.
+- def main() -> int: see CLI. Entry guard: raise SystemExit(main()).
+
+CLI SURFACE
+- argparse.ArgumentParser(description=__doc__).
+- "paths": nargs="*", type=Path, metavar="OLD NEW", help "old and new license files
+  (alternative to --from/--to)".
+- --from (dest="old_file", type=Path) and --to (dest="new_file", type=Path): the two
+  lockfiles.
+- --policy: type=Path, the licences.toml policy file.
+- --installed: store_true, help "enrich exact name/version matches from installed
+  distribution metadata".
+- --github-annotations: store_true (GitHub workflow annotations for DENIED items).
+- --json: store_true, help "emit structured JSON".
+- Validation: positional paths used only when exactly two and no --from/--to
+  (otherwise parser.error("provide exactly two license files, or use --from/--to"));
+  both files ultimately required (parser.error("the following arguments are required:
+  two license files (or --from/--to)")).
+
+MAIN FLOW & OUTPUT
+- Load both lockfiles, the policy, and (with --installed) installed evidence applied
+  to both sides; OSError/ValueError/tomllib.TOMLDecodeError print "error: {exc}" to
+  stderr and return 2.
+- Diff: iterate sorted keys of the new file; status "ADDED" when absent from old,
+  "CHANGED" when the version or licence differs, otherwise skipped. Each change dict:
+  {"status", "name", "old_version" (None for added), "version", "old_license" (None
+  for added), "license", "verdict", "reason", "confidence", "evidence_source",
+  "evidence_location", "conflicting_evidence"}.
+- --json: print json.dumps({"distribution": distribution, "changes": changes},
+  indent=2).
+- Text output per change: transition is "{version}  {license}" for ADDED else
+  "{old_version} {arrow} {version}  {old_license} {arrow} {license}" (arrow is
+  chr(0x2192)); line format f"{status:<7} {name:<28} {transition:<48} {verdict}
+  ({reason})  [confidence={confidence:.2f}; evidence={location or 'no licence file
+  found'}]"; conflicting evidence prints "        conflicting evidence: {joined}";
+  --github-annotations emits github_annotation("error", "{name} {version}: {license}
+  {emdash} {reason}") for DENIED items (emdash is chr(0x2014)). No changes prints "No
+  added or changed packages."
+- Exit code: 1 when any change has verdict DENIED, else 0.
+
+EDGE CASES & ERROR HANDLING
+- Unpinned requirements are kept with version "UNKNOWN"; URL/eggfragment lines are
+  parsed for their name; option lines and comments are skipped.
+- Unknown, missing, "none", or "n/a" licence values normalize to UNKNOWN and are
+  DENIED by the policy ("licence is unknown"); never silently allowed.
+- Malformed licence expressions (single token from multi-word text, adjacent
+  operators, junk tokens) become UNKNOWN.
+- Unreadable/unparseable inputs exit 2 with "error: {exc}".
+- Lockfile licence evidence beats installed metadata only via higher confidence or
+  when the lockfile had none; conflicting evidence reduces confidence by 30%.
+
+NON-FUNCTIONAL
+- Read-only: only reads lockfiles, policy, and installed metadata; writes nothing.
+- Deterministic: packages iterated sorted; conflicts sorted; JSON indent=2.
+- No network access; SPDX knowledge is limited to ALIASES and TEXT_LICENSES by
+  design (documented as not a substitute for legal review)."""
 
 from __future__ import annotations
 import argparse

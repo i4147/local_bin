@@ -1,10 +1,230 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Deterministic log reduction and citation-gated root-cause summaries
-(Python 3.11+).
+r"""PROMPT: ai-log-rca.py, a CLI ("log-rca",
+Python 3.11+) that turns large log files into a deterministic, redacted,
+token-bounded digest, optionally sends it to an LLM (ollama/openai/
+anthropic) for root-cause hypotheses, and keeps only claims that pass a
+citation gate (valid template IDs plus exact verbatim digest lines).
 
-"""
+PURPOSE & SCOPE
+- stdlib only (argparse, collections, dataclasses, datetime, fnmatch.
+  translate, json, math, os, pathlib, re, sys, typing, urllib.error,
+  urllib.request, zoneinfo.ZoneInfo) plus the optional tiktoken package
+  for exact token counts (chars/4 estimate otherwise). Shebang
+  '#!/data/data/com.termux/files/usr/bin/env python'.
+- Streaming parse (records assembled without loading the file), template
+  reduction with masking, deterministic digest, hard token budget.
+
+CLI SURFACE (argparse, description "Create an inspectable root-cause
+digest from a large log.")
+- Positional paths (nargs="*", metavar PATH, help "Log file(s) or
+  directories to scan recursively (default: current directory)").
+- -f/--format (choices auto|json|logfmt|plain, default auto); -i/
+  --include-debug; -b/--baseline ("Previous good-run log"); -c/--changes
+  ("Optional deployment/change diff to include as unverified context");
+  -t/--tz ("Timezone for naive timestamps, e.g. America/Los_Angeles");
+  -p/--provider (choices ollama|openai|anthropic, default ollama); -m/
+  --model (default "llama3.1:8b"); -M/--max-tokens (int, default 6000);
+  -n/--no-llm ("Print deterministic digest only"); -s/--show-prompt;
+  -j/--json (dest as_json); -r/--redact (choices auto|basic|strict,
+  default auto).
+- main(argv) -> int: the baseline log (if any) is reduced first (errors
+  print "log-rca: <exc>" to stderr, exit 2); paths are expanded via
+  collect_files; no files -> with paths given print "log-rca: [Errno 2]
+  No such file or directory: '<first path>'", otherwise "log-rca: no log
+  files found in '.'", exit 2 (an empty invocation is therefore an
+  error, despite the help text). Multiple files print "==>
+  <path> <==" headers and per-file errors are prefixed with the path;
+  exit 0 when every file analyzed, else 2. __main__ guard raises
+  SystemExit(main()).
+
+PARSING
+- @dataclass Record(line, timestamp, level, logger, source, message,
+  exception_type="", top_frame="").
+- Regexes: TIMESTAMP_RE matches ISO-ish timestamps (YYYY-MM-DD[T ]time
+  with optional Z or +HH:MM offset, YYYY/MM/DD form, bare YYYY-MM-DD);
+  LEVEL_RE matches \b(TRACE|DEBUG|INFO|NOTICE|WARN(?:ING)?|ERROR|FATAL|
+  CRITICAL)\b case-insensitively; LOGFMT_RE detects key= tokens;
+  EXCEPTION_RE captures exception-looking class names ending in
+  Exception/Error/Failure/Timeout/Interrupt; FRAME_PATTERNS recognizes
+  Java ("at pkg.Class("), Python ('File "x", line N, in f') and native
+  ("func(args) + N") frames; CONTINUATION_RE matches indented lines,
+  "at ", "Caused by:", "Suppressed:", "Traceback", "During handling",
+  "... N more".
+- _parse_timestamp(value, tz_name): blank/non-str -> None; trailing "Z"
+  becomes "+00:00"; tries fromisoformat on the text and on the text with
+  "/" replaced by "-"; naive results get ZoneInfo(tz_name) attached when
+  a timezone was given; parse failure -> None.
+- _json_record(line, line_no, tz_name): parses JSON object lines,
+  picking the first present key from (timestamp|time|@timestamp|ts),
+  (level|severity|lvl), (logger|name|component), (source|service|app|
+  host), (message|msg|text, falling back to error.message); exception
+  type from error.type or exception_type; dict/list messages are
+  re-serialized (sort_keys, ensure_ascii False); level uppercased;
+  source falls back to logger.
+- _plain_record: extracts logfmt key=value fields (quoted values honor
+  backslash escapes) for the same key families; falls back to regex
+  searches for timestamp and level; when the message is the whole line,
+  strips the timestamp prefix, then the level token, then leading
+  " :-]" characters, and finally tries to split a "logger: message"
+  prefix when no logger field existed.
+- _is_record_start(line, fmt): JSON mode requires a line starting with
+  "{"; otherwise a timestamp or level token starts a record; otherwise a
+  logfmt key= token does.
+- _detect_format(first lines): first non-empty line that parses as a
+  JSON record -> "json"; matches logfmt -> "logfmt"; else "plain".
+- parse_records(path, fmt="auto", tz_name=None, include_debug=False):
+  generator; reads the first 50 lines to detect the format when auto,
+  then streams the rest; records are assembled across continuation lines
+  (tracebacks); a non-indented line that is not a record start still
+  begins a new record; at completion each record's message is the joined
+  parts, exception_type is filled from EXCEPTION_RE when absent, and
+  top_frame from the first FRAME_PATTERNS match (groups joined with
+  ":"); DEBUG/TRACE records are dropped unless include_debug.
+
+REDUCTION
+- MASK_PATTERNS applied in order for templating: UUIDs -> <UUID>, IPv4
+  -> <IP>, timestamps -> <TIME>, 0x hex -> <HEX>, integers -> <N>.
+- redact(text, strict=False): SECRET_RE (api key/token/password/passwd/
+  secret/authorization followed by a separator and a non-space value,
+  optional "Bearer") keeps the key and separator and replaces the value
+  with <REDACTED>; emails -> <EMAIL>; strict mode additionally masks
+  phone-like strings as <PHONE> and public-looking IPv4 addresses as
+  <IP> while keeping 10./127./192.168. addresses visible.
+- template_of(message): apply MASK_PATTERNS, collapse whitespace,
+  truncate to 1000 chars.
+- _severity(level): TRACE 5, DEBUG 10, INFO 20, NOTICE 25, WARN and
+  WARNING 30, ERROR 40, FATAL and CRITICAL 50, unknown 0.
+- @dataclass TemplateStats(id, template, first, last, count=0, minutes
+  Counter, context list, context_after=0, is_new=False) with property
+  peak_rate = max per-minute count.
+- @dataclass Reduction(templates, exceptions Counter, histogram Counter,
+  total_records, error_records, naive_timestamps, first_seen list).
+- reduce_records(records, baseline_templates=None): per record: count;
+  flag naive timestamps; redact the message and derive its template
+  (empty -> "<empty message>"); each new template gets id "T<n>",
+  context = the 10 preceding lines plus its own line ("line: message",
+  redacted) and is_new = template not in the baseline set, and starts a
+  10-line forward context window; minutes are bucketed per 60 s and a
+  global histogram per 5 minutes (epoch minutes // 5 * 5; naive
+  timestamps treated as UTC); exceptions are counted by (type, top_frame
+  or "<frame unavailable>"); error_records counts severity >= 40 or any
+  exception type.
+- _rank_templates: sort by (is_new first, then peak per-minute rate
+  desc, count desc, first line asc).
+
+DIGEST & PROMPT BUDGET
+- _token_count(text) -> (count, method): tiktoken cl100k_base when the
+  package is available; otherwise math.ceil(len(text) / 4) with method
+  "chars/4 estimate (install tiktoken for a tokenizer)". tiktoken is
+  optional and must degrade to the estimate.
+- build_digest(reduction, baseline=None) -> multi-line string with
+  sections, in order: header "DETERMINISTIC LOG DIGEST (observations
+  only)"; "Records: <n>; error/exception records: <n>"; a timezone note
+  for naive timestamps; "NO ERRORS FOUND in parsed levels or exception
+  types." when none, else "TOP EXCEPTION CHAINS (type + top traceback
+  frame; observed counts):" with up to 10 "- <type> at <frame>: <n>x";
+  "TEMPLATES (ranked by novelty, then peak per-minute rate and count):"
+  with the top 10 as "<id> [<count>x; peak <rate>/min; first <HH:MM:SS>
+  (line <n>); last <HH:MM:SS>][ NEW vs baseline]: <template>"; "FIRST-
+  SEEN ORDER (observed; not proof of causality):" with the first 10
+  template ids; "5-MINUTE HISTOGRAM (records with timestamps):" with
+  "- <YYYY-MM-DD HH:MMZ>: <count>" rows; "FIRST-OCCURRENCE CONTEXT (top
+  3 ranked templates; redacted):" with "[<id>]" and up to 21 context
+  lines each; with a baseline, "BASELINE DIFF:" listing up to 10 new
+  templates or "- No new templates detected.".
+- fit_prompt(reduction, baseline, max_tokens, model) -> (digest, prompt,
+  prompt_tokens) (model is accepted but unused): build the digest; while
+  the digest exceeds the budget, deterministically shed the LAST context
+  line (lines starting with a space, or "N:"-prefixed evidence lines
+  other than the first) and then the LAST histogram row; when nothing
+  sheddable remains raise ValueError "Digest requires <n> tokens,
+  exceeding --max-tokens=<max>; increase the budget." The prompt is the
+  fixed instruction: "You are analyzing a deterministic, redacted log
+  digest, not raw logs. Separate observed facts from hypotheses. Do not
+  infer facts absent from evidence. Return JSON only with this shape:
+  {"claims":[{"text":"...","citations":["T1"],"quote_lines":["exact
+  complete line from digest"]}]} Every claim must cite one or more
+  template IDs present in the digest and include an exact verbatim
+  digest line as evidence. If evidence is insufficient, return no claim.
+  Do not give operationally risky instructions." followed by a blank
+  line and "DIGEST:" and the digest; a prompt over budget raises
+  ValueError "Prompt requires <n> tokens, exceeding --max-tokens=<max>;
+  increase the budget."
+
+MODEL CALLS & CITATION GATE
+- _post_json(url, payload, headers=None): urllib POST, Content-Type
+  application/json, timeout 120, JSON-decoded response.
+- call_model(provider, model, prompt): ollama -> POST to OLLAMA_URL
+  (default http://127.0.0.1:11434/api/generate) with model/prompt/
+  stream False/format json, returns response text; openai -> requires
+  OPENAI_API_KEY (RuntimeError "OPENAI_API_KEY is not set"), POST to
+  OPENAI_BASE_URL (default https://api.openai.com/v1/chat/completions)
+  with a single user message and response_format json_object, Bearer
+  auth, returns choices[0].message.content; anthropic -> requires
+  ANTHROPIC_API_KEY, POST to ANTHROPIC_BASE_URL (default
+  https://api.anthropic.com/v1/messages) with max_tokens 1500, headers
+  x-api-key and anthropic-version 2023-06-01, returns concatenated text
+  content blocks; unknown provider -> ValueError "Unknown provider:
+  <provider>".
+- verify_response(response, digest) -> (accepted claims, cited count,
+  dropped count): parse JSON (failure -> ([], 0, 1)); known template ids
+  are the T<number> tokens in the digest and known lines are its exact
+  lines; each claim needs a string "text", a non-empty "citations" list
+  of known ids and a non-empty "quote_lines" list of exact digest lines;
+  accepted claims keep {"text", "citations", "quotes"}; anything else is
+  counted dropped.
+
+REPORT & FILE HANDLING
+- render_report(reduction, digest, claims, cited, dropped, as_json):
+  json mode returns {"digest", "hypotheses" (claims),
+  "citation_ids_checked", "claims_dropped"} (indent 2, ensure_ascii
+  False); text mode returns "ROOT-CAUSE SUMMARY (deterministic
+  observations; no causal claim implied)", the digest, "HYPOTHESES /
+  NEXT STEPS (model-generated; citation-verified):", one "- <text>
+  [<citations>]" per claim with each quote as an indented '  > "<quote>"'
+  line (or "- None returned or none passed citation verification."), and
+  "EVIDENCE: <cited - dropped> claims accepted; <dropped> claims
+  dropped.".
+- collect_files(paths): directories expand to all files recursively
+  (sorted); plain files pass through; missing paths warn on stderr
+  ("warning: path not found: <p>"); results deduplicated by resolved
+  path.
+- _analyze_log(log_path, args, baseline_reduction, baseline_templates):
+  reduce the parsed records; fit the prompt; --changes reads at most
+  20000 chars, redacts them strictly, and appends
+  "\nUSER-SUPPLIED CHANGE NOTES (unverified):\n<text>" to BOTH the
+  digest and the prompt (over budget -> ValueError "Prompt with
+  --changes requires <n> tokens, exceeding --max-tokens=<max>."); with
+  --show-prompt print "# Prompt budget: <n>/<max> tokens (<method>)" to
+  stderr followed by the prompt; LLM is skipped when --no-llm OR the CI
+  environment variable is set; for hosted providers (openai/anthropic)
+  the digest is re-redacted (strict when --redact strict or auto) before
+  sending and a "Privacy notice: sending the bounded digest only
+  (provider=..., model=...); redaction=<strict|basic>; raw log is not
+  sent." is printed to stderr; model/verification failures print "LLM
+  unavailable; showing deterministic digest only: <exc>" to stderr and
+  fall back to the digest-only report; the final report goes to stdout
+  unless --show-prompt was given (in which case only the no-llm report
+  is printed, to stderr).
+
+EDGE CASES & ERROR HANDLING
+- Undecodable bytes are replaced, not fatal; unparsable lines become
+  plain records; multi-line tracebacks fold into one record.
+- Empty paths and unreadable files are explicit errors (exit 2); per-
+  file failures never abort the whole run.
+- The token budget is a hard gate: the tool fails loudly rather than
+  silently truncating evidence.
+- Claims without verifiable citations are dropped and counted.
+
+NON-FUNCTIONAL
+- Deterministic given the same input: template ids in first-seen order,
+  fixed ranking, fixed masking; redaction happens before anything leaves
+  the process.
+- Streaming parse keeps memory bounded; only the bounded digest (never
+  raw logs) is sent to hosted providers.
+- Timezone-aware bucketing with an explicit escape hatch (--tz) for
+  naive timestamps."""
 
 from __future__ import annotations
 import argparse

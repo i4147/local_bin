@@ -1,89 +1,220 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-pitchblack - Black, distilled to a single uncompromising file.
+r"""PROMPT: pitchblack.py, a single-file stdlib-only Python formatter
+implementing the core Black style (double quotes, PEP 8 spacing, 88-column reflow, magic
+trailing commas) with docstring formatting, fmt: off/on/skip, a per-file line-length pragma,
+opt-in import sorting, and a Black-compatible CLI.
 
-A clean-room, dependency-free, single-file implementation of the core
-of the Black code style (https://github.com/psf/black), plus the
-changes its new owner would ship first.
-Everything lives in this one file: CLI, formatter, and library API.
-Standard library only; Python 3.9+.
+PURPOSE & SCOPE
+- Implement "pitchblack" v1.0.0: CLI, formatter and library API in one file ("Black, distilled
+  to a single uncompromising file"). Standard library only: argparse, ast, difflib, io, os, re,
+  sys, tokenize. Python 3.9+; Linux and Termux (first line is the Termux env-python shebang
+  /data/data/com.termux/files/usr/bin/env python).
+- Stable embedding API: format_source(src) -> str; Black-compatible UX: --check, --diff, "-"
+  for stdin, --pyi stub mode; exit codes 0 ok, 1 would-reformat, 123 cannot format.
 
-OWNER'S CHANGES (what this file changes about Black)
----------------------------------------------------- 1.
-Single-file, zero-dependency distribution.
-Upstream Black needs pip, click, mypy_extensions, packaging, pathspec,
-platformdirs and compiled mypyc wheels. pitchblack.py is one file you
-vendor, copy into a checkout, or embed; it starts in ~30 ms instead of
-~250 ms.
-2.
-Per-file line-length pragma.
-The 88-column default stays, but a file may override it for itself
-with a leading comment: # black: line-length 120 No config files, no
-pyproject discovery, no more per-project 88 wars.
-3.
-Docstring formatting on by default.
-Triple-double quotes, trailing whitespace stripped, contents
-re-indented to the definition, closing quotes on their own line.
-(Upstream keeps this hidden behind --preview.) 4.
-Built-in, opt-in, conservative import sorting (--sort-imports).
-Reorders contiguous same-section import runs alphabetically, never
-touches commented/noqa/relative imports.
-End the black+isort tax.
-5.
-Guaranteed-safe output, enforced by the tool itself: every result is
-re-parsed with ast, and the formatter must reach a fixed point
-(formatting its own output changes nothing) within 3 passes.
-If either check fails, the original file is left untouched.
-6.
-Stable embedding API: format_source(src) -> str.
-Editors and LSPs can import this file directly instead of shelling out
-to a daemon.
-7.
-CI-first UX kept from day one: --check, --diff, - for stdin, --pyi
-stub mode, Black-compatible exit codes (0 ok, 1 would-reformat, 123
-cannot format).
-8.
-Fewer knobs.
-No --fast/--safe distinction, no target-version matrix, no exclude
-globs: the magic trailing comma, fmt: off/on/skip and the pragma above
-are the only escape hatches, by design.
+CONSTANTS
+- __version__ = "1.0.0"; DEFAULT_LINE_LENGTH = 88; INDENT_WIDTH = 4.
+- KEYWORDS: frozenset of the 35 Python keywords "False", "None", "True" plus the lowercase
+  keywords "and" through "yield" (async, await, lambda, ... included; match/case excluded).
+- OPENERS = frozenset("([{" ), CLOSERS = frozenset(")]}" ), MATCHING = {"(": ")", "[": "]",
+  "{":"}"}.
+- UNARY_TRIGGERS = frozenset of "= := -> + - * / // % ** & | ^ << >> @ ~ : == != < > <= >=" -
+  operators after which "+"/"-"/"~" are treated as unary.
+- Regexes (exact): RE_FMT_OFF = "#\s*fmt:\s*off\b"; RE_FMT_ON = "#\s*fmt:\s*on\b";
+  RE_FMT_SKIP = "#\s*fmt:\s*skip\b"; RE_PRAGMA_LINE_LENGTH =
+  "#\s*(?:black|pitchblack)\s*:\s*line-length\s*[:=]?\s*(\d+)"; RE_LEADING_WS = "[ \t]*".
+- FSTRING_START_TYPES / FSTRING_END_TYPES: frozensets of tokenize.FSTRING_START /
+  tokenize.TSTRING_START (and _END) token types that exist on the running Python, else empty.
+- SKIP_DIRS (never walked): __pycache__ node_modules venv .venv build dist .tox .mypy_cache
+  .ruff_cache .eggs site-packages.
 
-WHAT IT FORMATS (Black stable-style core)
------------------------------------------ * Double quotes (single
-quotes kept only when they avoid escapes), lowercase string prefixes,
-dropped `u` prefix, r/b/rb preserved. * Numeric literals: 0x prefix
-lowercased, hex digits uppercased, lowercase exponents and imaginary
-suffix (0Xab -> 0xAB, 1E5 -> 1e5). * PEP 8 operator spacing, magic
-trailing commas (a trailing comma in a split bracket forces the split,
-collapsing removes it), redundant parentheses around long RHS
-expressions are NOT added or removed. * 88-column reflow: lines that
-do not fit are exploded inside their brackets, one item per line,
-trailing commas added, closing bracket back at statement indent;
-nested items recurse. * Blank line discipline: 2 blank lines around
-top-level def/class, 1 around methods and nested defs, max 2 blank
-lines at module level and 1 inside functions, exactly one newline at
-EOF. *  / # fmt: on regions and `... # fmt: skip` lines are
-kept verbatim.
-Lines with comments inside brackets are left as written.
+STYLE RULES (FUNCTIONAL REQUIREMENTS)
+- Strings: prefixes lowercased, "u" dropped, r/b/rb preserved; double quotes preferred; single
+  quotes kept only when the body has unescaped '"' characters but no unescaped "'"; otherwise
+  the original quote style stays; triple-quoted bodies switch to "'" + "'''" only when they
+  contain an unescaped triple-double-quote (and back when both styles appear); f-string and
+  t-string bodies are never rewritten, only the prefix.
+- Numbers: "0x" prefix lowercased with UPPERCASE hex digits (0Xab -> 0xAB), "0b"/"0o" prefixes
+  lowercased, everything else lowercased (1E5 -> 1e5); underscores preserved.
+- PEP 8 spacing via a stateful separator engine (see ARCHITECTURE). Redundant parentheses are
+  never added or removed. Magic trailing comma: a comma after the last item in the source
+  forces that bracket to split; a collapsed bracket drops the comma it would have added.
+- 88-column reflow: an over-width statement explodes inside its brackets - one item per line at
+  indent + 4, each item followed by ",", closing bracket back at the statement indent,
+  recursing into nested items; the rightmost usable bracket is chosen; statements without a
+  usable bracket stay over-width rather than being mangled.
+- Blank lines: 2 around top-level def/class (1 in --pyi mode), 1 around nested def/class and
+  methods, 0 after decorators, module docstrings and continuation headers (else/elif/except/
+  finally/case) and on indent increase; runs of blank lines capped at 2 at module level, 1
+  nested (always 1 in --pyi); exactly one newline at end of file.
+- Docstrings (on by default): a lone triple-quoted string after the module start or after a
+  def/class header (at deeper indent) is rewritten - prefix lowered minus "u", double quotes
+  unless the body forces otherwise (raw strings keep their quotes when switching would change
+  the body), first body line kept on the opening-quote line, remaining lines stripped of
+  trailing whitespace and re-indented to the definition's indent (common leading whitespace
+  removed, blank body lines become empty), closing quotes alone on the final line.
+- Import sorting (only with --sort-imports): a contiguous run of 2+ code units that are plain
+  import/from statements, not passthrough, without trailing comments, and whose module keys are
+  all non-empty and not relative, is reordered by the key tuple (is not "__future__",
+  is a from-import, lower-cased module key); the units' rendered line blocks swap while
+  comments, relative imports and formatted bodies stay untouched.
+- Verbatim regions: statements containing "# fmt: off"/"on"/"skip" comments, statements begun
+  inside a fmt: off region, statements with comments inside their brackets, and standalone
+  comment lines are emitted from the original source (comments keep their text with trailing
+  whitespace stripped, at their original indent). A leading comment matching
+  "# black: line-length N" or "# pitchblack: line-length N" (":" or "=" separator optional)
+  overrides the width for that file whenever -l is not given.
 
-SCOPE AND LIMITS (the honest part) ----------------------------------
-This is a reimplementation of Black's core algorithms (~1,400 lines),
-not a concatenation of PSF/Black's 30,000-line codebase.
-It does not implement every preview feature (no hug-parens, no
-multiline-string handling, no string splitting, no parenthesization of
-long conditions, no string merge), comment placement inside split
-brackets is conservative, and reflow cannot split lines without
-brackets or operators (they are left over-width rather than mangled).
+SAFETY GUARANTEES
+- format_source(src, line_length=None, sort_imports=False, pyi=False) -> str: strips a UTF-8
+  BOM (restored on output) and normalises CRLF/CR to LF; validates the input with ast.parse
+  (SyntaxError -> CannotFormat("cannot parse: <msg> (line <lineno>, offset <offset>)"));
+  applies format_once repeatedly until the output is a fixed point, at most 3 passes; the fixed
+  point must itself re-parse (else CannotFormat("produced unparseable output at line <lineno>:
+  <msg>")); no convergence -> CannotFormat("formatter did not reach a fixed point after 3
+  passes"). On any CannotFormat the caller keeps the original.
 
-USAGE ----- python pitchblack.py myfile.py # format in place python
-pitchblack.py src/ # format a tree python pitchblack.py --check src/ #
-CI mode (exit 1 if dirty) python pitchblack.py --diff - < old.py #
-diff from stdin python pitchblack.py --sort-imports src/ # also sort
-import runs python pitchblack.py --pyi stubs/ # blank rules for stubs
+CLI SURFACE
+- argparse.ArgumentParser(prog="pitchblack", description="The uncompromising single-file Python
+  formatter."). Positional: files (nargs="*", help "files or directories; use - for stdin";
+  defaults to ["."]). Options: -l/--line-length INT (default None -> 88 subject to the pragma);
+  --check (report only, exit 1 when dirty); --diff (unified diff on stdout, never writes);
+  --sort-imports; --pyi (also collect .pyi files and use stub blank-line rules); -q/--quiet;
+  --version (action="version", prints "pitchblack 1.0.0").
+- collect_targets(paths, pyi): keeps "-" and existing files; walks directories with os.walk
+  (subdirectories sorted, skipping SKIP_DIRS and dot-directories; files sorted; extensions .py,
+  plus .pyi in pyi mode), deduplicating.
+- Per target: "-" reads stdin; files open UTF-8; read errors (OSError, UnicodeError) print
+  "error: cannot read <path>: <e>" to stderr and count as failed; CannotFormat prints "error:
+  cannot format <display>: <e>"; any other exception prints "error: internal error while
+  formatting <display>: <Type>: <e>" (safety net); all failures increment the failed count and
+  the run continues. .pyi targets always use pyi rules.
+- When the output differs: --diff writes difflib.unified_diff output (both file labels = the
+  display path) to stdout; otherwise (no --check) stdin results go to stdout and real files are
+  rewritten open(path, "w", encoding="utf-8", newline="\n"). A status line "<would reformat|
+  reformatted> <display>" is printed unless -q or --diff - to stderr for stdin outside --check,
+  to stdout otherwise. Unchanged stdin input is echoed to stdout unless --check/--diff.
+- Summary unless -q or --diff: "<n> file(s) would be reformatted, <n> file(s) left unchanged."
+  with --check, else "<n> file(s) reformatted, <n> file(s) left unchanged.". Exit code: 123 if
+  any file failed; else 1 if --check and at least one file would change; else 0. Entry point:
+  "if __name__ == '__main__': sys.exit(main())" with main(argv=None) -> int.
 
-import pitchblack assert pitchblack.format_source("x=1") == "x = 1 "
+PUBLIC INTERFACE (all top-level names, exact signatures)
+- format_source(src: str, line_length=None, sort_imports: bool = False, pyi: bool = False)
+  -> str; main(argv=None) -> int; format_once(src: str, line_length, sort_imports: bool,
+  pyi: bool) -> str; diff_text(src: str, out: str, path: str) -> str; collect_targets(paths:
+  list, pyi: bool) -> list; CannotFormat(Exception).
+- Token model: T(type_: int, text: str, raw: str, row: int) (normalised text plus the raw
+  original); Unit(kind: str) with fields kind ("code"|"comment"|"blank"), tokens, comment,
+  indent, row, raw_start, raw_end, passthrough, starts_def, starts_class, is_decorator,
+  is_cont, after_decorator, is_import, is_from, is_docstring, is_module_docstring, lines;
+  Brk(open_: str) with open, close, kind, items, trailing, subscript, is_call, has_for;
+  R() (spacing renderer) with add(text: str, kind: str) -> None and sep(cur: str, kind: str)
+  -> str.
+- Lexing helpers: contains_unescaped(body: str, seq: str) -> bool; count_unescaped(body: str,
+  quote: str) -> int; normalize_number(text: str) -> str; normalize_string(text: str,
+  verbatim_body: bool = False) -> str; leading_indent(line: str) -> int (tabs expand to 4);
+  span_text(src_lines: list, start: tuple, end: tuple) -> str (1-based (row, col) pairs);
+  build_units(src: str, src_lines: list) -> list.
+- Bracket tree and layout: parse_nodes(tokens: list) -> list; nodes_forced(nodes: list) ->
+  bool; nodes_is_generator(nodes: list) -> bool; brk_forced(b: Brk) -> bool; atom_kind(t: T)
+  -> str ("number"|"string"|"name"|"op"); walk_render(nodes: list, r: R) -> None;
+  render_nodes(nodes: list) -> str; fits(indent: int, flat: str, width: int) -> bool (checks
+  every embedded newline); split_segments(tokens: list) -> list (splits on top-level ";");
+  is_comprehension_bracket(b: Brk) -> bool; scan_candidates(nodes: list, r: R, cands: list)
+  -> None; layout_item(nodes: list, indent: int, width: int) -> list; split_tree(nodes: list,
+  indent: int, width: int); attach_comment(lines: list, comment: str, indent: int, width: int)
+  -> list; format_code_unit(u: Unit, width: int) -> list.
+- Docstrings, imports, assembly: docstring_lines(u: Unit, width: int) -> list;
+  detect_docstrings(units: list) -> None; link_units(units: list) -> None; module_key(u: Unit)
+  -> str; sort_import_units(units: list) -> None; required_blanks(prev, cur: Unit, pyi: bool);
+  cap_for(prev, indent: int, pyi: bool) -> int; assemble(units: list, pyi: bool) -> list;
+  scan_pragma_line_length(units: list).
 
-"""
+ARCHITECTURE & ALGORITHMS
+- Pipeline: tokenize.generate_tokens(io.StringIO(src).readline) -> build_units -> link_units ->
+  detect_docstrings -> per-unit formatting (passthrough units copy src_lines[raw_start-1:
+  raw_end] verbatim; docstrings via docstring_lines; other code via format_code_unit) ->
+  optional sort_import_units -> assemble -> "\n".join(out) + "\n" when non-empty.
+- build_units: INDENT/DEDENT skipped; NEWLINE finalises the current statement unit (or is
+  ignored when no tokens are pending); NL at bracket depth 0 with an empty current statement
+  becomes a "blank" unit (passthrough = inside a fmt-off region), except the line already
+  consumed by a standalone comment; ENDMARKER stops; a final unterminated statement is
+  finalised against len(src_lines). Comments at depth 0 attach as trailing comments (any
+  fmt: off/on/skip in a trailing comment marks the unit passthrough) or become standalone
+  passthrough "comment" units; comments at depth > 0 set interior_comment, making the whole
+  statement passthrough. fmt: off sets a region flag, fmt: on clears it; a statement started
+  while the flag is set is passthrough. f-strings (FSTRING_START/TSTRING_START when present in
+  tokenize) are consumed to their matching END token and re-joined into one STRING token using
+  span_text over the raw source, with normalize_string(verbatim_body=True). String and NUMBER
+  tokens are normalised in-flight. Continuation headers: else/elif/except/finally set is_cont
+  when the unit is just the keyword + ":", case when followed by anything but "=".
+- parse_nodes: builds a nested list of T and Brk; an opener directly preceded by a non-keyword
+  NAME, a NUMBER, a STRING or a closer marks "(" as is_call and "[" as subscript; a comma pops
+  the current item list into the innermost bracket (unless that bracket has_for, i.e. contains
+  a comprehension/generator "for", where commas belong to the for-targets); a closer that finds
+  no pending items but existing items sets Brk.trailing (the source had a magic trailing
+  comma); a NAME "for" sets has_for on the innermost bracket. brk_forced = trailing or any
+  forced item, recursively; nodes_is_generator = a bare top-level "for" NAME outside brackets.
+- Spacing engine R: state = previous token text and kind, the kind before that, the open-bracket
+  stack, in_lambda and eq_attach (keyword-argument "=") flags, and a one-token attach flag.
+  Rules, evaluated in order: (1) the first token, or anything right after an opener, emits no
+  separator, and "- + ~ * **" there set attach so they glue to their operand; (2) attach
+  suppresses the next separator; (3) closers, commas and ";" never take a leading space;
+  (4) "." takes no spaces except after a NUMBER ("1 .real"); (5) an opener after NAME/NUMBER/
+  STRING is spaced only when that name is a keyword (calls and subscripts glue); after a closer
+  or opener it glues; after a comma it takes one space; after an operator it glues for "*" and
+  "**", for "=" glued to a keyword argument, and for ":" inside a subscript, else one space;
+  (6) ":" is never spaced (subscripts, slices, lambda colons - a lambda colon clears the
+  lambda flag); (7) "=" glues to the previous token inside brackets (keyword arguments,
+  comprehension assignments) except when the token before the previous one was ":" (dict
+  values get a space), and outside brackets takes single spaces ("x = 1"); inside a lambda
+  without brackets it also glues; (8) "*" and "**" glue after openers, commas, ":" and "**",
+  and after the "except" keyword (except*), else take one space; (9) "+" "-" "~" glue after
+  openers, after a glued "=" (signed keyword arguments) and after UNARY_TRIGGERS operators,
+  keywords or commas (unary position, one space before, none after), else take one space;
+  (10) "@" glues only as a decorator prefix (first token of the statement); everything else is
+  single-spaced. walk_render recurses: bracket -> open token, items comma-separated, close.
+- Reflow: format_code_unit splits the unit's tokens on top-level ";" (split_segments), renders
+  each segment flat (render_nodes) and keeps it on one line when fits(indent, flat, width) and
+  nothing is forced; otherwise split_tree explodes it. split_tree collects candidate brackets
+  (having items, not comprehension brackets - "[" or "{" with has_for must never gain a comma;
+  generator call parentheses are exempt) via scan_candidates; a candidate is usable when forced
+  (trailing comma), or its closing bracket plus the rendered tail fits the width, or the tail
+  starts with ":"; the first forced candidate wins, else the last fitting one (rightmost);
+  items render through layout_item at indent + 4 with a trailing "," - except when the bracket
+  has a single item that is a generator body, is a subscript, or is a non-call grouping paren
+  (an added comma would change semantics there); the closer returns to the statement indent
+  with the tail appended, unless that line overflows and the tail starts with ":" (then the
+  closer and the tail get separate lines). A trailing comment is appended to the last line with
+  two spaces when it fits, else placed on its own line at the unit indent.
+- Assembly (assemble): blank units accumulate into a pending counter (a blank emitted inside a
+  fmt-off region is reproduced verbatim via the passthrough flag); consecutive comment units
+  glue to a following code unit only when no blank separates them; required_blanks(prev, cur,
+  pyi) returns the forced count (0 after decorator/docstring/continuation or on indent
+  increase; 2 (1 in pyi) before a top-level def/class/decorator; 1 for nested def/class and
+  after the module docstring; None when no rule applies), cap_for caps any run at 2 at module
+  level or 1 nested (always 1 in pyi); the first emitted unit gets no leading blanks; after
+  comments that are not glued to code the assembler is "floating" (blanks only capped, never
+  forced); trailing blank lines are stripped.
+
+EDGE CASES & ERROR HANDLING
+- Empty source formats to an empty string (no trailing newline added when there is no output).
+- Unparsable input, unparseable output, or no fixed point in 3 passes raise CannotFormat; the
+  CLI prints the error, leaves the file untouched and exits 123 (after processing the rest).
+- Statements that cannot be split safely stay over-width; statements with interior comments or
+  fmt markers are passed through byte-for-byte from the source lines.
+- Tabs count as 4 columns for indent measurement; multi-line string literals keep their
+  embedded newlines and fit() accounts for each embedded line.
+- Raw docstrings keep their original quotes whenever the preferred style would inject the
+  target sequence into the body.
+
+NON-FUNCTIONAL
+- Deterministic, no configuration discovery, no network, no third-party imports; idempotent by
+  construction and verified by the fixed-point check.
+- Performance: O(tokens) per pass, at most 3 passes per file, files processed independently.
+- Output files are always written with newline="\n" so CRLF never appears in results; stdin
+  mode never writes files; --check and --diff never modify anything."""
 
 from __future__ import annotations
 import argparse

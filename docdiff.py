@@ -1,14 +1,182 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Compare Markdown documents at the instruction level.
+r"""PROMPT: docdiff.py implements doc-diff, a CLI that compares two
+Markdown documents at the instruction level (steps, step tables, code blocks, images) and reports
+added, removed, changed or moved steps with severity, using files, directory pairs or git refs.
 
-Examples:
-    doc-diff old.md new.md doc-diff --ref v1.4 --ref v1.5 docs/
-    --format json doc-diff --ref v1.4 docs/ --breaking-only doc-diff
-    --check-code --cli acme old.md new.md
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI in a Linux/Termux bin repo; first line is the Termux env-python
+  shebang (hash-bang followed by /data/data/com.termux/files/usr/bin/env python).
+- Sole third-party dependency: markdown-it-py. At import time do "from markdown_it import
+  MarkdownIt" inside try/except ImportError; on failure print to stderr exactly "doc-diff requires
+  markdown-it-py. Install it with: python -m pip install markdown-it-py" and raise SystemExit(2).
+- All else stdlib: argparse, dataclasses (asdict, dataclass, field), difflib, fnmatch.translate,
+  hashlib, json, os, pathlib.Path, re, sys, typing (TYPE_CHECKING, Any, Iterable); subprocess is
+  imported lazily inside git(), check_cli_commands() and main(). Under TYPE_CHECKING import
+  collections.abc.Iterator for annotations only.
 
-"""
+FUNCTIONAL REQUIREMENTS
+- Parsing (parse_markdown): MarkdownIt("commonmark", {"html": True}); walk the token stream once.
+  Keep a heading stack of (level, title); on heading_open drop entries with level >= new level,
+  push (level, title); current section = tuple of stacked titles. Each list_item_open creates a
+  Step (id/position from one shared incrementing counter; parent = innermost open step, linked via
+  parent_id/children); list_item_close pops. inline_text() on inline tokens yields whitespace-
+  collapsed readable text, inline code spans, and (src, alt) image pairs; breaks become spaces,
+  html_inline content is kept, image alt is the text/code_inline child content. Readable text
+  appends (space-joined) to the innermost open step; code spans extend step.inline_code; images
+  are recorded on the Document with digest sha256(src.encode("utf-8")).hexdigest(). fence and
+  code_block tokens become CodeBlock(language = first whitespace token of token.info lowercased,
+  content = token.content.rstrip()) attached to the innermost open step, else to the document.
+  Tables with at least 2 rows whose lowercased stripped header cells contain a match of regex
+  \b(step|action|instruction|task)\b are step tables: each row that has any non-empty stripped
+  cell becomes a Step whose text joins non-empty cells with space + chr(0x2014) + space; raw rows
+  are flattened into doc.step_tables as " | ".join(" ".join(row)). Blockquotes whose collapsed
+  text matches (?i)^(note|tip|warning|important|caution)\b are appended to doc.notes.
+- Matching (match_steps), three phases in order: (1) exact normalized-text matches, choosing the
+  candidate minimizing (-heading_similarity of sections, absolute position distance), score 1.0;
+  (2) greedy best-first fuzzy: all still-unmatched cross pairs scoring >= threshold, sorted
+  descending by (score, old_index, new_index), paired while both sides are free; (3) short-step
+  rescue: an unmatched old step with at most 4 normalized words may pair with an unmatched new
+  step in the identical section at position distance <= 1 (closest wins). Returns (pairs sorted by
+  old position, removed old steps, added new steps); the two remainder lists stay index-ordered.
+- Classification (classify_pair): impacts "instruction_verb" (first ACTION_VERBS word among the
+  first 6 normalized words differs, when either side has one), "menu_or_path" (inline code span
+  lists differ), "command" (code block content lists differ), "prerequisite" (PREREQUISITE_RE
+  matches exactly one side), else "cosmetic" when normalized texts differ and nothing else fired.
+  When the section changed and heading_similarity(old, new) < 0.75, emit kind "MOVED" (severity
+  "informational", impact ["moved"], details from_section/to_section) regardless of impacts.
+  No impacts at all -> None. Otherwise kind "STEP CHANGED", title = new.text or old.text, section
+  = new section or old section joined by " / ", severity "breaking" if any impact is not
+  "cosmetic" else "cosmetic", score = match score.
+- Document diff (compare_documents): unmatched old steps -> "STEP REMOVED" (impact
+  ["instruction_removed"], severity "breaking", before = text); unmatched new steps -> "STEP
+  ADDED" (impact ["instruction_added"], severity "breaking", after = text). Standalone document
+  code blocks compared by index (equal iff content and language both equal; else "CODE CHANGED",
+  impact ["command"], severity "breaking", title = language or "code block"). Images compared by
+  index (equal iff digests equal; else "IMAGE CHANGED", impact ["visual_instruction"], severity
+  "breaking", title = alt or src, details {"review_manually": True}); digests hash the src string,
+  never fetched bytes.
+- Word diff (word_diff): before None -> "+ {after}"; after None -> "- {before}"; else
+  difflib.SequenceMatcher(None, before.split(), after.split(), autojunk=False) opcodes render
+  delete as "[-old-]", insert as "[+new+]", replace as "[-old-][+new+]", equal verbatim,
+  space-joined.
+- Text rendering (render_text): non-cosmetic changes only; when none, return exactly
+  "No instruction-level changes. {N} standalone code block(s) unchanged." with N = count of old
+  document standalone code blocks. Else header "{N} instruction-level change(s):", changes
+  grouped by section (empty section -> "(document)") printed as "{section}:" then per change an
+  indented "{kind}  {title!r}" (two spaces of indent, two spaces between kind and repr); MOVED
+  prints "    from {from_section or (document)} to {to_section or (document)}"; before+after
+  prints the word diff; before only prints "    before: {text}"; after only "    after: {text}";
+  IMAGE CHANGED adds "    Review manually; image contents are not compared.".
+- Markdown rendering (render_markdown): non-cosmetic changes only; "No instruction-level
+  changes." when empty; else the heading "# Instruction-level changes" and per change
+  "## {kind}: {title}", optional "**Section:** {section}", then Before/After bodies as a blank
+  line, "**Before:**", blank line, a three-backtick fence labeled text, the value, the closing
+  fence; a MOVED sentence "Moved from **X** to **Y**."; IMAGE CHANGED gets "Review the image
+  manually.".
+- CLI-command validation (check_cli_commands, drives --check-code): run [cli, "--help"] with
+  check=False, text=True, stdout piped, stderr redirected into stdout, timeout 10 s; on OSError
+  or TimeoutExpired return [{"command": cli, "status": "could not read CLI help: {exc}"}]. Known
+  subcommands = re.findall(r"(?m)^\s{2,}([a-zA-Z][\w-]*)\s{2,}", help_text). For every CODE
+  CHANGED change that has after text and whose language (its title, lowercased) is one of bash,
+  sh, shell, zsh, console: strip each line with re.sub(r"^\s*\$?\s*", "", line), skip blank and
+  "#" comment lines; when the first word equals cli and the line has more words and the second
+  word is absent from the known set (when that set is non-empty), append {"command": "{cli}
+  {sub}", "status": "not found in top-level --help output"}.
+- Input modes: two --ref values need exactly one path (else parser.error("with two --ref values,
+  provide one file or directory path")); the target is a directory iff it ends with "/" or
+  Path(target).is_dir(); directory mode unions "git ls-tree -r --name-only" listings of both refs
+  and pairs each name (a side missing from a ref reads as ""); file mode pairs "git show
+  {ref}:{path}" of both refs. One --ref needs exactly one path (else parser.error("with one
+  --ref value, provide one file or directory path")); old side from git, new side from the
+  working file when it exists else "". No --ref needs exactly two paths (else parser.error(
+  "provide OLD and NEW files, or use --ref")); if both are directories, pair *.md files
+  recursively by relative posix path (missing side reads as ""), else read both working files.
+- Outputs: --format json prints one object {"similarity_threshold": args.similarity, "changes":
+  [{"file": name, **asdict(change)}, ...]} via json.dumps(..., ensure_ascii=False, indent=2), plus
+  key "code_check" (findings) when --check-code is on. text format prints per pair
+  "{name}:\n{render_text(...)}" blocks joined and printed as "\n\n".join(blocks); markdown prints
+  "<!-- {name} -->\n{render_markdown(...)}" blocks the same way. After text/markdown output, when
+  --check-code produced findings, print "\nCLI command checks:" then "  {command}: {status}" per
+  finding. --breaking-only filters each file's change list to severity == "breaking".
+- Exit codes: 0 normally; 1 only when --breaking-only is set and the JSON change accumulator
+  (populated solely in --format json mode) holds a severity "breaking" entry, so text/markdown
+  runs always return 0; 2 when git or filesystem errors raise OSError or
+  subprocess.CalledProcessError inside main (caught, "doc-diff: {exc}" printed to stderr), and 2
+  at import time when markdown-it-py is missing. __main__ guard: raise SystemExit(main()).
+
+PUBLIC INTERFACE
+- Dataclasses, exact fields and defaults:
+  CodeBlock(language: str, content: str, section: tuple[str, ...], position: int,
+  step_id: int | None = None); Image(src: str, alt: str, digest: str, section: tuple[str, ...],
+  position: int); Step(id: int, text: str = "", section: tuple[str, ...] = (), position: int = 0,
+  parent_id: int | None = None, children: list[int] = [], inline_code: list[str] = [],
+  code_blocks: list[CodeBlock] = []); Document(steps: list[Step] = [], code_blocks:
+  list[CodeBlock] = [], images: list[Image] = [], notes: list[str] = [], step_tables: list[str] =
+  []); Change(kind: str, title: str, section: str = "", before: str | None = None, after: str |
+  None = None, impact: list[str] = [], severity: str = "informational", score: float | None =
+  None, details: dict[str, Any] = {}) (all list/dict defaults via dataclasses.field
+  default_factory).
+- Constants: ACTION_VERBS: set[str] containing exactly add, allow, click, configure, create,
+  delete, disable, enable, enter, install, open, remove, restart, run, select, set, start, stop,
+  update, verify, visit; PREREQUISITE_RE = re.compile(r"\b(before|first|prerequisite|requires?|
+  must have|only after)\b", re.IGNORECASE).
+- Top-level functions (exact signatures, one-line contracts):
+  _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path] --
+    os.scandir-based drop-in for Path.glob/rglob (same pattern semantics; rejects non-relative
+    patterns with NotImplementedError, empty non-recursive patterns and non-component "**" with
+    ValueError, yields nothing for non-directory roots).
+  inline_text(token: Any) -> tuple[str, list[str], list[tuple[str, str]]] -- readable text,
+    code spans, image pairs from an inline token.
+  flatten_steps(doc: Document) -> list[Step] -- steps sorted by position.
+  parse_markdown(text: str) -> Document; normalize(text: str, ignored_words: Iterable[str] = ())
+    -> str (casefolded \w+ tokens minus ignored words, space-joined); similarity(a: str, b: str,
+    ignored_words: Iterable[str] = ()) -> float; heading_similarity(a: tuple[str, ...], b:
+    tuple[str, ...]) -> float; match_steps(old_steps: list[Step], new_steps: list[Step],
+    threshold: float, ignored_words: Iterable[str]) -> tuple[list[tuple[Step, Step, float]],
+    list[Step], list[Step]]; first_action(text: str) -> str | None; classify_pair(old: Step,
+    new: Step, score: float) -> Change | None; compare_documents(old_doc: Document, new_doc:
+    Document, threshold: float = 0.75, ignored_words: Iterable[str] = ()) -> list[Change];
+    word_diff(before: str | None, after: str | None) -> str; render_text(changes: list[Change],
+    old_doc: Document, new_doc: Document) -> str; render_markdown(changes: list[Change]) -> str;
+    git(*args: str) -> str (subprocess git, check=True, stdout returned); git_files(ref: str,
+    path: str) -> list[str]; git_file(ref: str, path: str) -> str; read_working_file(path: str)
+    -> str (utf-8); compare_file_pair(old_text: str, new_text: str, threshold: float,
+    ignored_words: Iterable[str]) -> tuple[list[Change], Document, Document]; check_cli_commands(
+    changes: list[Change], cli: str) -> list[dict[str, str]]; _pair_markdown_dirs(old_root: Path,
+    new_root: Path) -> list; main(argv: list[str] | None = None) -> int.
+- CLI (argparse inside main, prog="doc-diff", description="Compare Markdown instructions, not
+  just Markdown lines."): positional paths nargs="+" help "Two Markdown files/directories, or a
+  path with --ref"; -r/--ref action="append" default [] help "Git ref; specify twice to compare
+  refs"; -f/--format choices ("text", "json", "markdown") default "text"; -b/--breaking-only
+  store_true; -s/--similarity type=float default 0.75; -i/--ignore-words nargs="*" default [];
+  -c/--check-code store_true; -C/--cli help "CLI executable to check with --check-code".
+  parser.error("--similarity must be between 0 and 1") when similarity is outside [0, 1], and
+  parser.error("--check-code requires --cli EXECUTABLE") when --check-code is used without --cli.
+
+ARCHITECTURE & ALGORITHMS
+- similarity(): 1.0 when both normalized sides are empty; otherwise max of
+  difflib.SequenceMatcher ratios over the normalized strings and over their sorted-unique-token
+  reconcatenations (token-set form handles rearranged sentences).
+- heading_similarity(): 1.0 when equal, 0.0 when either side empty, else similarity() of
+  " / ".join paths.
+- Pipeline: parse both sides -> match steps -> classify pairs -> add removals/additions/code/
+  image changes -> filter -> render. One pass per document, O(n*m) worst-case matching.
+- git_files() = git("ls-tree", "-r", "--name-only", ref, "--", path) split into non-empty lines;
+  git_file() = git("show", f"{ref}:{path}").
+
+EDGE CASES & ERROR HANDLING
+- A file missing from one side (git ref or directory pair) is compared as empty text, producing
+  wholesale additions/removals rather than an error.
+- git subprocess failures and unreadable files surface as exit code 2 with the "doc-diff: {exc}"
+  stderr line, never as tracebacks.
+- The markdown-it-py import gate runs at module import, before any CLI parsing.
+- --check-code with a CLI whose --help cannot execute yields one status finding, not a crash.
+
+NON-FUNCTIONAL
+- Deterministic: ids, positions, matching order and rendering derive only from the input texts.
+- Read-only tool: no files, caches or network writes; output goes to stdout/stderr only.
+- Iterative directory walking (no recursion); suitable for Termux and non-GNU userlands."""
 
 from __future__ import annotations
 import argparse

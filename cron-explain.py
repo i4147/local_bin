@@ -1,19 +1,190 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Explain cron schedules, calculate timezone-aware runs, and inspect
-cron files.
+r"""PROMPT: cron-explain.py, a stdlib-only Python 3.11+ CLI that explains
+cron expressions, computes timezone-aware upcoming runs with DST edge handling, and inspects
+crontabs, /etc/cron.d files, and GitHub workflow schedules.
 
-Python 3.11+.
-Uses only the standard library.
+PURPOSE & SCOPE
+- Implement the tool "cron-explain": parse five-field cron expressions plus @macros and @reboot,
+  render plain-English explanations, compute upcoming runs in an IANA timezone with DST fold/gap
+  handling, parse and auto-discover cron sources (command line, files, /etc/crontab, /etc/cron.d,
+  "crontab -l" output, .github/workflows), warn about cron-file hygiene and non-idempotent
+  commands, and detect overlapping jobs that declare a run duration.
+- Standard library only: argparse, datetime as dt, dataclasses, fnmatch.translate, itertools,
+  json, os, pathlib.Path, re, shlex, sys, subprocess, tempfile, typing, zoneinfo (ZoneInfo,
+  ZoneInfoNotFoundError). No third-party imports.
+- Entry point: main(argv: list[str] | None = None) -> int; module runs
+  "raise SystemExit(main())" under the __main__ guard.
 
-Examples:
-    python cron_explain.py '*/5 9-17 * * MON-FRI' --tz America/Toronto
-    --next 5 python cron_explain.py --file /etc/cron.d/backup
-    --dst-warnings --json python cron_explain.py '0 2 * * *' --tz
-    Europe/London --explain-missed --window 2026-03-25:2026-04-05
+PUBLIC INTERFACE (exact signatures)
+- Constants: UTC = dt.timezone.utc.
+  MONTHS: dict[str, int] mapping "JAN".."DEC" to 1..12.
+  WEEKDAYS: dict[str, int] mapping "SUN".."SAT" to 0..6.
+  MACROS: dict[str, str] = {"@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *",
+  "@monthly": "0 0 1 * *", "@weekly": "0 0 * * 0", "@daily": "0 0 * * *",
+  "@midnight": "0 0 * * *", "@hourly": "0 * * * *"}.
+- @dataclass CronField: values: set[int]; wildcard: bool (True iff raw field text starts
+  with "*").
+- @dataclass CronSpec: schedule: str; fields: list[CronField] = field(default_factory=list);
+  user: str | None = None; command: str = ""; source: str = "<command line>";
+  line: int | None = None;
+  timezone: str | None = None; unsupported: list[str] = field(default_factory=list);
+  duration: dt.timedelta | None = None; property is_reboot -> bool, True iff
+  schedule.strip().lower() == "@reboot".
+- @dataclass Run: at: dt.datetime (aware, normalized to UTC); kind: str ("normal", "duplicated",
+  "shifted"); note: str | None = None; as_dict() -> {"at": at.isoformat(), "kind": kind} plus
+  "note" only when note is truthy.
+- parse_schedule(expression: str, *, source: str = "<command line>", line: int | None = None,
+  user: str | None = None, command: str = "", timezone: str | None = None) -> CronSpec
+- calculate_runs(spec: CronSpec, zone: ZoneInfo, *, count: int = 5,
+  after: dt.datetime | None = None, start_date: dt.date | None = None,
+  end_date: dt.date | None = None) -> list[Run]
+- describe_field(label: str, field_value: CronField, names: dict[int, str] | None = None) -> str
+- explain(spec: CronSpec) -> str
+- parse_duration(text: str) -> dt.timedelta
+- parse_cron_file(path: Path) -> tuple[list[CronSpec], list[str]]
+- discover_sources() -> tuple[list[Path], list[str]]
+- find_overlaps(specs: list[CronSpec], zone: ZoneInfo, start: dt.date, days: int,
+  minimum: dt.timedelta) -> list[dict]
+- main(argv: list[str] | None = None) -> int
+- Private helpers to provide: _scandir_glob(root, pattern, *, recursive=False) -> Iterator[Path]
+  (a drop-in Path.glob/rglob replacement built on os.scandir: same wildcard semantics, matches
+  dotfiles, does not descend into symlinked dirs; used for directory listings); _number,
+  _parse_field, _cron_dow, _date_matches, _valid_instants, _resolve_wall_time, _parse_cron_line,
+  _idempotency_warning, _spec_result, _parse_window.
 
-"""
+FUNCTIONAL REQUIREMENTS - PARSING
+- parse_schedule: strip the expression; if lowered text is a MACROS key, substitute its value;
+  if it is "@reboot", return a spec with no fields. Otherwise split on whitespace; require
+  exactly 5 tokens ("expected a five-field cron expression (or supported @macro)" on failure).
+  Fields: minute 0-59, hour 0-23, day-of-month 1-31, month 1-12 with MONTHS names, day-of-week
+  0-7 with WEEKDAYS names and sunday=True (dow value 7 accepted, normalized to 0).
+- Field grammar (each comma-separated item, text uppercased first): base optionally followed by
+  "/step". Base is "*", "N", "N-M", "NAME", or "NAME-NAME". Step must be a positive int
+  ("step must be positive in {text!r}"); ranges must not be descending ("descending range");
+  values outside low..high raise "{text!r} is outside {low}..{high}" (except lone 7 for dow);
+  empty items raise "empty item in cron field {text!r}". "N-M/S" steps range(start, end+1, step).
+- Day matching (_date_matches): month must be in month.values. Cron dom/dow rule: both wildcard
+  -> match; only dom wildcard -> use dow; only dow wildcard -> use dom; both restricted ->
+  dom OR dow match. Cron dow of a date = (date.weekday() + 1) % 7 (Sunday=0).
+
+FUNCTIONAL REQUIREMENTS - RUN CALCULATION
+- calculate_runs: @reboot returns []. If after is given it must be tz-aware else ValueError
+  "--after must include a timezone or UTC offset"; runs must be strictly after it (UTC compare).
+  first_date = start_date or (after converted to zone's local date) or today in zone; last_date
+  = end_date or first_date + 366*5 days; end before start -> ValueError "window end date is
+  before its start date". Iterate day offsets inclusive; for matching dates iterate sorted hours
+  then sorted minutes; build naive wall dt.datetime(date, time(hour, minute)); resolve via DST
+  logic; collect runs. Without end_date, stop as soon as len(runs) >= count; with end_date,
+  return every run in the window (count ignored).
+- Wall-time resolution: for fold in (0, 1), attach zone, convert to UTC, round-trip back to the
+  zone, and keep distinct instants whose round-tripped naive wall time equals the original.
+  1 instant -> Run(kind "normal"). 2 instants -> two Runs kind "duplicated" with notes
+  "Ambiguous local time; first occurrence." / "Ambiguous local time; second occurrence.".
+  0 instants (DST gap) -> scan wall+1..180 minutes for the first valid wall minute; emit one Run
+  kind "shifted" at that instant with note "DST gap: this wall time does not exist. Vixie cron
+  commonly runs the job once after the clock jump; systemd OnCalendar does not use this catch-up
+  rule. Daemon behavior can vary." If no valid minute within 180, emit nothing.
+- parse_duration: re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(s|sec|m|min|h|hr|d)?\s*", text, IGNORECASE);
+  unit defaults to "m"; factors {"s":1,"sec":1,"m":60,"min":60,"h":3600,"hr":3600,"d":86400};
+  invalid input raises "invalid duration {text!r}; use e.g. 40m, 1h, or 90s".
+
+FUNCTIONAL REQUIREMENTS - FILE PARSING AND DISCOVERY
+- parse_cron_file returns (specs, warnings). For /etc/cron.d paths, hygiene warnings prefixed
+  "{path}: ": mode & 0o777 != 0o644 -> "permissions are {mode:04o}; expected 0644."; st_uid != 0
+  -> "owner is not root."; "." in filename -> "/etc/cron.d filenames must not contain a dot."
+  Unreadable file -> ([], ["{path}: cannot read file: {exc}"]). Read as utf-8 with
+  errors="replace".
+- GitHub workflows (name ends .yml/.yaml and ".github/workflows" in str(path)): per line, regex
+  \bcron\s*:\s*['\"]([^'\"]+)['\"] -> parse_schedule(match, source=path, line=n); ValueError ->
+  warning "{path}:{n}: invalid schedule: {exc}". Return early.
+- Ordinary cron lines, tracking env across lines: skip blanks/comments; assignment regex
+  ^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$ records env[name] = value.strip().strip("\"'") and
+  yields no spec; tokenize with shlex.split(text, comments=False, posix=True) falling back to
+  text.split() on ValueError; schedule takes 1 token if it starts with "@" else 5; fewer tokens
+  -> skip; when source is "/etc/crontab" or contains "/etc/cron.d/", the first remaining token
+  is the user, then command = " ".join(rest). Per-line errors become warnings
+  "{source}:{n}: invalid entry: {exc}" (ValueError, IndexError).
+- Spec annotations: "%" in command -> unsupported "Command contains '%'; cron treats unescaped
+  percent signs specially."; env MAILTO truthy -> "MAILTO is set to {v!r}; mail delivery is not
+  analyzed."; env CRON_TZ truthy -> "CRON_TZ={v} overrides the requested timezone." and CRON_TZ
+  becomes spec.timezone; regex (?:^|\s)#\s*duration=(\S+) in command -> spec.duration =
+  parse_duration(match). Non-empty content lacking a trailing newline -> warning
+  "{path}: missing trailing newline."
+- discover_sources: candidates = /etc/crontab + sorted(_scandir_glob(Path("/etc/cron.d"), "*")),
+  keeping files. Run ["crontab", "-l"] with capture_output, text, timeout=5; on success with
+  non-empty stdout, write stdout to a NamedTemporaryFile(mode="w", encoding="utf-8",
+  suffix=".cron", delete=False) and append its path; returncode not in (0, 1) -> warning
+  "crontab -l failed: {stderr}"; OSError/TimeoutExpired -> warning "Could not run crontab -l:
+  {exc}". If .github/workflows is a directory, extend with sorted _scandir_glob(dir, "*.y*ml").
+
+FUNCTIONAL REQUIREMENTS - EXPLANATIONS
+- describe_field: sorted values; show(n) maps through names when given. Wildcard and full range
+  -> "every minute"/"every hour"/"every day"/"every month"/"every day of the week" (labels
+  minute, hour, "day of month", month, "day of week"; ranges 0-59, 0-23, 1-31, 1-13, 0-7).
+  Wildcard with >1 evenly spaced value and step > 1 -> "every {step} {label}s". Single value ->
+  show(v). Otherwise comma-joined show(v) list.
+- explain: @reboot -> "At system startup (@reboot; no calendar next-runs)". Minute/hour text:
+  both wildcard -> "every minute"; minute wildcard -> "every minute during hour {h}"; hour
+  wildcard -> "at minute {m} of every hour"; exactly one minute and one hour value ->
+  "at {HH:02d}:{MM:02d}"; else "at minute(s) {m} during hour(s) {h}". Append "on day(s) {...}"
+  when dom restricted, "in {...}" with title-cased month names ({v: k.title()} reversed MONTHS)
+  when month restricted, "on {...}" with day names {0:"Sun".."6":"Sat"} when dow restricted.
+  Both dom and dow restricted -> append "(day-of-month OR day-of-week)". Join parts with ", ".
+
+FUNCTIONAL REQUIREMENTS - OUTPUT AND CLI
+- argparse prog "cron-explain", description "Explain cron expressions and calculate
+  timezone-aware runs.". Positional expression (nargs="*", help "five-field cron expression or
+  @macro"). Options: -f/--file (action append, type Path, "cron file to inspect (repeatable)");
+  -t/--tz (default "UTC"); -n/--next (int, default 5, dest count, "number of upcoming runs");
+  -a/--after (ISO datetime); -w/--window ("YYYY-MM-DD:YYYY-MM-DD", inclusive);
+  -e/--explain-missed (flag; accepted and kept for CLI compatibility, no extra effect);
+  -d/--dst-warnings (flag); -o/--overlaps (flag); -m/--min-duration (default "0s");
+  -j/--json (flag).
+- Sources: expression words joined with spaces and parsed; else --file paths; if neither,
+  discover_sources(). Window parsing: split on the first ":", two date.fromisoformat parts,
+  else ValueError "window must be YYYY-MM-DD:YYYY-MM-DD".
+- Entry dict (per spec): {"source", "line", "user", "schedule", "description": explain(spec),
+  "timezone": spec.timezone or zone.key, "runs": [run.as_dict()], "warnings"}. Entry warnings
+  start as spec.unsupported, then per duplicated run add "Runs twice during the repeated local
+  time on {date}." (once), and when the command matches the idempotency heuristic regex
+  (>>|(?:^|\s)rm(?:\s|$)|(?:^|\s)mail(?:\s|$)|\bPOST\b|curl\s+.*-X\s+POST, IGNORECASE) add
+  "Possible non-idempotent command detected (heuristic: redirection, rm, mail, or POST-like
+  command)." (once); per shifted run add "Scheduled wall time falls in a DST gap near {date}.".
+- With --dst-warnings, also append each run's note (or kind when no note) for kinds
+  shifted/duplicated to that entry's warnings, deduplicated.
+- Overlaps (--overlaps): window start = window start or today in zone; days = max(1,
+  (end-start).days+1 when both window dates given else 30); find_overlaps considers only specs
+  with duration set, computes runs over the window, and reports cross-spec pairs whose overlap
+  = min(ends) - max(starts) satisfies >= minimum and > 0, as dicts {"first": "{source}:{line}",
+  "second": ..., "overlap_start": max(start).isoformat(), "overlap_duration_seconds":
+  int(seconds)}. If any spec lacks a duration, add warning "Overlap analysis skips entries
+  without a '# duration=...'-marked command."
+- Text output: per entry "{source}[:{line}]  {schedule}" (two spaces before schedule),
+  "  {description} ({timezone})", "  user: {user}" when user, per run
+  "  {at} [{kind}]" plus " {emdash} {note}" when noted (emdash = chr(0x2014)), per entry
+  warning "  warning: {w}". Then overlaps: "overlap: {first} + {second} for {n}s from {start}"
+  per item, or "No qualifying overlaps found." Then top-level "warning: {w}" lines.
+- JSON output (--json, indent=2): {"timezone": tz-string, "entries": [...], "overlaps": list or
+  null (null unless --overlaps), "warnings": global + "{source}[:{line}]: {w}" per entry}.
+- Exit codes: 2 for invalid tz/window/min-duration, unparsable expression, or bad --after
+  (messages "cron-explain: {exc}" or "cron-explain: invalid --after value: {exc}" on stderr;
+  --after must be tz-aware else "--after requires a timezone or UTC offset"). No specs found:
+  print "No cron entries found." (JSON variant {"entries": [], "warnings": warnings + [msg]})
+  and return 3 if warnings else 0. Otherwise return 3 when any warnings exist, else 0.
+
+EDGE CASES & ERROR HANDLING
+- Never raise on malformed input inside file parsing; collect warnings and continue.
+- Ambiguous and nonexistent local times must be reported as first-class run kinds, never
+  silently dropped or duplicated incorrectly.
+- "crontab -l" failures and unreadable files become warnings, not crashes.
+
+NON-FUNCTIONAL
+- Deterministic output ordering: dates ascending, hours/minutes ascending, sources in
+  discovery order; discovery listings sorted.
+- Read-only with respect to the filesystem except the single NamedTemporaryFile used to stage
+  "crontab -l" output.
+- Must run on Linux and Termux/Android with Python 3.11+ using only the standard library."""
 
 from __future__ import annotations
 import argparse

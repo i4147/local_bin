@@ -1,4 +1,129 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: inliner.py -- Pinliner, a package-to-single-file inliner CLI.
+
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI, module inliner.py, __version__ "0.3.0", named
+  Pinliner. It inlines one or more package directories into one runnable .py file that embeds
+  every module's source (or compiled bytecode) plus a meta-path importer that reconstructs the
+  package hierarchy at import time; the alternate output is a zip archive of the sources.
+- Shebang: #!/data/data/com.termux/files/usr/bin/env python (Termux path). Stdlib only:
+  argparse, base64, contextlib, fnmatch, json, marshal, os, sys, time, plus "from __future__
+  import annotations"; tempfile and zipfile are imported lazily inside the functions that
+  use them.
+
+FUNCTIONAL REQUIREMENTS
+- Build the CLI with argparse: description "Pinliner - Python Inliner (Version 0.3.0)",
+  argument_default set to the empty string (unset optionals default to ""), formatter_class
+  argparse.RawTextHelpFormatter.
+- Positional packages: nargs="*", default ["."]. Positional outfile: nargs="?".
+- --set-except / --no-except: shared dest "set_hook" (store_true / store_false, default None);
+  force or suppress the embedded loader's excepthook; None means auto-detect.
+- --tag (dest "tagging", store_true, default False): mark each embedded file with a
+  "<tag:<relpath>>" line before its payload.
+- --exclude PATTERN (dest "exclude", action "append", repeatable): fnmatch globs matched
+  against the package-relative path and against its basename.
+- --pyc (store_true): embed base64(marshal.dumps(compile(code, relpath, "exec"))) as payload.
+- --check (store_true, py format only): exit 0 if the existing outfile equals the generated
+  content, else write "Output differs: <path>" to stderr and exit 1.
+- --format: choices ["py", "zip"], default "py". --version: prints "<prog> 0.3.0".
+- The parser must subclass ArgumentParser and override error() to print the full help, then
+  "\nERROR: <message>\n" to stderr, and exit with code 2.
+- main(): cfg.outfile_path = cfg.outfile; if no outfile was given, len(packages) >= 2, and the
+  last packages entry is not itself a package, pop it and use it as the output path.
+- validate_args(): every packages entry must be a directory containing an __init__.py file;
+  else write "ERROR: <package> is not a python package" per offender to stderr and exit 1;
+  default cfg.exclude to [].
+- Exit codes: 0 success or check passes; 1 invalid package or check differs; 2 argparse error,
+  --check without an outfile ("ERROR: --check requires an output file"), --check with
+  --format zip ("ERROR: --check is not supported with --format zip"), zip without an outfile
+  ("ERROR: --format zip requires an output file").
+- is_module(path): os.path.isfile(path) and path endswith ".py". is_package(path):
+  os.path.isdir(path) and isfile of os.path.join(path, "__init__.py").
+
+GENERATED FILE FORMAT (py mode)
+- Order of writes: template prefix; a line holding only '''; concatenated module payloads
+  (each optionally preceded by its tag line); a line holding only '''; two lineseps plus
+  "inliner_packages = " (no trailing newline) then the JSON dict then one linesep; template
+  postfix with no trailing newline. All writes go through output(), which appends os.linesep
+  when newline is True.
+- Template constants: _TEMPLATE holds the output skeleton with placeholders
+  %{DEFAULT_PACKAGE}, %{LOADER_VERSION}, %{FORCE_EXC_HOOK}, %{LOADER_CODE} and the cut marker
+  ${CONTENTS} (constant TEMPLATE_PATTERN). template(cfg) writes the prefix (text before the
+  marker) with placeholders replaced by, respectively, cfg.default_module, __version__,
+  str(cfg.set_hook) (renders None/True/False), and _embed_string of the rendered loader code;
+  it returns the postfix text after the marker. _LOADER_CODE is a %-format template filled
+  with {"version": __version__, "pyc_mode": repr(cfg.pyc)}.
+- Prefix content: import os/sys/types; PINLINED_DEFAULT_PACKAGE = '<default package basename>';
+  PINLINER_MODULE_NAME = 'pinliner_loader'; loader_version = '0.3.0'; FORCE_EXC_HOOK;
+  inliner_importer_code = <embedded loader source>.
+- Payload embedding (process_file): dotted module name = relpath without extension with
+  os.path.sep replaced by "."; strip a trailing ".__init__" (9 chars) and record is_package as
+  1/0. Capture start/end offsets with cfg.outfile.tell() around the payload and the int mtime
+  of the source file. Source payload: file text (read encoding utf-8, newline "") with every
+  ''' escaped to backslash + '''; a trailing newline is appended only in tag mode. pyc payload:
+  the base64 text, same tag-mode newline rule.
+- inliner_packages dict: maps dotted name to [is_package, start, end, mtime, relpath];
+  rendered via json.dumps then line-wrapped: replace "]," with "]," + linesep + 3 spaces,
+  replace "[" with "[" + linesep + 8 spaces, then re-emit as first char + linesep + inner
+  body + linesep + last char.
+- Embedded loader class InlinerImporter (fields data, datafile, per-module source cache):
+  constructor takes (data, datafile, set_excepthook=True) and, when set_excepthook, installs
+  sys.excepthook = staticmethod that prints via traceback.print_exception. find_module /
+  find_spec answer only names present in data. get_source (pyc mode returns '') re-opens the
+  generated file (encoding utf-8, newline ""), seeks to start, reads end - start chars,
+  unescapes backslash + ''' back to ''', and caches. get_code: pyc mode returns
+  marshal.loads(base64.b64decode(range text)); else compile(source, filename, "exec").
+  exec_module sets __package__ (fullname for packages, parent for plain modules), __path__ =
+  [os.path.dirname(original relpath)] for packages, __file__ = original relpath, __loader__;
+  in source mode populates linecache.cache[original_path] = (len, None, lines, original_path);
+  registers in sys.modules before exec and pops it on failure if it was not already present;
+  create_module returns None; load_module is a legacy shim.
+- Postfix prepare_package(): build or reuse a module named "pinliner_loader_" + major version
+  holding InlinerImporter by exec-ing the loader code into a fresh module; reuse an existing
+  sys.meta_path finder that is an InlinerImporter with identical data; set_excepthook =
+  FORCE_EXC_HOOK, or when None, sys.__excepthook__ == sys.excepthook; append the importer to
+  sys.meta_path. Read the default package payload between its offsets, unescape ''', compile
+  with filename "<pkg>/__init__.py", clear globals, restore the captured __name__, set
+  __file__, __package__, __loader__ and __path__ = ["<pkg>"] (only when not run as __main__),
+  then exec the compiled code. Call prepare_package() unconditionally at module bottom.
+- run_py(cfg): render into a NamedTemporaryFile (mode "w", encoding "utf-8", newline="",
+  delete=False, suffix ".py"), read it back with the same encoding/newline, unlink with
+  contextlib.suppress(OSError), then: --check compares against the existing outfile (a
+  missing file counts as differing); else write to cfg.outfile_path (utf-8, newline="") or
+  sys.stdout.write(content); returns the exit code.
+- run_zip(cfg): refuse --check and require an outfile (messages above); write a zipfile with
+  compression ZIP_DEFLATED where each module is a ZipInfo named by its package-relative path
+  with date_time from SOURCE_DATE_EPOCH (time.gmtime(int(env or 0))[:6]; 0 on ValueError) and
+  compress_type ZIP_DEFLATED; recurse into subpackages; iterate sorted(os.listdir()); apply
+  --exclude.
+
+PUBLIC INTERFACE
+- Constants: __version__ = "0.3.0"; TEMPLATE_PATTERN = "${CONTENTS}"; _LOADER_CODE; _TEMPLATE.
+- _embed_string(s): render a Python string literal; empty -> "''"; single line -> repr(line);
+  multi-line -> parenthesized per-line reprs, each on its own 4-space-indented line.
+- output(cfg, what, newline=True): write to cfg.outfile; append os.linesep when newline.
+- process_file(cfg, base_dir, package_path) -> (dotted, is_package, start, end, mtime,
+  relpath). template(cfg) -> str postfix. _is_excluded(path, patterns) -> bool.
+- process_directory(cfg, base_dir, package_path) -> list of process_file tuples (depth-first,
+  sorted). generate_inlined(cfg): sets cfg.default_module to basename of packages[0] and
+  writes the entire output.
+- run_py(cfg) -> int; run_zip(cfg) -> int; _zip_timestamp(); _zip_directory(zf, cfg, base_dir,
+  package_path, timestamp).
+- parse_args() -> argparse.Namespace; validate_args(cfg) -> None (exits on bad input);
+  main() -> int.
+- Entry point: if __name__ == "__main__": sys.exit(main()).
+
+EDGE CASES & ERROR HANDLING
+- A non-package positional is a hard error (exit 1) unless consumed as the outfile by the
+  trailing heuristic; the heuristic must not fire when the last entry is a package.
+- Module payloads are concatenated without separators in non-tag mode; the recorded offsets
+  delimit them, so no payload may contain an unescaped '''.
+- The temp file is always removed, even when generation raises (finally + suppress(OSError)).
+
+NON-FUNCTIONAL
+- Deterministic output for identical inputs and mtimes; zip mode honors SOURCE_DATE_EPOCH for
+  reproducible archives. No network, no config files. Runs unchanged on Linux and Termux."""
+
 from __future__ import annotations
 import argparse
 import base64

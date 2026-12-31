@@ -1,22 +1,105 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-replace_flags.py - Replace -a/--apply argparse flags with -w/--write.
+r"""PROMPT: unify_flags.py, a LibCST-based codemod CLI that
+rewrites "-a/--apply" argparse flags to "-w/--write" inside add_argument(...) calls.
 
-Rules (applied per add_argument(...) call): * "--apply" -> "--write"
-always (unambiguous) * "-a" -> "-w" ONLY if "--apply" is in the same
-call (i.e. -a is confirmed to be the short form of --apply, not e.g.
---attach)
+PURPOSE & SCOPE
+- Single-file Termux/Linux CLI (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env). It scans .py files and, inside any
+  "<expr>.add_argument(...)" call, replaces the positional string literal "--apply"
+  with "--write", and the positional string literal "-a" with "-w" ONLY when
+  "--apply" also appears among that same call's positional string literals (so a "-a"
+  that pairs with e.g. "--attach" is never touched).
+- Occurrences of -a/--apply outside add_argument positional string literals (strings,
+  comments, docstrings, keyword arguments such as help= or default=, substrings like
+  "data-a") are never modified.
+- Hard dependency: libcst; everything else stdlib.
+- Modes: default rewrites files in place; --dry-run and --check report without
+  writing; --diff prints a colored unified diff (mutually exclusive with --check).
 
-Non-argparse occurrences (-a in strings, comments, docstrings,
-substrings like 'data-a', other add_argument flags) are never touched.
+SHARED GLOB HELPER
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/Path.rglob() that walks the tree with os.scandir
+  (entries classified from directory data, no extra stat() calls); pathlib pattern
+  semantics: *, ?, [...] and whole-component ** wildcards; dotfiles are matched; **
+  never descends into symlinked directories; recursive=True prepends a ** component
+  (rglob behavior); raises NotImplementedError if the pattern starts with "/", ValueError
+  for an empty non-recursive pattern or for ** embedded in a larger component; ".." parts
+  are traversed literally, never pattern-matched; yields nothing when root is not a
+  directory; de-duplicates (keeping first occurrence) when two ** components occur.
 
-Usage:
-    python replace_flags.py # apply changes in-place python
-    replace_flags.py --check # exit 1 if changes needed, 0 otherwise
-    python replace_flags.py --dry-run # show what would change, no
-    writes python replace_flags.py --diff # show colored unified diff
+PUBLIC INTERFACE
+- class FlagReplacer(cst.CSTTransformer) with leave_Call(self, original_node,
+  updated_node): only calls whose func is a cst.Attribute with attr value
+  "add_argument" are considered. Collect the call's positional string-literal
+  arguments (arg.keyword is None, arg.value is cst.SimpleString, evaluated_value is a
+  str). When "--apply" is not among those values, return the node unchanged (the "-a"
+  short form cannot be attributed to --apply). Otherwise rebuild the argument list:
+  a positional SimpleString whose evaluated value is "--apply" becomes
+  _rewrite(value, "--write"); one whose value is "-a" becomes _rewrite(value, "-w");
+  every other argument (positional or keyword) passes through untouched; return
+  updated_node.with_changes(args=new_args).
+- _rewrite(node: cst.SimpleString, new_evaluated: str) -> cst.SimpleString: rebuild
+  the literal as f"{node.prefix}{node.quote}{new_evaluated}{node.quote}", preserving
+  the original string prefix and quote character.
+- transform(source: str) -> str: cst.parse_module; on cst.ParserSyntaxError return
+  the source unchanged (unparseable files are left alone); otherwise visit with
+  FlagReplacer and return the resulting code.
+- colored_diff(old: str, new: str, filename: Path) -> str: build
+  difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
+  fromfile=str(filename), tofile=str(filename), n=3); colorize per line with the
+  locally defined ANSI codes RED="\033[31m", GREEN="\033[32m", CYAN="\033[36m",
+  BOLD="\033[1m", RESET="\033[0m": lines starting with "+++" or "---" get BOLD + CYAN,
+  "@@" lines get CYAN, "+" lines get GREEN, "-" lines get RED, others plain; return
+  "".join(out) (lines keep their own trailing newlines; the RESET wrapper is appended
+  after each line including its newline).
+- collect_py_files(paths: list[str]) -> list[Path]: per path: directory -> sorted
+  files from _scandir_glob(p, "*.py", recursive=True) filtered to is_file(); file ->
+  itself; anything else prints f"warning: path not found: {raw}" to stderr and is
+  skipped; de-duplicate by resolved path preserving first-seen order.
+- process_files(paths: list[str], check: bool, dry_run: bool, show_diff: bool) -> int:
+  for each collected file (skipping non-files): read utf-8; on OSError or
+  UnicodeDecodeError print f"error reading {path}: {e}" to stderr, count an error and
+  continue; run transform; unchanged files are skipped; for each changed file: under
+  show_diff print colored_diff(original, updated, path) with end=""; elif dry_run or
+  check print f"would modify: {path}"; else write_text(updated, encoding="utf-8") and
+  print f"modified: {path}". Return 2 when any read errors occurred, 1 when check is
+  set and at least one file would change, else 0.
+- main() -> int: argparse(description="Replace -a/--apply argparse flags with
+  -w/--write.") with --check (store_true, help "Exit 1 if any file would change, 0
+  otherwise. No writes."), --dry-run (store_true, help "Show what would change
+  without modifying files."), --diff (store_true, help "Show a colored unified diff
+  of changes."), and positional paths (nargs="*", default=["."], metavar="PATH",
+  help ".py file(s) or director(y/ies) to process (default: current directory,
+  recursive)"). When --check and --diff are both given print "error: --check and
+  --diff are mutually exclusive" to stderr and return 2; otherwise return
+  process_files(args.paths, args.check, args.dry_run, args.diff).
 
-"""
+ENTRY POINT
+- Guard: if __name__ == "__main__": sys.exit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- The transformation is syntax-directed via LibCST, so formatting, comments and
+  unrelated strings are preserved byte-for-byte; only the targeted SimpleString nodes
+  change, keeping their original quote style and prefix.
+- Invariant: "-a" is rewritten only in calls that also contain "--apply" as a
+  positional string literal; "--apply" is rewritten whenever it appears as a
+  positional string literal in an add_argument call.
+- Detection uses evaluated string values, so alternate quoting ("--apply", '--apply')
+  is handled uniformly.
+
+EDGE CASES & ERROR HANDLING
+- Files that fail to parse are returned unchanged by transform (no rewrite, no error).
+- Unreadable files count as errors and force exit code 2 even when other files were
+  processed successfully.
+- Nonexistent input paths warn on stderr; duplicate paths are processed once.
+- --check never writes (process_files only writes in the default branch);
+  --dry-run reports the same "would modify" lines without writing.
+
+NON-FUNCTIONAL
+- In-place write_text (not atomic) only in default mode; deterministic order (sorted
+  directory scans, first-seen dedup); colored diff on stdout, warnings/errors on
+  stderr; exit codes 0 (no changes / success), 1 (check found changes), 2 (bad flag
+  combination or read errors)."""
 
 from __future__ import annotations
 import argparse

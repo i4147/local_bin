@@ -1,24 +1,300 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-pyrg — a ripgrep-like recursive regex search tool.
+r"""PROMPT: pyrg.py, a ripgrep-like recursive regex search tool with type
+presets, gitignore filtering, context lines, JSON output, parallel search and safe in-place
+replacement.
 
-Recursively search files for a regular expression (or fixed string)
-with support for case folding, inversion, multiline patterns, context
-lines, only-matching output, in-place replacement, glob/extension/type
-filtering, gitignore-style ignore files, JSON output, counting, quiet
-mode, and parallel processing.
+PURPOSE & SCOPE
+- Implement "pyrg" v0.3.0: a single-file recursive grep over files and directories supporting
+  regex or fixed-string patterns, two engines, case modes, inversion, multiline matching, context
+  and only-matching output, counting, JSON emission, type presets, ignore files, git integration,
+  preprocessing, parallel workers, and audited in-place replacement with backups and an undo
+  journal.
+- Target Linux and Termux/Android, Python 3.11+. First line: Termux env-python shebang
+  /data/data/com.termux/files/usr/bin/env python
+- Required imports (hard deps, no fallbacks): loguru (a file sink is configured at import time),
+  the third-party "regex" module (imported as _regex_mod), tomli imported as tomllib (shadows the
+  stdlib module of that name), and "from dh import atomic_write" (an external sibling utility
+  exposing atomic_write(path, data) used for backups and undo blobs).
 
-The command-line interface is built on :mod:`typer`; file discovery
-uses :mod:`pathlib` (with :func:`os.scandir` for speed); diagnostics
-use :mod:`loguru` when available, falling back to :mod:`logging`.
+CONSTANTS
+- __version__ = "0.3.0"; MAX_WORKERS = min(64, max(1, os.cpu_count() or 2) + 4).
+- SKIP_DIRS (never descended): .git .hg .svn .bzr __pycache__ .tox .venv venv env node_modules
+  .next dist build .mypy_cache .ruff_cache .pytest_cache.
+- _LOG_PATH_DEFAULT = ~/tmp/apps/pyrg.log. ANSI: RESET \x1b[0m; FILENAME \x1b[30;43m (black on
+  yellow); HIGHLIGHT \x1b[30;46m (black on cyan); LINE_NO \x1b[32m (green).
+- _COMPILE_CACHE_LIMIT = 128 (lru_cache on pattern compilation); _Pattern = Any;
+  OutputLine = tuple[int, str, bool, list[tuple[int, int]]] (lineno, text, is_match, spans).
+- TYPE_PRESETS (frozensets of extensions): py .py .pyi .pyx .pyw; md .md .markdown .mdx; json
+  .json .jsonl .geojson; log .log; js .js .jsx .mjs .cjs; ts .ts .tsx; rust .rs; go .go; c .c .h;
+  cpp .cpp .cc .cxx .hpp .hxx .hh; java .java; rb .rb; php .php; html .html .htm; css .css .scss
+  .sass .less; yaml .yaml .yml; toml .toml; sh .sh .bash .zsh; sql .sql; xml .xml; csv .csv .tsv.
+  TYPE_PRESETS_MUTABLE is a parallel dict of plain sets kept for --type-add/--type-clear.
 
-Examples::
+CLI SURFACE (argparse, prog "pyrg")
+- build_parser() returns an ArgumentParser whose description is "pyrg " + chr(0x2014) +
+  " a ripgrep-like recursive regex search tool." followed by a blank line and one summary
+  sentence. Positional: pattern (optional), paths (zero or more, default searched dir is ".").
+- Options (exact flags; defaults in parentheses):
+  -r/--regexp PAT; -e PAT (alias of -r; without --legacy-flags prints a stderr note and is used
+  as the pattern only when -r is absent; with --legacy-flags it appends to the extension list);
+  -f/--pattern-file PATH (patterns one per line, blank/# lines skipped).
+  -E/--ext EXT (repeatable, comma-separated); -t/--type NAME (repeatable, comma ok);
+  -T/--type-not NAME; -y/--type-add NAME:EXT[,EXT...]; -Y/--type-clear NAME;
+  -I/--type-list (print "name: .a .b" per preset, sorted, then exit 0).
+  -i/--ignore-case; -S/--smart-case; -s/--case-sensitive; -F/--fixed-strings; -w/--word-regexp;
+  -N/--line-regexp; -v/--invert-match; -U/--multiline; -O/--no-unicode; -R/--crlf;
+  -P/--pcre2 (alias for --engine regex); -G/--engine (re|regex, default re).
+  -o/--only-matching; --replace TPL (backreferences via match.expand); --literal-replace;
+  --replace-from PATH (file or "-", lines joined with "\n"); --preserve-case; --upper; --lower;
+  --capitalize.
+  -n/--line-number (default True); --no-line-number; -l/--files-with-matches;
+  -L/--files-without-match; -c/--count; -q/--quiet; --check; -x/--exit-code; -J/--json;
+  -Q/--json-seq; -d/--heading; -D/--no-heading; -H/--with-filename; --no-filename; --column;
+  -b/--byte-offset; -0/--null; --passthru; -p/--pretty (= --color always + heading + line
+  numbers); -X/--max-columns N (0); -V/--max-columns-preview; --stats-only; --context-separator
+  ("--"); --field-match-separator (":"); --field-context-separator ("-").
+  -A/--after-context N (0); -B/--before-context N (0); -C/--context N (sets both).
+  --hidden; -u/--unrestricted (repeatable count); -a/--text; --binary; --require-git;
+  --require-clean-git; -g/--glob GLOB; --iglob GLOB; --glob-case-insensitive; --exclude GLOB;
+  --exclude-dir NAME; --max-depth N; -z/--max-filesize BYTES (10000000); -m/-M/--max-count N (0);
+  --no-ignore; --ignore-file PATH; --follow; --files-from PATH ("-" = stdin); --encoding
+  ("utf-8"); --files (list the files that would be searched, then exit 0); --sort
+  (path|modified|accessed|created|none, default none); --sortr; --pre CMD; --pre-glob GLOB;
+  -j/--threads N (MAX_WORKERS); --no-parallel; --mmap/--no-mmap (BooleanOptionalAction, on);
+  --mmap-threshold (1048576); -Z/--buffer-size (65536); --process-lines; --regex-size-limit
+  (10000000); --dfa-size-limit (10000000).
+  -W/--in-place (requires --replace/--replace-from); --dry-run (implies --diff); --diff (implies
+  no writes); -k/--backup SUFFIX; -K/--backup-dir DIR; --undo-journal PATH; --undo; --prompt
+  (requires -j 1); --confirm; --atomic-write/--no-atomic-write (on).
+  --color (auto|always|never, default auto); --no-color; --out-file FILE; --stats (counting);
+  --no-messages; --legacy-flags; --config PATH; --no-config; --debug; --trace; --log-file PATH
+  ("'" disables the file sink); --version (prints "pyrg 0.3.0", exit 0); --generate
+  bash|zsh|fish|powershell (static completion scripts; unknown shell -> stderr message, exit 2).
+- Mutual exclusions, each printing "error: ..." to stderr and exiting 2: -d with -D; -H with
+  --no-filename; -n with --no-line-number; -l with -L; -i with -S; -S with -s; -i with -s;
+  --replace with --replace-from; --passthru with -l/-L/-c/-q/--json/--json-seq; -W without a
+  replacement or combined with -l/-L/-c/-q/--json/--passthru/--files/--files-from; --prompt with
+  -j > 1; --context-separator with --json; -f with -r/-e; -f with -F and --replace; more than one
+  of --preserve-case/--upper/--lower/--capitalize.
+- Other usage errors (exit 2): no pattern at all ("No pattern provided..."), empty pattern file,
+  invalid regex ("Invalid regex: <ex>"), invalid --color or --sort values, unknown type preset.
+- Exit codes: 0 match/version/list/help/generate/undo; 1 no match (with --check, -x or -q) or no
+  files matched filters; 2 usage errors (argparse errors also exit 2); 3 missing --ignore-file,
+  unreadable list/pattern file, --require-git outside a repo, dirty tree with
+  --require-clean-git, missing undo journal; 130 on Ctrl+C ("Search cancelled." then exit 130).
+- -U with -v logs a warning and disables multiline. --regex-size-limit/--dfa-size-limit warn and
+  are ignored with engine "re".
 
-$ pyrg 'def main' -t py -i $ pyrg 'TODO' --replace 'DONE' -W --dry-run
--t py $ pyrg -l -t md 'FIXME'
+CONFIG, ENVIRONMENT & LOGGING
+- _load_config(path, no_config): --no-config -> {}; explicit --config path (or the PYRG_CONFIG
+  env var) wins; otherwise walk from cwd upward looking for .pyrgrc, .pyrgrc.toml, .pyrgrc.json.
+  ".json" files (or extension-less files starting with "{") parse as JSON, others as TOML via
+  tomli; unreadable/invalid configs log a loguru warning and yield {}. Only the "color" key is
+  currently consulted (fills --color when it is still "auto").
+- Env vars: PYRG_CONFIG (config path), PYRG_COLOR (used when --color auto), PYRG_JOBS (worker
+  count, applied only when -j was left at its default), NO_COLOR (disables color).
+- Color decision (_should_color): never -> False; always -> True; auto -> False when the sink is
+  not stdout, when NO_COLOR is set, or when stdout is not a tty. JSON output forces color off.
+- Logging: at import time call _setup_logging() which configures loguru with a file sink at
+  ~/tmp/apps/pyrg.log (level DEBUG, UTF-8, 10 MB rotation, 5 retained files; on OSError a stderr
+  WARNING sink). --log-file reconfigures ("" means a stderr WARNING sink); --debug/--trace switch
+  to a stderr DEBUG/TRACE sink.
 
-"""
+FILE DISCOVERY
+- Walk: iterative stack DFS with os.scandir; hidden entries (leading dot) skipped unless
+  --hidden or -u given twice; directories in SKIP_DIRS or --exclude-dir skipped; --max-depth
+  limits depth; symlinks skipped unless --follow (with (st_dev, st_ino) cycle detection);
+  .gitignore/.ignore rules consulted per directory unless --no-ignore or -u; --ignore-file adds
+  extra rule files (missing file -> exit 3); ignore rules apply to the relative path from each
+  ancestor directory, gitignore semantics: "!" negates, trailing "/" marks dir-only, leading "/"
+  anchors, "**/" crosses directories, later rules win.
+- Post-filters: extension must be in -E/-t set (when non-empty) and not in -T set; file size <=
+  -z (stat failures skip the file); -g include globs (fnmatch on full path or name,
+  case-insensitivity via --glob-case-insensitive); --iglob always case-insensitive; --exclude
+  globs remove. -t/-T/--type-list resolve against the TYPE_PRESETS mapping; --type-add merges
+  into TYPE_PRESETS_MUTABLE; --type-clear pops from both maps.
+- --files-from replaces the search path list (one path per line, "-" = stdin). --require-git
+  filters to "git ls-files -z" output. --require-clean-git exits 3 when "git status --porcelain"
+  is non-empty or git fails. --files prints the discovered list (relative to cwd, NUL-terminated
+  with -0) and exits 0. With no files: "pyrg: no files matched the search filters" on stderr and
+  exit 1 (suppressed by --no-messages).
+- Binary detection: a file whose first 4096 bytes contain a NUL is skipped unless -a/--binary or
+  -u given three times.
+
+PATTERN & MATCHING SEMANTICS
+- Pattern source: positional or -r/-e; -f joins patterns with "|" ((?:p) wrapped, or re.escape
+  under -F). -F treats it as a literal (string search, no regex). -w wraps with \b...\b; -N wraps
+  with ^(?:...)$ (both applied to the escaped literal under -F). Smart case (-S): insensitive
+  unless the pattern contains an uppercase character; -s forces sensitivity.
+- Engine flags: MULTILINE always, plus IGNORECASE, DOTALL with -U, ASCII with -O; the "regex"
+  engine uses its own flag constants. Compilation is cached (lru_cache 128) keyed by (pattern,
+  flags, engine).
+- Line mode: per line, non-overlapping spans; matched = bool(spans) XOR invert; with -v the spans
+  are cleared; -m stops after N matching lines per file; -A/-B/-C context lines join matches into
+  groups separated by the context separator; -o prints one line per match span (replacement
+  applied per span when given).
+- Multiline (-U, without -v): finditer over the whole text, empty matches skipped, each match
+  mapped back to its line range with per-line clamped spans; byte offsets and columns computed
+  from the match start.
+- Fixed-string matching under -F: plain substring scan (both sides lowered when insensitive,
+  ASCII-filtered with -O); replacement uses str.replace or an escaped regex when insensitive.
+- --replace: template expanded with match.expand (backreferences); --literal-replace inserts the
+  template verbatim; --preserve-case upper/lowers/capitalizes the replacement to mirror the
+  matched text; --upper/--lower/--capitalize transform it; in multiline mode the rebuilt lines
+  always insert the template verbatim (expansion happens only in JSON records).
+
+PROCESSING & RENDERING
+- Reading: first 8 KiB sniffed for BOMs (utf-8-sig, utf-16-le, utf-16-be) else --encoding;
+  decoding uses errors="replace"; the BOM character is stripped from text; line endings detected
+  for rewrite. Files >= --mmap-threshold bytes are read through mmap when --mmap is on. --crlf
+  strips a trailing CR before matching and restores it when rewriting. --buffer-size sizes the
+  buffered reader. --process-lines streams line by line (only when not multiline and no
+  --replace); --pre pipes each file through "sh -c 'CMD \"\$1\"' _ PATH" (filtered by --pre-glob)
+  and searches the decoded stdout instead of the file.
+- Parallelism: a ProcessPoolExecutor with -j workers (default MAX_WORKERS; --no-parallel or
+  <= 0 -> sequential); results consumed as they complete; worker crashes become error results.
+  -q/--check/--stats-only take a fast path: jobs capped at max_count 1 with no context, and the
+  pool short-circuits on the first match.
+- Output format (default): one "path:lineno:text" line per match with match spans highlighted;
+  headings (path on its own line, "  " indent) when -d/-p or auto-selected (-H together with
+  color on stdout); --no-filename drops the path; field separators configurable; --column appends
+  the 1-based column of the first span; -X truncates long lines (-V appends a preview
+  "head" + chr(0x2026) + "(..." + chr(0x2026) + "N more chars..." + chr(0x2026) + ")").
+- -l prints matching paths, -L non-matching paths, -c "path:count" (all NUL-terminated with -0);
+  --passthru prints every line of groups without prefixes; -J emits one JSON object per match and
+  -Q one single-element JSON array per match (ensure_ascii=False) with keys path, line, column,
+  byte_offset, match, replacement, line_text, context_before, context_after, is_context.
+- --sort path sorts by string (note: --sortr does not reverse this order); modified/accessed/
+  created sort by st_mtime/st_atime/st_ctime (OSError falls back to string sort; --sortr
+  reverses). --out-file writes results UTF-8 to a file and prints "Results written to: FILE" on
+  stderr. --stats prints "<n> files searched, <n> matched, <n> matches, <s>s" (plus errors) to
+  stderr, twice for a per-directory breakdown.
+
+IN-PLACE REPLACEMENT & UNDO
+- -W recomputes the replacement over the whole file text (so line endings are preserved),
+  re-encodes with the detected encoding, re-prepends the UTF-8 BOM when one was present, and
+  stages the new bytes in the result. Files with zero matches or no changes are never written.
+- --dry-run/--diff print a unified diff (difflib, both labels = path) to stdout and never write.
+- Writes: atomic by default (tempfile in the target directory, prefix ".pyrg_", copystat,
+  os.replace); --no-atomic-write writes bytes directly. Failures print "write failed for <path>:
+  <ex>" and count as errors; success prints "Modified <n> file(s)" on stderr.
+- Backups: -k SUFFIX saves path+SUFFIX beside the file; -K DIR mirrors the relative path under
+  DIR (suffix defaults to ".bak" only when -K is used); backups use dh.atomic_write; failures
+  print "backup failed for <path>: <ex>".
+- --undo-journal PATH appends one JSON line per changed file {"path", "blob", "old_hash",
+  "new_hash", "ts"} with the pre-image stored once as <sha256>.bin under PATH.d (also via
+  dh.atomic_write). --undo requires --undo-journal and replays entries in reverse, restoring the
+  blob only when the current file's sha256 still equals new_hash ("skip <path>: hash mismatch" /
+  "blob missing" otherwise), then prints "Restored <n> file(s)" and exits 0.
+- --confirm asks "About to modify <n> file(s), <m> replacement(s)." / "Proceed? [y/N] ";
+  --prompt shows each diff and asks "Apply changes to <path>? [y]es/[n]o/[a]ll/[q]uit: " (a
+  stops asking, q aborts, EOF counts as n).
+
+PUBLIC INTERFACE
+- main(argv: list[str] | None = None) -> int: parses (help printed, 0 returned, when argv is
+  empty), dispatches to _pyrg_command(**vars(namespace)), converts SystemExit codes to ints and
+  restores sys.argv; "if __name__ == '__main__': raise SystemExit(main())".
+- build_parser() -> argparse.ArgumentParser (full surface above).
+- _pyrg_command(**options) -> None: the orchestrator with one keyword parameter per argparse
+  dest (pattern, paths, regexp, e_opt, pattern_file, extensions, types, type_not, type_add,
+  type_clear, type_list, ignore_case, smart_case, case_sensitive, fixed_strings, word_regexp,
+  line_regexp_x, invert_match, multiline, no_unicode, crlf, pcre2, engine, only_matching,
+  replace, literal_replace, replace_from, line_number_flag, no_line_number, files_with_matches,
+  files_without_match, count, quiet, check, exit_code, json_out, json_seq, heading_flag,
+  no_heading, with_filename, no_filename, column, byte_offset, null_sep, passthru, pretty,
+  max_columns, max_columns_preview, stats_only, context_separator, field_match_separator,
+  field_context_separator, after_context, before_context, context, hidden, unrestricted,
+  text_flag, binary_flag, require_git, require_clean_git, glob_patterns, iglob,
+  glob_case_insensitive, exclude, exclude_dirs, max_depth, max_filesize, max_count, no_ignore,
+  ignore_file, follow, files_from, encoding, list_files, sort, sortr, pre_cmd, pre_glob, threads,
+  no_parallel, mmap_flag, mmap_threshold, buffer_size, process_lines, regex_size_limit,
+  dfa_size_limit, in_place, dry_run, diff, backup, backup_dir, undo_journal, undo, prompt,
+  confirm, atomic_write, preserve_case, upper, lower, capitalize, color, no_color, out_file,
+  stats, no_messages, legacy_flags, config_path, no_config, debug_flag, trace_flag, log_file,
+  version_flag, generate).
+- _build_pattern_source(*, pattern, regexp, pattern_file, fixed_strings, word_regexp,
+  line_regexp, smart_case, ignore_case, case_sensitive, multiline, engine, no_unicode) ->
+  (pattern_str | None, fixed, effective_ignore_case, flags).
+- Dataclasses (slots=True): MatchRecord (path, line, column, byte_offset, match, replacement,
+  line_text, context_before, context_after, is_context); FileResult (path, groups, match_count,
+  error, records, new_content, old_text, had_bom, detected_encoding, line_ending,
+  replacement_count, hit_lines); RenderOptions (show_path_only, show_count, as_json, as_json_seq,
+  show_line_number, color, heading, show_filename_override, column, byte_offset, null_sep,
+  passthru, max_columns, max_columns_preview, context_separator, field_match_separator,
+  field_context_separator, separator); WalkOptions (max_depth, follow_symlinks, exclude_dirs,
+  ignore_matcher, search_hidden); Job (path, cwd, compiled, pattern_str, engine, flags, fixed,
+  ignore_case, no_unicode, invert, before, after, max_count, multiline, encoding, replace,
+  only_matching, crlf, literal_replace, preserve_case, case_mode, text_mode, use_mmap,
+  mmap_threshold, buffer_size, process_lines, in_place, record_context, byte_offset, pre_cmd,
+  pre_glob).
+- IgnoreMatcher: __init__(extra_files: list[Path] | None = None); _parse_ignore_file(f) ->
+  list of (compiled regex, negated, dir_only); _load(d) (cached per directory, reads .gitignore
+  and .ignore); _glob_to_regex(pattern, anchored) (staticmethod translating gitignore globs);
+  is_ignored(path, root) -> bool.
+- worker(job: Job) -> FileResult: compiles the pattern if needed, skips binaries, optionally
+  preprocesses, reads (streaming when eligible), dispatches to _process_lines/
+  _process_lines_streaming/_process_multiline, and stages in-place new content. Errors become
+  FileResult.error ("invalid regex: <ex>", OSError text, "<Type>: <ex>").
+- emit_result(result: FileResult, opts: RenderOptions, out_fh: TextIO) -> None: renders every
+  output style (json, path-only, count, passthru, headed/grep-style lines).
+- Matching pipeline: _spans_for_line(line, compiled, fixed, ignore_case, no_unicode=False);
+  _apply_replace_line(line, compiled, template, literal) -> (new_line, spans);
+  _replace_fixed(text, needle, repl, ignore_case); _build_groups(lines, match_lines,
+  context_before, context_after) -> list[list[OutputLine]]; _case_transform(text, mode);
+  _preserve_case(replacement, original); _process_lines(rel_path, lines, compiled, fixed,
+  ignore_case, no_unicode, invert, context_before, context_after, max_count, replace,
+  only_matching, crlf, literal_replace, preserve_case, case_mode, record_context,
+  byte_tracker=None, encoding="utf-8") -> FileResult; _iter_file_lines(path, encoding,
+  buffer_size, stop_event=None) -> (lineno, line, byte_offset); _process_lines_streaming(...)
+  -> FileResult; _process_multiline(rel_path, text, compiled, context_before, context_after,
+  max_count, replace, literal_replace, preserve_case, case_mode, crlf) -> FileResult.
+- File I/O: _read_file_text(path, encoding, use_mmap, mmap_threshold, buffer_size) -> (text,
+  had_bom, encoding, line_ending); _apply_replacement_to_text(text, compiled, fixed, ignore_case,
+  replace_template, literal_replace, preserve_case, case_mode) -> (new_text, count);
+  _bom_and_encoding(raw_head, requested_encoding) -> (had_bom, encoding, bom_char);
+  _detect_line_ending(text); is_binary(path); _atomic_write(path, data); _backup_file(path,
+  suffix, backup_dir, cwd); _sha256(data); _undo_journal_paths(journal) -> (journal, journal.d);
+  _append_undo_journal(journal, path, old_bytes, new_bytes, cwd); _undo_from_journal(journal,
+  cwd) -> int; _unified_diff(path, old, new); _git_clean(cwd) -> bool; _prompt_yes_no(prompt).
+- Discovery: _walk_dir(root, opts) -> Iterator[Path]; matches_any_glob(path, patterns,
+  ignore_case=False); get_files(paths, include_globs, exclude_globs, exclude_dirs, search_hidden,
+  max_size, extensions, excluded_extensions, max_depth, follow_symlinks, ignore_matcher,
+  iglob=None, glob_case_insensitive=False) -> Iterator[Path]; _git_tracked_paths(cwd);
+  _collect_files(*, paths, extensions, types, type_not, globs, iglob, glob_case_insensitive,
+  excludes, exclude_dirs, hidden, max_size, max_depth, follow, no_ignore, ignore_files=None,
+  files_from=None, require_git=False) -> list[Path].
+- Support: normalize_extension(value); parse_extension_args(raw_exts); resolve_type_presets(
+  types); _resolve_type_not(types); _apply_type_add(spec); _preset(name); _setup_logging(
+  log_path_override=None, level="DEBUG"); _read_list_source(path_str); _read_pattern_file(
+  path_str); _read_replace_from(path_str); _open_output(path) -> (TextIO, should_close);
+  _should_color(color_mode, is_stdout); _load_config(path, no_config); _env_str(name);
+  _env_int(name); subprocess_run(cmd, **kwargs); _compile_cached(pat, flags, engine);
+  _resolve_engine(engine); _engine_flags(engine, ignore_case, multiline_dotall, no_unicode);
+  _colorize_line(line, spans); _truncate_line(text, max_cols, preview, spans);
+  _render_json_record(rec, as_seq); _emit_completion(shell) -> int; _search_quiet(files, cwd,
+  compiled, pattern_str, flags, engine, fixed, ignore_case, no_unicode, invert_match, multiline,
+  encoding, text_mode, use_mmap, mmap_threshold, buffer_size, threads) -> bool.
+- Completion scripts are embedded as module constants _COMPLETIONS_BASH (a compgen-based
+  _pyrg_completion function), _COMPLETIONS_ZSH (#compdef pyrg with _arguments), _COMPLETIONS_FISH
+  and _COMPLETIONS_POWERSHELL (Register-ArgumentCompleter); --generate prints the chosen one.
+
+EDGE CASES & ERROR HANDLING
+- Missing/unreadable input files in --files-from/--pattern-file/--replace-from exit 3 with
+  "error: cannot read '<path>': <ex>". Invalid per-file regexes in workers yield error results
+  printed as "<path>: <error>" on stderr (unless --no-messages) without aborting the run.
+- Paths outside the search root print as-is (relative_to fallback to the absolute string).
+- EOF on any prompt counts as "n". Ctrl+C prints "Search cancelled." and exits 130.
+- Decoding never fails (errors="replace"); BOMs round-trip on rewrite; CRLF files keep CRLF.
+
+NON-FUNCTIONAL
+- Parallel search uses processes (ProcessPoolExecutor); workers must stay picklable (plain
+  module-level functions and dataclasses). Sequential mode avoids process startup entirely.
+- Memory: whole-file text for the standard path, mmap for large files, bounded deque for
+  streaming context; the quiet path touches each file at most until its first match.
+- Determinism: output order follows file discovery (or the chosen --sort); context grouping is
+  stable; highlights and paths are plain ANSI, no external color engine.
+- All writes (in-place, backups, undo blobs) are atomic temp-file-and-rename operations."""
 
 from __future__ import annotations
 import argparse

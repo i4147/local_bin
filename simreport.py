@@ -1,14 +1,173 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-simreport.py — similarity report (HTML + SVG) for *.py files.
+r"""PROMPT: simreport.py -- a CLI that builds an HTML + SVG
+similarity report for Python files: it recursively collects .py files, prefilters file
+pairs with Jaccard/containment line-set heuristics, scores surviving pairs with a
+pluggable backend (difflib by default), renders a matrix and graph visualization, and
+can optionally move clustered similar files into folders; single-file tool for
+Linux/Termux (shebang '#!/data/data/com.termux/files/usr/bin/env python'),
+Python 3.11+.
 
-- Recursively scans a directory for .py files (pathlib) - Jaccard +
-containment prefilter, then difflib line-level SequenceMatcher ratio -
-Multiprocessing via ProcessPoolExecutor (--jobs) - Pluggable
-similarity backends (-b/--backend) - -m/--folderize moves clustered
-similar files into folders - -p/--progress shows rich progress bars
+PURPOSE & SCOPE
+- Pipeline: collect files -> load + normalize lines -> cheap prefilter over line sets
+  -> exact pair scoring (in-process or ProcessPoolExecutor) -> edges (i, j, score) ->
+  HTML report with embedded SVGs; optional union-find clustering that folderizes
+  similar files.
+- Optional dependency: rich (only needed for -p/--progress; import guarded, flag
+  RICH_AVAILABLE, Progress/BarColumn/TextColumn/TimeRemainingColumn set to None on
+  ImportError).
 
-"""
+FUNCTIONAL REQUIREMENTS
+- Exact argparse surface (main, description "Similarity report for .py files (HTML +
+  SVG).", formatter_class=argparse.ArgumentDefaultsHelpFormatter): roots (nargs="*",
+  default ["."], metavar ROOT, root directories or .py files); -o/--output (default
+  "similarity_report.html"); -b/--backend (default "difflib", choices from BACKENDS);
+  -j/--jobs (int, default os.cpu_count() or 1); --jaccard-thresh (float, default 0.2,
+  "Jaccard prefilter threshold (OR with containment)"); --containment-thresh (float,
+  default 0.5, "Containment prefilter threshold (OR with Jaccard)"); --score-thresh
+  (float, default 0.5, final similarity threshold); -m/--folderize (store_true);
+  --folderize-thresh (float, default None, clustering threshold, falls back to
+  --score-thresh); --dry-run (with -m: print planned moves without moving anything);
+  -p/--progress (rich progress bars).
+- File collection: roots are resolved; a missing root prints "root does not exist:
+  {root}" to stderr and exits 2; a file root is used directly; directory roots are
+  walked via _scandir_glob(root, "*.py", recursive=True) keeping paths whose parent
+  components (relative to the root) are not in EXCLUDE_DIRS and do not start with "."
+  (should_include); duplicates removed by resolved path; the list is sorted; empty
+  prints "No .py files found." to stderr and exits 1. "Found {n} .py files under
+  {roots}" goes to stderr.
+- Normalization (normalize_lines): split lines, strip whitespace, drop empty lines
+  and lines starting with "#".
+- Prefilter: for every pair i < j with non-empty line sets and a non-empty
+  intersection, compute jaccard = |A & B| / |A | B| and containment =
+  |A & B| / min(|A|, |B|); keep the pair when jaccard >= --jaccard-thresh OR
+  containment >= --containment-thresh. No surviving pairs means no edges.
+- Scoring: backend.score(lines_a, lines_b); edges keep pairs with score >=
+  --score-thresh. With jobs <= 1 scoring runs in-process; otherwise a
+  ProcessPoolExecutor with max_workers=--jobs, initializer=_init_worker,
+  initargs=(paths, backend_name) and chunksize = max(1, len(candidates) //
+  (jobs * 4)); workers re-load and normalize the files themselves. "Found {n} similar
+  pairs (score >= {t})" is printed to stderr.
+- Report: build_html(...) is written to --output with write_text(encoding="utf-8");
+  "Report written to {out}" on stderr.
+- Folderize (-m): cluster with union-find over edges with score >= threshold
+  (--folderize-thresh or --score-thresh); each cluster (groups with more than one
+  member, in first-seen order) moves into a new directory similar_{idx} (collisions
+  append _2, _3, ...) created under the group's common ancestor path; individual file
+  name collisions rename to {stem}_{n}{suffix}; dry-run computes the same move list
+  without creating directories or moving; per move print "  would move: {src} ->
+  {dst}" (dry-run) or "  moved: {src} -> {dst}" to stderr, then "{n} files planned"
+  or "{n} files moved". Uses shutil.move.
+- Exit codes: 0 success; 1 no .py files; 2 missing root; SystemExit with a message
+  for unknown backends or missing optional dependencies.
+
+PUBLIC INTERFACE
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]
+  (Iterator under TYPE_CHECKING): os.scandir-based drop-in for Path.glob/Path.rglob
+  with identical pattern semantics -- *, ?, [...], whole-component ** wildcards;
+  dotfiles matched; ** does not descend into symlinked directories; component names
+  matched via re.compile(fnmatch.translate(part)).match; non-relative patterns raise
+  NotImplementedError("Non-relative patterns are unsupported"); empty pattern without
+  recursive raises ValueError f"Unacceptable pattern: {pattern!r}"; "**" only as a
+  whole component; recursive prepends "**"; trailing "/" matches directories only;
+  listing errors are skipped.
+- EXCLUDE_DIRS = {"__pycache__", ".git", ".hg", ".svn", ".tox", ".nox",
+  ".mypy_cache", ".pytest_cache", ".ruff_cache", ".venv", "venv", "env",
+  "node_modules", "build", "dist", ".eggs"}.
+- @contextlib.contextmanager progress_context(enabled: bool): yields None when
+  disabled; raises SystemExit("--progress requires: pip install rich") when rich is
+  missing; otherwise yields a rich Progress built from
+  TextColumn("[bold blue]{task.description}"), BarColumn(),
+  TextColumn("{task.completed}/{task.total}"), TimeRemainingColumn().
+- normalize_lines(text: str) -> list[str] as described above.
+- Backends (each with a class attribute "name" and score(self, a: list[str], b:
+  list[str]) -> float): DifflibBackend -- difflib.SequenceMatcher(None, a, b).ratio();
+  RapidFuzzBackend -- __init__(self) imports rapidfuzz.fuzz (SystemExit "backend
+  'rapidfuzz' requires: pip install rapidfuzz" when missing) and score is
+  fuzz.ratio("\n".join(a), "\n".join(b)) / 100.0; JaccardBackend -- set intersection
+  over union, 0.0 when both sets are empty.
+- BACKENDS = {"difflib": DifflibBackend, "rapidfuzz": RapidFuzzBackend, "jaccard":
+  JaccardBackend}; make_backend(name: str) instantiates one, raising SystemExit
+  f"unknown backend '{name}' (available: {', '.join(BACKENDS)})" for unknown names.
+- Worker plumbing: module globals _LINES: dict[int, list[str]] and _BACKEND;
+  _init_worker(paths: list[str], backend_name: str) -> None rebuilds both in each
+  child process (unreadable files normalize to empty); _score_pair(pair:
+  tuple[int, int]) -> float scores via the module globals.
+- compute_similarity(files: list[Path], args, progress=None) -> tuple[list[tuple[int,
+  int, float]], list[list[str]]] as described above (progress tasks: "Loading files",
+  "Prefiltering pairs", "Scoring pairs").
+- cluster_groups(n: int, edges: list[tuple[int, int, float]], threshold: float) ->
+  list[list[int]]: union-find with path halving over edges meeting the threshold;
+  returns only groups larger than one member, ordered by first-seen root.
+- common_ancestor(paths: list[Path]) -> Path: longest common leading path components;
+  empty -> Path(); a file result is reduced to its parent.
+- folderize(files: list[Path], edges, threshold: float, dry_run: bool = False,
+  progress=None) -> list[tuple[Path, Path]] (source, destination) as described above
+  (progress task "Folderizing" over all grouped files).
+- score_color(v: float) -> str: clamp to [0, 1]; at or below 0.5 interpolate white to
+  orange rgb(255, 255->165, 255->0); above 0.5 interpolate orange to dark red
+  rgb(255->200, 165->0, 0) -- exact integer channel formulas from the two halves.
+- svg_matrix(files, edges, cell: int = 14, pad: int = 60) -> str: with more than 200
+  files return a 420x60 placeholder SVG containing the text "Similarity matrix
+  hidden: {n} files (&gt;200)."; otherwise render a (n*cell + pad) square SVG with a
+  white background rect, an n x n grid of (cell - 0.5) squares where the diagonal is
+  1.0 and other cells take the pair score (0.0 default), fill via score_color, plus
+  font-size-9 #333 index labels: rows right-aligned at x = pad - 4, columns rotated
+  -90 degrees around (x, pad - 4). Elements joined with newlines.
+- svg_graph(files, edges, size: int = 720, pad: int = 40) -> str: with more than 80
+  files return a 420x60 placeholder with "Graph hidden: {n} files (&gt;80)."; zero
+  files return an empty 100x40 SVG; otherwise place nodes evenly on a circle
+  (center size/2, radius max(40.0, min(size/2 - pad, 30 + n * 8)), angle
+  2*pi*i/n - pi/2); draw at most the 600 highest-scoring edges (ascending score
+  order) as lines with stroke=score_color(s), stroke-opacity 0.25 + 0.6*s and
+  stroke-width 1 + 3*s; nodes are circles r=6 fill #2b6cb0 stroke #fff width 1.5
+  with font-size-10 labels 10 units above.
+- esc(s) -> str: html.escape(str(s)).
+- build_html(files: list[Path], edges, lines_list: list[list[str]], score_thresh:
+  float) -> str: a single f-string HTML document (never embedded via files): DOCTYPE,
+  html lang="en", head with charset utf-8, title "Python Similarity Report" and a
+  small stylesheet (system font stack, bordered collapsed tables with #f5f5f5
+  headers, right-aligned .num cells, monospace code, a flex .viz layout, and
+  .legend swatches); body sections in order: h1 "Python File Similarity Report";
+  paragraph "Files analyzed: {n} * middot * Similar pairs: {len(edges)}" (HTML
+  entity &middot;); h2 "Files" with a table (# / Path / Effective lines, one row per
+  file with esc(path) and normalized line count); h2 "Visualizations" with the
+  matrix SVG plus a legend of swatches for the values 0.0, 0.25, 0.5, 0.75, 1.0 and
+  the graph SVG plus the note "Edge opacity and thickness are proportional to
+  score."; h2 "Similar pairs (score &ge; {score_thresh:g})" with a table (two index
+  columns, File A and File B as escaped code paths, Score as {s:.3f}) sorted by
+  score descending, or a single colspan-5 row "No similar pairs found." when empty.
+- should_include(root: Path, p: Path) -> bool: path must be relative to root and no
+  parent component may be in EXCLUDE_DIRS or start with ".".
+- main() -> int: full CLI as described above.
+- Guard "if __name__ == '__main__': sys.exit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Two-phase similarity: O(n^2) set prefilter (cheap) followed by exact scoring only
+  on candidate pairs; total pair count is n*(n-1)//2.
+- Process-based parallelism for scoring only; workers get the file list and backend
+  name via initializer and return one float per pair (ex.map preserves order).
+- Union-find clustering with path halving for folderize.
+- All visual output is generated inline (SVG strings) -- no template files, no
+  external assets; the HTML is self-contained.
+- stdlib only otherwise: argparse, contextlib, difflib, fnmatch.translate, html,
+  math, os, pathlib, re, shutil, sys; concurrent.futures imported lazily inside
+  compute_similarity.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable files normalize to empty line lists instead of failing.
+- Both-empty sets score 0.0 (jaccard backend); empty-vs-nonempty pairs cannot pass
+  the prefilter (requires non-empty intersection).
+- The matrix and graph degrade to placeholder text above 200 and 80 files.
+- Destination name collisions (directories and files) are resolved with numeric
+  suffixes; dry-run performs no filesystem mutation.
+- Missing rich with -p aborts with a clear install hint; same for rapidfuzz backend.
+
+NON-FUNCTIONAL
+- Deterministic: files sorted; pairs generated i < j; edges ordered by candidate
+  order then sorted by score in the report; clusters in first-seen order.
+- All status messages go to stderr; the only stdout artifact is the HTML file on
+  disk (default similarity_report.html).
+- Large-file safety: pair scoring is bounded by the prefilter thresholds."""
 
 from __future__ import annotations
 import argparse

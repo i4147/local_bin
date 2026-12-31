@@ -1,9 +1,187 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Find and download Python distributions from PEP 503/691 indexes.
+"""PROMPT: pipdown.py (CLI "pkg-downloader"), a multi-index PEP
+503/691 package finder and parallel, hash-verifying distribution downloader.
 
-"""
+PURPOSE & SCOPE
+- Implement pipdown.py, a single-file CLI that resolves PEP 508 requirements against
+  simple indexes (JSON or HTML) and find-links sources, picks the best candidate per
+  requirement for the target Python/platform tags, downloads candidates in parallel
+  with pycurl's multi interface under a rich progress display, and verifies each
+  artifact's published hash and archive integrity before accepting it.
+- Shebang: "#!/data/data/com.termux/files/usr/bin/env python" (Termux).
+- Dependencies: httpx and packaging (requirements, tags, version, specifiers, utils)
+  at top level; loguru and rich.progress imported lazily inside the functions that
+  use them; pycurl imported lazily in download_all (ImportError -> RuntimeError
+  "pycurl backend requires: pip install pycurl"); a missing rich raises RuntimeError
+  "progress display requires: pip install rich".
+- Entry: "if __name__ == '__main__': raise SystemExit(main())".
+
+FUNCTIONAL REQUIREMENTS
+- CLI (build_parser, prog "pkg-downloader", description "Find and download Python
+  distributions from PEP 503/691 indexes."):
+  - requirement: nargs="*", metavar "REQ", help "one or more PEP 508 requirements,
+    e.g. requests>=2.28 black==24.3.0".
+  - -f/--file: type=Path, append, default [], metavar "FILE", help "file containing
+    one requirement per line; repeatable".
+  - -i/--index-url: append, default [], metavar "URL", help "simple index URL,
+    repeatable; defaults to PyPI, Tsinghua, Yandex".
+  - -L/--find-link: append, default [], metavar "DIR_OR_URL", help "additional
+    find-links source, repeatable".
+  - -d/--dest: type=Path, default Path(), metavar "DIR", help "download destination
+    directory".
+  - -p/--py-version: type=parse_version_arg, default None, metavar "X.Y", help
+    "override target Python version".
+  - -P/--platform: append, metavar "TAG", help "override platform tag, repeatable";
+    -A/--abi: append, metavar "TAG", help "override ABI tag, repeatable"; -I/--impl:
+    default None, metavar "IMPL", help "override Python implementation".
+  - -n/--no-binary: "exclude wheels"; -o/--only-binary: "wheels only" (mutually
+    exclusive with -n: parser.error "--no-binary and --only-binary are mutually
+    exclusive").
+  - -r/--pre: "allow prereleases"; -a/--all: "download every matching candidate";
+    -j/--json: "print JSON metadata"; -N/--no-download: "resolve only, no download";
+    -v/--verbose: "debug logging".
+- main flow: logging via loguru (stderr, level DEBUG with -v else INFO, format
+  "<level>{level: <8}</level> {message}"); requirements collected from positional
+  args plus every -f file (comments after "#" stripped, blank lines dropped; unreadable
+  files logged and skipped); "no requirements specified (use positional args or -f
+  FILE)" -> return 1; invalid PEP 508 strings logged ("invalid requirement {raw!r}:
+  {exc}") and skipped; "no valid requirements after filtering" -> return 1.
+- Resolution: a Finder over the configured indexes and find-links; per requirement,
+  candidates are ranked and, unless -a, only the best match is kept ("no matching
+  distributions for {req}" logs a failure and continues).
+- Download (unless -N or nothing matched): download_all into
+  args.dest.expanduser().resolve() with WORKERS workers; batch-level
+  OSError/RuntimeError/ValueError -> logger.exception("download batch failed: {exc}")
+  and return 2; each result dict gains "local_path" (str path or None; None counts as
+  a failure).
+- Output: with -j or -N print json.dumps of the single result dict (one requirement
+  result) or the list, indent=2, ensure_ascii=False; otherwise print each successful
+  local_path, one per line.
+- Exit codes: 0 all good; 1 any resolution or per-file download failure; 2 argparse
+  errors or a failed download batch.
+
+PUBLIC INTERFACE
+- Constants: PYPI = "https://pypi.org/simple/"; TSINGHUA =
+  "https://pypi.tuna.tsinghua.edu.cn/simple/"; YANDEX =
+  "https://mirror-pypi.runflare.com/simple/"; DEFAULT_INDEXES = (YANDEX, TSINGHUA,
+  PYPI); HASH_ALGOS = {sha256, sha512, sha384, sha224, sha1, md5}; HASH_PREFERENCE =
+  {sha512: 6, sha384: 5, sha256: 4, sha224: 3, sha1: 2, md5: 1}; SOURCE_SUFFIXES =
+  14 archive suffixes (.tar.gz .tar.bz2 .tar.bz .tar.xz .tar.lz .tar.lzma .tar.zst
+  .tgz .tbz .tbz2 .txz .tlz .zip .tar); CHUNK = 1 MiB; WORKERS = 4; ACCEPT_HEADER =
+  "application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1,
+  text/html; q=0.01"; JSON_TYPES = {"application/vnd.pypi.simple.v1+json"};
+  HTML_TYPES = {"text/html", "application/vnd.pypi.simple.v1+html"}.
+- @dataclass(frozen=True, slots=True) Link: url, comes_from=None,
+  requires_python=None, yanked: str | None = None, hashes: dict[str, str] = {};
+  __post_init__ parses "#algo=digest" fragment pairs (setdefault, HASH_ALGOS only);
+  properties: clean_url (before "#"), parsed (urlparse of clean_url), filename
+  (unquoted last path segment), is_wheel (.whl), is_source (SOURCE_SUFFIXES,
+  case-insensitive), is_file (scheme "file"), file_path (ValueError "not a file URL:
+  {url}" otherwise); __repr__ "<Link {url}>".
+- @dataclass(frozen=True, slots=True) Package: name, version, link; property
+  parsed_version -> packaging Version; as_dict() -> {"name", "version", "link",
+  "filename", "requires_python", "yanked", "hashes"}.
+- @dataclass(slots=True) TargetPython: py_version: tuple[int, ...] | None = None,
+  abis: list[str] | None = None, implementation: str | None = None, platforms:
+  list[str] | None = None, cached _tags; supported_tags() via packaging.tags
+  (cpython_tags for impl "cp", else generic_tags, plus compatible_tags), version_str()
+  = first two components joined with "." (default sys.version_info[:2]).
+- class HTMLIndexParser(html.parser.HTMLParser): records the first <base href> and
+  every <a> tag's attributes.
+- def parse_html(response: httpx.Response) -> Iterator[Link]: links from anchors,
+  resolving href against the base or response URL; data-requires-python and
+  data-yanked attributes (empty string preserved).
+- def parse_json(response: httpx.Response) -> Iterator[Link]: PEP 691 "files" entries
+  with url / requires-python / yanked (bool True -> "yanked") / hashes.
+- def fetch_page(client: httpx.Client, url: str) -> list[Link]: GET with the Accept
+  header, raise_for_status, dispatch on the content-type (before any ";"), else
+  ValueError "unsupported content-type: {ctype!r}".
+- def strip_source_ext(filename: str) -> str: remove the longest matching source
+  suffix.
+- def python_matches(spec: str, target: TargetPython) -> bool: SpecifierSet.contains
+  (prereleases=True); unparseable specifiers count as a match.
+- def tag_priority(link: Link, priorities: dict[Tag, int]) -> int: best (minimum)
+  priority among the wheel's tags, fallback len(priorities) + 1 for non-wheels or
+  unparseable filenames.
+- def make_candidate(link, req: Requirement, target: TargetPython, priorities, *,
+  pre: bool | None, no_binary: bool, only_binary: bool) -> Package | None: wheels
+  rejected under no_binary, validated via parse_wheel_filename (canonical name match,
+  specifier.contains(version, prereleases=pre), at least one supported tag); source
+  archives rejected under only_binary or for non-source links, split
+  "{name}-{version}" from the extension-stripped filename (canonical name match,
+  Version parse, specifier check); requires-python filtered last; Package stores the
+  requirement's name and str(version).
+- def source_rank(link: Link) -> int: .tar.gz/.tgz -> 30, .tar.bz2/.tar.bz -> 29,
+  .zip -> 28, other source -> 27, else 0.
+- class Finder: __init__(indexes=(), find_links=(), target=None, client=None);
+  sources list of ("index", url) pairs (DEFAULT_INDEXES when empty) plus
+  ("find_links", url); priorities = {tag: i for i, tag in
+  enumerate(target.supported_tags())}; lazily created httpx.Client
+  (follow_redirects=True, timeout 30s total / 10s connect); context manager closing
+  the client. find(req, *, pre=None, no_binary=False, only_binary=False) ->
+  list[Package]: candidates from every source (fetch errors logged as "skipping
+  {kind} {source}: {exc}" and skipped), deduplicated by clean_url, sorted descending
+  by (-yanked, parsed_version, source_rank, -tag_priority, filename.lower()). _collect
+  builds the index URL as urljoin(source.rstrip("/") + "/",
+  canonicalize_name(req.name) + "/"); find-links sources without an http/https/file
+  scheme become local directory URIs; file:// URLs handled by the static _file_links
+  (single file, or every file in a directory, FileNotFoundError otherwise).
+- def pick_hash(hashes) -> tuple[str, str] | None: strongest algorithm by
+  HASH_PREFERENCE among known ones (lowercased).
+- def file_hash(path: Path, algo: str) -> str: hashlib.new over CHUNK-sized reads.
+- def verify_hash(path, hashes) -> bool: no known hash -> warning "no published hash
+  for {}; checking archive only" and True; mismatch -> error "hash mismatch for {}
+  using {}: expected {}, got {}" and False.
+- def verify_archive(path) -> bool: .whl/.zip via ZipFile.testzip; tar sources via a
+  full tarfile "r:*" iteration (ReadError -> debug "cannot inspect {} as tar;
+  skipping", True); errors -> False.
+- def _display_name(name: str) -> str: truncate names longer than 38 chars to 35
+  plus "...".
+- def download_all(links: list[Link], dest_dir: Path, *, workers: int = WORKERS) ->
+  list[Path | None]: pycurl CurlMulti downloader under a rich Progress
+  (TextColumn "[bold blue]{task.fields[name]:<40}" right-justified, BarColumn,
+  percentage, bullet chr(8226) separators, DownloadColumn, TransferSpeedColumn,
+  TimeRemainingColumn). Phase 0 short-circuits: local file:// links are hash/archive
+  verified and used in place; already-downloaded destinations that verify are reused
+  ("using cached {}"), invalid caches are unlinked and re-fetched; pending downloads
+  write to "{name}.{index}.part" temp files. Per transfer: URL = link.clean_url,
+  FOLLOWLOCATION, CONNECTTIMEOUT 15, TIMEOUT 600, chunked WRITEFUNCTION,
+  XFERINFOFUNCTION progress (completed/total updates), USERAGENT "pkg-downloader/1.0";
+  M_MAX_TOTAL_CONNECTIONS and M_MAX_HOST_CONNECTIONS both set to workers; the event
+  loop performs, selects with a 0.05 s timeout and drains info_read. Completed
+  transfers with HTTP >= 400 fail; otherwise tmp.replace(dest) then verify_hash
+  ("hash mismatch") and verify_archive ("archive integrity failed") - failures unlink
+  the artifact; success marks the progress name with chr(10003) prefix
+  ("[green]{chr(10003)} {display}"), errors with chr(10007) ("[red]..."), logs
+  logger.success("downloaded {}") and stores the path at the original index. curl
+  errors and interrupted handles close and clean their temp files. All errors are
+  logged at the end; per-link failures yield None without aborting the batch.
+- def parse_version_arg(value: str) -> tuple[int, ...]: dotted integer components,
+  else argparse.ArgumentTypeError "invalid Python version: {value!r}".
+- def parse_requirements_file(path: Path) -> list[str]: utf-8 lines, "#" comments
+  stripped, blanks dropped; OSError -> RuntimeError "cannot read requirements file
+  {path}: {exc}".
+- def setup_logging(verbose: bool) -> None; def main(argv: list[str] | None = None)
+  -> int as described above.
+
+EDGE CASES & ERROR HANDLING
+- Index fetch failures (httpx.HTTPError, OSError, ValueError) skip that source with a
+  warning instead of aborting; requirement parse errors and unreadable -f files are
+  logged and skipped.
+- Cached downloads are reused only when both hash and archive verify; anything else
+  is deleted and re-downloaded.
+- Yanked files sort last (never chosen unless -a or nothing better exists); tag
+  compatibility always enforced for wheels.
+- Local file:// artifacts never download - they are verified and referenced in place.
+- The downloader never leaves a partial ".part" file behind on any failure path.
+
+NON-FUNCTIONAL
+- Determinism: candidate ranking is a pure function of the link set (no wall-clock).
+- Parallelism: up to WORKERS (4) concurrent transfers bounded by both total and
+  per-host connection limits; downloads stream to disk in chunks.
+- Robustness: every accepted artifact passed a published-hash check (when available)
+  and an archive integrity check; temp-file + replace for atomic installs."""
 
 from __future__ import annotations
 import argparse

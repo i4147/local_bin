@@ -1,71 +1,348 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-mose.py — a dependency-free, MOSS-style source-code similarity
-detector.
-A single-file, pure-stdlib (Python 3.8+) re-implementation of the core
-ideas behind Stanford MOSS (Measure Of Software Similarity,
-http://theory.stanford.edu/~aiken/moss/): 1.
-Tokenize each source file with a language-aware lexer (comments,
-whitespace and formatting are discarded; identifiers, numbers and
-string/char literals are normalized by default, so renaming variables
-or reformatting does not hide a copy).
-2.
-Hash every k-gram of tokens with a rolling (Rabin-Karp style) hash.
-3.
-"Winnow" the hash stream: keep the minimum hash of every window of w
-consecutive hashes (Schleimer, Wilkerson & Aiken, "Winnowing: Local
-Algorithms for Document Fingerprinting", SIGMOD 2003).
-Any token match of length >= k + w - 1 is guaranteed to be detected.
-4.
-Compare the fingerprint sets of every file pair, chain neighboring
-matches into runs, and report per-file similarity percentages and the
-matching line regions.
+r"""PROMPT: mose.py -- "mose", a single-file MOSS-style source-code
+similarity detector that lexes files from local folders, single files or git/forge URLs
+(GitHub/GitLab/Bitbucket/direct archives), fingerprints them with Rabin-Karp k-gram hashing
+plus winnowing, and reports per-file-pair similarity percentages, matched-token counts and
+matching line regions as a console table, a JSON report and a self-contained HTML report.
 
-Usage:
-    python3 mose.py [options] PATH_A PATH_B python3 mose.py --self
-    PATH # compare files inside one corpus Each PATH is one of: * a
-    local directory (scanned recursively for source files) * a single
-    source file * a git repository URL:
-    https://github.com/OWNER/REPO[.git][/tree/REF[/SUBDIR]][#REF]
-    https://gitlab.com/GROUP/REPO[-/tree/REF[/SUBDIR]][#REF]
-    https://bitbucket.org/OWNER/REPO[/src/REF[/SUBDIR]][#REF] (no git
-    binary needed — the tool downloads the archive tarball/zip) * a
-    direct URL to a .zip / .tar / .tar.gz / .tar.bz2 / .tar.xz archive
+PURPOSE & SCOPE
+- Single-file CLI, Python 3.11+ (shebang "#!/data/data/com.termux/files/usr/bin/env python",
+  Termux-first). Stdlib except loguru (imported and configured at top; not otherwise used --
+  progress goes through print() to stderr).
+- Compares corpus A vs corpus B, or one corpus against itself (plagiarism mode) via --self.
+- Pipeline (Stanford MOSS): language-aware lexing (comments, whitespace and formatting
+  discarded; identifiers -> "ID", numbers -> "NUM", string/char literals -> "STR"/"CHR" unless
+  --exact-idents), rolling hash over every k-gram of interned token ids, winnowing (rightmost
+  minimum hash per window of w), fingerprint intersection per file pair, run chaining,
+  coverage-based similarity. Any token match of length >= k + w - 1 is guaranteed detected.
+- Exit codes: 0 comparison done; 1 MoseError (bad path, download failure, ...); 130
+  KeyboardInterrupt; 2 argparse usage error.
 
-Examples:
-    python3 mose.py studentA/ studentB/ --html report.html python3
-    mose.py --self submissions/ --json self.json python3 mose.py
-    https://github.com/octocat/RepoA local-copy/ python3 mose.py
-    projA/ projB/ --base starter-code/ -k 6 Key options: -k N tokens
-    per k-gram (default 5) -w N winnowing window size (default 4) -l
-    LANG force a language for all files (python, c, java, ...)
-    --exact-idents keep identifier names (default: normalize to ID)
-    --base PATH base files (starter/skeleton code) excluded from
-    matches --threshold P keep pairs whose max similarity >= P percent
-    (default 0) --min-matched T min matched tokens per pair (default
-    2*k) --top N results shown on console/HTML (default 50; JSON gets
-    all) --json FILE write a machine-readable report --html FILE write
-    a self-contained HTML report with match regions --exclude G skip
-    files/dirs matching a glob (repeatable) --include G also scan
-    files matching a glob (e.g.
-    "*.txt") -q / --quiet suppress progress output Exit status: 0 =
-    comparison done, 1 = error (bad path, download failed, ...).
+CLI SURFACE (argparse.ArgumentParser(prog="mose.py"), RawDescriptionHelpFormatter, epilog with
+usage examples, URL grammar, sorted language list and the similarity definition)
+- positionals: path_a (metavar PATH_A, nargs="?", default="."), path_b (metavar PATH_B,
+  nargs="?").
+- -s/--self (dest self_mode, store_true): compare every file pair inside PATH_A.
+- -l/--language LANG: force language for every scanned file.
+- -k N (int, default 5); -w N (int, default 4, "matches of at least k+w-1 tokens ...").
+- -e/--exact-idents (store_true): keep identifier/number spellings.
+- -m/--merge-gap N (int, default None -> k): max token gap to chain neighboring matches.
+- -t/--threshold PCT (float, default 0.0, range [0, 100]): keep pairs with max(simA, simB)
+  >= PCT percent.
+- -M/--min-matched N (int, default None -> 2*k): min matched tokens per pair.
+- -T/--top N (int, default 50): pairs shown on console/HTML; JSON always contains all.
+- -b/--base PATH: base corpus; its k-grams are excluded from matches (MOSS -b trick).
+- -j/--json FILE; --html FILE (side-by-side match regions).
+- -E/--exclude GLOB (append, default []): skip files/dirs matching glob (repeatable).
+- -i/--include GLOB (append, default []): also scan files matching glob, e.g. "*.txt".
+- -a/--max-file-kb KB (int, default 1024): skip source files larger than this.
+- -A/--max-hash-pairs N (int, default 65536, help=argparse.SUPPRESS).
+- -q/--quiet (suppresses progress; console table still prints unless --json/--html given).
+- -v/--version -> "mose.py 1.0.0".
+- Validation (ap.error -> exit 2): "--self takes exactly one path" (self + path_b);
+  "expected two paths (PATH_A PATH_B), or --self PATH"; "k and w must be >= 1";
+  "--threshold must be between 0 and 100"; "unknown language {lang!r} (choose from: ...)".
+  Post-validation: merge_gap = k if None; min_matched = 2*k if None; top = max(top, 1).
 
-Notes:
-    * Deterministic: hashes use fixed constants, so runs are
-    reproducible. * Similarity of file X is (matched tokens) / (total
-    tokens of X); the two directions differ when file sizes differ. *
-    --base subtracts every k-gram that occurs in the base corpus,
-    the standard trick for shared assignment skeletons (MOSS's -b
-    option). * Small files that merely share language idioms (for x
-    in range(...), if __name__ == "__main__": ...) can show
-    20-40% similarity; that is genuine token overlap, not a bug.
-    Raise --threshold, --min-matched or -k to separate
-    copies from idiom noise, and compare prose with --exact-idents
-    so words are not all normalized away.
+MODULE CONSTANTS (exact values)
+- VERSION = "1.0.0"; TOOL = "mose"; DEFAULT_K = 5; DEFAULT_W = 4; DEFAULT_TOP = 50;
+  MAX_FILE_BYTES = 1 << 20; SNIFF_BYTES = 8192; MAX_ARCHIVE_BYTES = 400 << 20;
+  DOWNLOAD_CHUNK = 1 << 16; HASH_PAIR_CAP = 65536; MERSENNE = (1 << 61) - 1;
+  HASH_BASE = 1_000_003; UA = "mose/1.0.0".
+- SKIP_DIRS = {".git", ".hg", ".svn", ".idea", ".vscode", ".settings", "__pycache__",
+  ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".venv", "venv", "env",
+  "node_modules", "bower_components", "target", "build", "dist", "out", "vendor", ".gradle",
+  ".cache", ".eggs", "site-packages", "Pods", "DerivedData"}.
+- SKIP_FILE_NAMES = {".ds_store", "thumbs.db", ".gitignore", ".gitattributes"}.
+- EXT_LANG: .py/.pyw/.pyi -> python; .c/.h -> c; .cpp/.cc/.cxx/.hpp/.hh/.hxx/.inl -> cpp;
+  .m/.mm -> objc; .java -> java; .js/.mjs/.cjs/.jsx -> javascript; .ts/.tsx -> typescript;
+  .go -> go; .rs -> rust; .cs -> csharp; .swift -> swift; .kt/.kts -> kotlin;
+  .scala/.sc -> scala; .php -> php; .dart -> dart; .rb/.rbw -> ruby;
+  .sh/.bash/.zsh/.ksh -> shell; .sql -> sql.
+- C_KEYWORDS, PY_KEYWORDS, RUBY_KEYWORDS, SHELL_KEYWORDS, SQL_KEYWORDS: frozensets; exact
+  membership below (only affects which identifier-like tokens keep their spelling when not
+  --exact-idents; PY list is the standard 35 Python keywords):
+  - PY: False None True and as assert async await break class continue def del elif else
+    except finally for from global if import in is lambda nonlocal not or pass raise return
+    try while with yield.
+  - RUBY: BEGIN END alias and attr_accessor attr_reader attr_writer begin break case catch
+    class def defined? do else elsif end ensure extend false for if in include lambda loop
+    module module_function next nil not or private protected public raise redo require
+    require_relative rescue retry return self super then throw true undef unless until when
+    while yield.
+  - SHELL: break case continue coproc do done elif else esac exit export fi for function if
+    in local readonly return select set shift source then time trap typeset unset until while.
+  - SQL: add all alter and any as asc autoincrement begin between by case cast check column
+    commit constraint create cross current_date current_time database default delete desc
+    distinct drop else end escape except exists foreign from full group having if in index
+    inner insert intersect into is join key left like limit natural not null offset on or
+    order outer primary procedure references rollback right select set table then to
+    transaction trigger union unique update values view when where with.
+  - C (union of C, C++, ObjC, Java, Go, Rust, C#, Swift, Kotlin, Scala, Dart, PHP, JS/TS
+    keywords plus extras): abstract alias alignas alignof and as asm assert async auto await
+    base block bool boolean break byte case catch chan char char16_t char32_t class
+    classpascal columnstore concept const const_cast consteval constexpr constinit continue
+    crate debugger decltype declare deducing default defer defined delegate delete deleteJava
+    dialect discard do done double dyn dynamic_cast echo elif else elseif enddeclare endfor
+    endforeach endif endswitch endwhile enum error event exception exit explicit export
+    extends extern extension fallthrough false final finally float fn for foreach forSome
+    friend func function funcGlobal get goto guard if implements implicit import impure in
+    include include_once init inline inout instanceof int interface internal is isset
+    lateinit let lock long loop macro map match mixin mod module move mut mutable namespace
+    native new nil noexcept not null nullptr object operator or override package params
+    partial pass print private property protected ptr public pure raise readonly record ref
+    register reinterpret_cast repeat require require_once restricted return sealed select set
+    signed sizeof static static_assert static_cast storage strictfp struct super switch
+    synchronized template this thread_local throw throws trait transient true try typedef
+    typeid typename typeof typescript union unless unsafe unsigned use using var vararg
+    virtual void volatile when where while with yield.
+- Regexes: OPS_RE = alternation of escaped _OPS (">>>=", "<<=", ">>=", "**=", "//=", "&&=",
+  "||=", "??=", "...", "..=", "..<", "===", "!==", ">>>", "**", "::", "->", "=>", "<-", ":=",
+  "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "??", "?.", "?:", "&^=", "&^",
+  ";;", sorted longest-first) + "|."; PY_OPS_RE = same over the full Python operator/
+  punctuation set (**= //== >>= <<= += -= *= /= %= &= |= ^= @= ... := -> ** // << >> <= >= ==
+  != @ + - * / % < > = & | ^ ~ ( ) [ ] { } , : ; . !) + "|[^\n]";
+  PY_NUM_RE = r"\d[\w.]*|\.\d[\w.]*"; PY_IDENT_RE = r"[^\W\d]\w*" (re.UNICODE);
+  NUM_RE = r"\d[\w.]*"; CHAR_RE = r"'([^'\\\n]|\\.)'";
+  HEREDOC_RE = r"<<(-|\~)?(['\"]?)([A-Za-z_]\w*)\2";
+  _GENERIC_TOKEN_RE = r"[^\W\d]\w*|\d[\w.]*|[^\s]" (re.UNICODE).
+- _REGEX_OK_OPS = {")", "]", "}", "++", "--"}; _PY_PREFIXES = {"r", "b", "u", "f", "rb",
+  "br", "fr", "rf"}; _REGION_CTX = 3; _REGION_MAX_LINES = 400; _HTML_LINE_BUDGET = 100000.
 
-"""
+PUBLIC INTERFACE
+- class MoseError(Exception): user-facing error (bad input, download failure, ...).
+- @dataclass(frozen=True) LangConf: keywords: frozenset; line_comments: tuple = ("//",);
+  block_comment: bool = True; nested_block: bool = False; backtick_string: bool = False;
+  js_regex: bool = False; ident_extra: str = ""; ident_suffix: str = ""; heredoc: bool =
+  False; heredoc_lower: bool = False; ruby_symbols: bool = False; ruby_beginend: bool =
+  False.
+- LANGS: dict[str, LangConf | None]: c/cpp/objc/java/csharp/swift/kotlin/scala/dart ->
+  C_KEYWORDS defaults; go adds backtick_string; rust adds nested_block; javascript adds
+  backtick_string, js_regex, ident_extra="$"; typescript adds backtick_string, js_regex,
+  ident_extra="$"; php adds line_comments=("//", "#") and ident_extra="$"; sql uses
+  SQL_KEYWORDS with line_comments=("--",); ruby uses RUBY_KEYWORDS, line_comments=("#",),
+  block_comment=False, ident_suffix="?!", heredoc=True, ruby_symbols=True,
+  ruby_beginend=True; shell uses SHELL_KEYWORDS, line_comments=("#",), block_comment=False,
+  ident_extra="$", heredoc=True, heredoc_lower=True, backtick_string=True; python and
+  generic map to None (special lexers).
+- class TokenTable: __slots__ ("_ids",); get(text: str) -> int interns strings to dense
+  ints (insertion order); __len__ -> count.
+- @dataclass SourceFile: path: str; lang: str; lines: list; ids: list; tok_lines: list;
+  fps: dict = field(default_factory=dict); @property ntok -> len(ids).
+- @dataclass Corpus: label: str; kind: str = "dir"; files: list = field(default_factory=list);
+  skipped: list = field(default_factory=list); total_tokens() -> sum of member ntok.
+- @dataclass RemoteSpec: provider: str; project: str; ref: str; subdir: str;
+  single_file: str; label: str.
+- @dataclass PairMatch: file_a: SourceFile; file_b: SourceFile; runs: list; matched_a: int;
+  matched_b: int; sim_a: float; sim_b: float; total_grams: int.
+- Lexer API (all return list[tuple[str, int]] of (token, 1-based line)): lex_c_like(src,
+  conf, exact); lex_python(src, exact); lex_generic(src, exact); lex_source(src, lang,
+  exact) dispatches python/generic/LANGS (unknown lang -> MoseError f"unknown language:
+  {lang!r}"). Token normalization: non-keyword identifiers -> "ID", numbers -> "NUM",
+  double-quoted/backtick strings -> "STR", char literals -> "CHR", ruby symbols -> "SYM",
+  keywords and operators keep literal text; with exact=True identifiers/numbers keep their
+  spelling. lex_python additionally emits INDENT/DEDENT/NEWLINE pseudo-tokens.
+- Fingerprinting API: gram_hashes(ids: list, k: int) -> list[int] rolling Rabin-Karp hash
+  mod MERSENNE base HASH_BASE (Bk = pow(B, k-1, P); h = (h*B + x) % P; slide h = ((h -
+  ids[j-k]*Bk) * B + ids[j]) % P); [] when len(ids) < k. winnow(hashes, w) -> dict
+  {gram_position: hash}: rightmost minimum of each window of w hashes via monotonic deque;
+  n == 0 -> {}; n < w -> single rightmost-min entry; always ensure position n-1 is selected.
+  fingerprint_file(f, k, w) -> full hash list (needed for --base); sets f.fps = winnow(...)
+  or {} when f.ntok < k.
+- Corpus loading: load_corpus(spec: str, opts, table, tmpdirs) -> Corpus (URL -> load_remote,
+  dir -> scan_dir with error 'no source files found under "{spec}" (try --language or
+  --include, or check --exclude patterns)' when empty, file -> language detection else error
+  'unrecognized source file "{spec}"; use -l LANG or --include', else error 'path not found:
+  "{spec}"'; single file with too few tokens -> 'file "{spec}" has too few tokens to
+  compare'). scan_dir(corpus, root, subdir, opts, table). file_language(name, opts) ->
+  opts.language, else EXT_LANG[suffix], else "generic" when any --include glob matches, else
+  None.
+- Remote API: looks_like_url(spec) -> regex ^(https?://|git\+?ssh://|git://|ssh://git@|git@)
+  IGNORECASE; parse_remote(url: str) -> RemoteSpec; load_remote(spec_str, opts, table,
+  tmpdirs) -> Corpus.
+- Comparison API: build_inverted(corpus) -> {hash: [(file_index, gram_position), ...]};
+  chain_runs(pairs, k, gap) -> [(a0, a1, b0, b1)] runs; compare_corpora(corpA, corpB,
+  identical, base_hashes, opts) -> sorted list[PairMatch].
+- Reporting API: print_report(matches, corpA, corpB, base_corpus, opts, pairs_compared) to
+  stdout; match_to_dict(pm) -> JSON-ready dict; write_json(path, matches, corpA, corpB,
+  base_corpus, opts, pairs_compared); write_html(path, matches, corpA, corpB, base_corpus,
+  opts, pairs_compared).
+- CLI: build_argparser() -> ArgumentParser; main(argv: list[str] | None = None) -> int;
+  __main__ guard: raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- lex_c_like: single-pass scanner over src with index i, running line counter, bol flag and
+  last token kind/raw (for JS regex disambiguation). Handles: whitespace; newline (then skip
+  pending heredoc bodies); ruby =begin/=end block at BOL (line-wise scan to a line starting
+  "=end", consumed through it); line comments per conf.line_comments (skip to next "\n");
+  /* */ block comments with optional nesting (rust); heredocs: on "<<" (not "<<=") matching
+  HEREDOC_RE, treated as heredoc when dash/quoted marker, conf.heredoc_lower, or terminator
+  starts uppercase; emit ("STR", line), queue terminator regex ^[ \t]*term[ \t\r]*$
+  (MULTILINE; anchored unindented form without dash/quote), skip bodies at each following
+  EOL (unterminated -> jump to EOF); double-quoted strings with backslash escapes (escaped
+  newline bumps line; unterminated ends at newline); char literals via CHAR_RE else "'" op;
+  backtick strings (conf.backtick_string); ruby ":symbol" (conf.ruby_symbols); JS regex
+  literals (conf.js_regex, only when last kind is "" or "kw", or op not in _REGEX_OK_OPS;
+  scan to unescaped "/" outside a [...] class on the same line, then consume [a-z]* flags;
+  emit STR); numbers via NUM_RE; identifiers via cached per-conf regex (start [^\W\d] or
+  ident_extra char, continue [\w{extra}]*, optional single ident_suffix char); operators via
+  OPS_RE longest-match (fallback any single char).
+- lex_python: indentation stack [0] (tabs advance to next multiple of 8); at BOL with
+  bracket depth 0: measure column, emit INDENT when deeper, DEDENT(s) when shallower, skip
+  blank/comment-only lines; NEWLINE token emitted at each logical-line end (line - 1);
+  bracket depth tracked over ()[]{}; backslash-newline continuations; "#" comments; strings
+  via _scan_py_string(src, i) -> (end_index, newline_count) handling prefixes from
+  _PY_PREFIXES (case-insensitive check of the identifier immediately before a quote), triple
+  quotes and escapes; identifiers (keyword or exact keeps text); numbers via PY_NUM_RE
+  (also ".5" forms); operators via PY_OPS_RE; final NEWLINE if pending + trailing DEDENTs.
+- lex_generic: finditer of _GENERIC_TOKEN_RE; digit-leading -> NUM/text, identifier chars ->
+  ID/text, else single punctuation char; line numbers via newline counting.
+- Scanning (scan_dir): os.walk(base, followlinks=False); prune dirnames not sorted-kept:
+  drop SKIP_DIRS, names starting with ".", dirs whose path relative to base is excluded;
+  filenames sorted, lowercase name in SKIP_FILE_NAMES dropped; per file check _is_excluded
+  (fnmatch on the "/"-normalized relative path, its basename, or any single path component),
+  then file_language. _add_disk_file: size > opts.max_file_kb * 1024 -> skip "too large";
+  OSError -> "unreadable"; binary sniff -> "binary"; else decode "utf-8-sig" with
+  errors="replace". _looks_binary: first SNIFF_BYTES contain b"\x00", or control bytes
+  (b < 32, excluding \t \n \f \r \x1b) make up more than 5% (ctrl * 20 > len). _note_skip
+  caps corpus.skipped at 500 entries. _add_text_file: lexer exceptions (not MoseError) ->
+  skip "lex error: {e}"; fewer tokens than opts.k -> skip "too few tokens"; else append
+  SourceFile with ids from the shared TokenTable and per-token line numbers.
+- URL handling: _normalize_git_url rewrites git@host:path, ssh://git@host/path and
+  git://host/path to https://host/path (optional trailing ".git" dropped in the scp form).
+  parse_remote: urlsplit; scheme must be http/https with netloc (else MoseError
+  "unsupported URL: {url}"); host lowercased, userinfo/port stripped, "www." prefix removed;
+  URL fragment (unquoted) overrides the ref. github.com (also codeload.github.com and
+  raw.githubusercontent.com): ^([^/]+)/([^/]+?)(?:\.git)?(?:/(tree|blob|commits?)/([^/]+)
+  ((?:/.*)?))?$ -> owner/repo with tree -> subdir, blob -> single_file; label
+  "github.com/{project}" + "@{ref}". gitlab.com: ^(.+)/-/((?:tree|blob)/)([^/]+)((?:/.*)?)$
+  or bare project path. bitbucket.org: ^([^/]+)/([^/]+?)(?:\.git)?(?:/src/([^/]+)((?:/.*)?))?$
+  (subdir from rest). Other hosts: when the path ends in .zip/.tar/.tgz (optional ?/#suffix)
+  or .tar.gz/.tar.bz2/.tar.xz -> RemoteSpec("archive", url, ..., label = Path(path).name or
+  host); else MoseError "unsupported repository host {host!r}; supported: github.com,
+  gitlab.com, bitbucket.org, or a direct .zip/.tar archive URL".
+- Remote fetch: single-file specs (github/gitlab blob) download via _raw_file_url
+  (https://raw.githubusercontent.com/{project}/{ref or HEAD}/{file};
+  https://gitlab.com/{project}/-/raw/{ref or HEAD}/{file}; other providers ->
+  MoseError "raw file not supported for {provider}") with _download_bytes (cap 8 MiB
+  default; oversize -> "remote file too large: {url}"), decode utf-8-sig/replace, language =
+  opts.language or EXT_LANG or "generic", corpus kind "git"; error "remote file {label} has
+  too few tokens to compare" when skipped. Repos: refs = [ref] if given; github defaults to
+  "HEAD"; gitlab/bitbucket query their public APIs (_fetch_json, 15 s timeout, UA header,
+  Accept: application/json; gitlab https://gitlab.com/api/v4/projects/{urlencoded project}
+  -> default_branch; bitbucket https://api.bitbucket.org/2.0/repositories/{project} ->
+  mainbranch.name; any exception -> None) and fall back to ["main", "master"]. Workdir =
+  tempfile.mkdtemp(prefix="mose-"), appended to tmpdirs for cleanup. Try each ref:
+  _download(_archive_url(spec), workdir/"archive") streaming 64 KiB chunks (urlopen timeout
+  60, UA header); github -> https://codeload.github.com/{project}/zip/{ref or HEAD};
+  gitlab -> https://gitlab.com/{project}/-/archive/{ref}/{name}-{ref}.zip; bitbucket ->
+  https://bitbucket.org/{project}/get/{ref}.zip. Progress to stderr unless quiet:
+  "downloading {url} ..." then "ok, got {size}" (_fmt_bytes: "%.1f MB" >= 1 MiB, "%.1f KB"
+  >= 1 KiB, else "%d B"). Failures raise MoseError "HTTP {code} while fetching {url}" /
+  "cannot fetch {url} ({reason})" / "cannot fetch {url} ({e})"; download cap 400 MiB ->
+  "download larger than %d MB: %s". Extraction (tarball when the clean URL ends with
+  .tar/.tgz/.gz/.bz2/.xz without ".zip", else zip): skip directories, "__MACOSX" entries,
+  basenames starting "._" or equal to ".DS_Store", zip symlinks (unix mode bits 0o120000),
+  absolute paths and ".." components; cumulative uncompressed size capped at
+  MAX_ARCHIVE_BYTES ("archive too large when decompressed"); extraction errors ->
+  MoseError "cannot extract archive from {url} ({e})". _strip_root: single non-__MACOSX
+  entry that is a dir becomes the root. If subdir names a file -> single-file corpus;
+  else it must be a dir (MoseError 'subdirectory "{subdir}" not found in {label}');
+  then scan_dir; empty -> MoseError "no source files found in {label} (try --language or
+  --include)".
+- Comparison: compare_corpora builds inverted indices for both corpora (shared when
+  identical); iterates hashes of the smaller index; a hash joins files only when present on
+  both sides, not in base_hashes, and len(postingA) * len(postingB) <= opts.max_hash_pairs
+  (common-hash flood guard); identical-corpus mode keeps only pairs fa < fb. Per pair,
+  hits are (gram_pos_a, gram_pos_b) tuples; chain_runs(hits, k, merge_gap) sorts them and
+  merges consecutive matches when both sides strictly advance by <= gap tokens (run ends
+  extended to pos + k); matched tokens per side = union length of run intervals clipped to
+  [0, ntok]; sim = 100.0 * matched / ntok (0.0 for empty files); PairMatch kept when
+  max(matched_a, matched_b) >= opts.min_matched_tokens and max(sim_a, sim_b) >=
+  opts.threshold; sorted by (-max matched, -max sim, file_a.path, file_b.path).
+- main() flow: parse + validate; tmpdirs = []; shared TokenTable; optional --base corpus
+  loaded first and its FULL hash lists (fingerprint_file return values) collected into
+  base_hashes; load corpus A; self_mode from --self or _same_corpus(PATH_A, PATH_B) (equal
+  strings, or Path.samefile when both are dirs; prints "note: both paths are the same
+  corpus; using self-comparison" to stderr when triggered); corpus B = A in self mode;
+  fingerprint every file of A (and B when distinct); compare; pairs_compared = C(n, 2)
+  when identical corpus else len(A files) * len(B files); print_report to stdout unless
+  (quiet and (--json or --html)); write_json / write_html when requested; return 0;
+  MoseError -> print "error: {e}" to stderr, return 1; KeyboardInterrupt -> "interrupted",
+  return 130; finally shutil.rmtree each temp dir (ignore_errors=True).
+- Logging setup at import: from loguru import logger; logger.remove(); logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format "<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>").
+
+CONSOLE REPORT (print_report, stdout, exact templates)
+- "%s v%s | winnowing k=%d w=%d | %s" % (TOOL, VERSION, k, w, "identifiers kept" when
+  exact else "identifiers normalized").
+- Per corpus: "%-4s %s | %d file(s) | %d token(s)" (tags "A:", "B:"); base line
+  "base %s | %d file(s) | %d token(s) (excluded from matches)"; when anything was skipped:
+  "(%d file(s) skipped: not-source/binary/too-large/too-small)".
+- "%d pair(s) compared | %d pair(s) matched"; when no matches: "no matching file pairs
+  above the current thresholds.".
+- Table header "  #     A%     B%   tokA  tokB  files", then "-" * 72; rows
+  "%3d %s %s %5d %5d  %s -> %s" (rank, simA, simB via _fmt_pct, matched_a, matched_b,
+  path_a, path_b); _fmt_pct(x) = f"{x:5.1f}" when x >= 99.95 else f"{round(x, 1):5.1f}".
+- Below each row, up to 3 regions: "%41sA %d-%d  |  B %d-%d" (line ranges, 1-based,
+  inclusive) then "%41s(+%d more region(s))"; footer "... %d more matched pair(s) (raise
+  --top to show them)" when truncated, blank line, then "similarity A% = matched tokens /
+  tokens of the A file (same for B).".
+
+JSON REPORT (write_json: open(path, "w", encoding="utf-8"), json.dump(..., indent=2),
+trailing "\n")
+- Keys: tool, version, params{k, w, exact_idents, merge_gap, min_matched_tokens,
+  threshold_percent, base (label or None)}, corpus_a / corpus_b {label, kind, files:
+  [{path, language, tokens}], skipped: [{path, reason}]}, summary{pairs_compared,
+  pairs_matched}, matches: [{file_a, file_b, language_a, language_b, sim_a, sim_b (rounded
+  to 2), matched_tokens_a, matched_tokens_b, matched_fingerprints, regions: [{a_lines:
+  [lo, hi], b_lines: [lo, hi], a_tokens: [a0, a1], b_tokens: [b0, b1], tokens: a1 - a0}]}].
+
+HTML REPORT (write_html: self-contained file, utf-8)
+- Embedded stylesheet (_HTML_CSS: dark header bar, white content cards, tabular numbers,
+  similarity bars, side-by-side ".run" panes with ".pane" code views, line numbers, "hit"
+  highlight and gray "ctx" lines, print break-avoid). Header shows generation timestamp
+  (time.strftime("%Y-%m-%d %H:%M:%S")), k, w, identifier mode, pairs compared/matched.
+- Summary table: one row per shown pair with bar spans width sim% and background
+  hsl(hue, 55%, 45%), hue = (i * 47) % 360 per 1-based rank; anchors link to "#pair{i}".
+- Pair sections: stats line (matched tokens and totals per side, region count, languages),
+  then one ".run" per region: two panes rendering file lines lo..hi with _REGION_CTX = 3
+  context lines around the hit range, hit lines background hsl(hue, 80%, 88%), empty source
+  lines rendered as chr(160) (NBSP), all text html-escaped. Panes stop after
+  _REGION_MAX_LINES lines or when the global _HTML_LINE_BUDGET (100000 rendered lines,
+  shared across the report) is exhausted, emitting "trunc" notices ("... (N more
+  line(s))" / "report truncated here to keep the file small"); unshown pairs get a final
+  "N more matched pair(s) not shown (raise --top)." paragraph.
+
+EDGE CASES & ERROR HANDLING
+- Both paths denoting the same corpus auto-switch to self-comparison (with stderr note);
+  --self with PATH_B is a usage error; missing PATH_B likewise.
+- Files: empty/whitespace, undecodable bytes (utf-8-sig + replace), binary sniff, oversize,
+  unreadable, lexer crash -> recorded in corpus.skipped (max 500) and summarized on stdout.
+- Lexers must tolerate unterminated strings/comments/heredocs (consume to EOF), weird
+  operators (fallback single char), and CRLF/CR line endings.
+- Downloads: HTTP/URL/network errors, oversize archives, and bad archives all become
+  MoseError with the exact messages above; ref fallback tries each candidate ref before
+  failing ("could not download {label} ({last error})").
+- Path traversal in archives (absolute paths, "..") and symlink entries are skipped;
+  __MACOSX / AppleDouble junk skipped.
+- threshold clamped to [0, 100] by validation; top forced >= 1; k and w >= 1.
+- KeyboardInterrupt anywhere -> exit 130 with "interrupted" on stderr.
+
+NON-FUNCTIONAL
+- Determinism: fixed hash constants (MERSENNE, HASH_BASE) and stable sorts make runs and
+  reports reproducible; no wall-clock data in JSON (timestamp only in HTML header).
+- Performance: token interning to dense ints before hashing; inverted index intersected
+  from the smaller side; max-hash-pairs guard against quadratic blowup on ubiquitous
+  hashes; streaming downloads in 64 KiB chunks with hard size caps (1 MiB default per
+  source file, 8 MiB remote single file, 400 MiB archives); HTML output budgets.
+- Portability: pure Python + urllib (no git binary, no network library); forward slashes
+  for all corpus-internal paths (os.sep normalized); Termux-friendly (no /tmp assumptions
+  beyond tempfile defaults).
+- No files are written besides the requested --json/--html outputs and temporary download
+  dirs (created via tempfile.mkdtemp(prefix="mose-"), always removed in a finally block)."""
 
 from __future__ import annotations
 import argparse

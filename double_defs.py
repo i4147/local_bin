@@ -1,20 +1,150 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Detect and optionally fix duplicate definitions in Python files.
+r"""PROMPT: double_defs.py -- a LibCST-based CLI that detects
+duplicate definitions (functions, classes, variables, parameters, imports) within the
+same Python scope and optionally removes the duplicates in place; single-file tool for
+Linux/Termux (shebang '#!/data/data/com.termux/files/usr/bin/env python'), Python
+3.11+, hard dependency on libcst (import libcst as cst; from libcst.metadata import
+PositionProvider).
 
-Scans Python source files for redefined names (variables, functions,
-classes, imports, and parameters) within the same scope and reports
-them.
-With --fix, fixable duplicate definitions are removed in-place.
+PURPOSE & SCOPE
+- Scan files or directory trees for names redefined in the same scope; report each
+  finding with file, line, name, original definition line and kind; with --fix remove
+  fixable duplicates from the source, preserving formatting via CST round-trip.
+- __version__ = "1.0.0" (--version prints "<prog> 1.0.0").
 
-Examples:
-    # Scan current directory (original behavior) python dupefinder.py
-    # Scan a project and auto-fix duplicates python dupefinder.py src/
-    --fix # JSON output, exit non-zero if issues found python
-    dupefinder.py . --json --exit-code # Limit and customize python
-    dupefinder.py . --max-issues 10 --exclude vendor --exclude build
+FUNCTIONAL REQUIREMENTS
+- Exact argparse surface (build_parser, argparse.ArgumentParser with
+  formatter_class=argparse.ArgumentDefaultsHelpFormatter, description "Detect and
+  optionally fix duplicate definitions in Python files."):
+  paths (nargs="*", default ["."], type=Path, metavar PATH, help "File(s) and/or
+  director(ies) to scan (default: current directory)"); -f/--fix (store_true, "Remove
+  duplicate definitions in-place"); -q/--quiet (suppress individual issue lines; print a
+  one-line summary); --json (dest json_output, "Emit machine-readable JSON (implies
+  --quiet)"); --stats (print a statistics block after normal output); --exclude
+  (action append, default [], metavar NAME, extra directory/file name to exclude,
+  repeatable); --include (default "*.py", metavar GLOB, glob for files when PATH is a
+  directory); --ignore-names (default "", metavar NAMES, comma-separated extra names to
+  ignore in addition to '_'); --color (choices auto|always|never, default auto);
+  --exit-code (return non-zero when issues or errors found; default always 0);
+  --max-issues (int, default 0, metavar N, stop after N issues, 0 = unlimited);
+  --version.
+- Detection semantics: a scope maps name -> (first line, kind). Kinds: "function",
+  "class", "variable", "parameter", "import". Redefinition in the same scope records an
+  Issue. Parameters are recorded per function scope; walrus assignments are reported
+  but never removed; assignments with multiple target names are reported but only
+  fixable when exactly one target name; annotated assignments with a value are fixable.
+- Decorator exemption: functions decorated with @overload, @x.setter or @x.deleter
+  (Name "overload" or Attribute whose attr is overload/setter/deleter) are not recorded
+  and never treated as duplicates.
+- Branch merging: if/elif/else and try/except/else bodies are visited as sibling
+  branches -- each branch starts from a copy of the outer scope and first-seen names are
+  merged back with setdefault, so mutually-exclusive redefinitions are not flagged.
+  Inside branches nothing is fixable. A try's finalbody is visited in the outer
+  (unconditional) scope. visit_If visits its test in the outer scope first and returns
+  False after manual child traversal.
+- Imports: for "import a.b as c" the recorded name is the asname if present else the
+  first dotted component of evaluated_name; for "from m import x as y" the asname if
+  present else evaluated_name. Duplicate aliases are dropped individually; when some
+  but not all aliases are removed, rebuild names and reset the trailing comma via
+  cst.MaybeSentinel.DEFAULT; when all are removed, remove the whole statement.
+  ImportStar is passed through untouched.
+- Fix behaviour: leave_* hooks return cst.RemoveFromParent() for fixable duplicates;
+  function/class duplicates are skipped entirely (visit returns False) so their bodies
+  are not scanned; a removal stack tracks duplicates per FunctionDef/ClassDef.
+- Output (text): per issue "{file}:{line}: '{name}' redefined (originally defined as
+  {kind} on line {orig_line})" plus " [FIXED]" when fixed. With color, the "'{name}'
+  redefined" fragment is wrapped in green (\033[32m) when fixed else yellow
+  (\033[33m), reset \033[0m. File errors print "{file}:0: [ERROR] {error}" (always,
+  even in quiet mode). No issues and no errors prints "No duplicate definitions
+  found."; quiet mode with findings prints one line built from "; ".join of
+  "{n} issue(s) in {f} file(s)", "{n} fixed" (when > 0), "{n} error(s)" (when > 0),
+  terminated with ".".
+- --stats block: a blank line, "Statistics:", then "  Files scanned:       {n}",
+  "  Files with issues:   {n}", "  Files with errors:   {n}",
+  "  Total issues:        {n}", "  Total fixed:         {n}", and
+  "  (Stopped early at {N} issues)" when the cap hit.
+- --json output: json.dumps(payload, indent=2) with payload = {"summary": {files_
+  scanned, files_with_issues, files_with_errors, total_issues, total_fixed,
+  max_issues_hit}, "files": [report.to_dict(), ...]}.
+- Exit codes: 0 normally regardless of findings; with --exit-code return 2 when any
+  file had errors, 1 when issues found; 2 immediately when a path does not exist
+  ("Error: path does not exist: {path}" on stderr).
 
-"""
+PUBLIC INTERFACE
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]
+  (Iterator from collections.abc under TYPE_CHECKING): os.scandir-based drop-in for
+  Path.glob/Path.rglob with the same pattern semantics -- *, ?, [...] and whole-component
+  ** wildcards; dotfiles are matched; ** does not descend into symlinked directories;
+  patterns are matched against entry names via re.compile(fnmatch.translate(part)).
+  Non-relative patterns (leading "/") raise NotImplementedError("Non-relative patterns
+  are unsupported"); empty pattern with recursive=False raises ValueError
+  f"Unacceptable pattern: {pattern!r}"; "**" is only valid as an entire component.
+  recursive=True prepends a "**" component (rglob semantics); a trailing "/" appends an
+  empty component so only directories match. OSError while listing is silently skipped.
+- DEFAULT_EXCLUDES: frozenset[str] = {".venv", "venv", "pycache", "__pycache__",
+  ".git", "node_modules", ".tox", ".nox", ".mypy_cache", ".pytest_cache",
+  ".ruff_cache", "build", "dist", ".eggs"}.
+- @dataclass Issue(file: Path, line: int, name: str, orig_line: int, kind: str,
+  fixed: bool) with format_text(self, color: bool = False) -> str and to_dict(self)
+  -> dict with keys file (str), line, name, original_line, original_kind, fixed.
+- @dataclass FileReport(file: Path, issues: list[Issue] = field(default_factory=list),
+  error: str | None = None) with format_lines(self, color: bool = False) -> list[str]
+  (error line when error is set, else per-issue lines) and to_dict(self) -> dict with
+  keys file, error, issues.
+- class RedefinitionTransformer(cst.CSTTransformer) with METADATA_DEPENDENCIES =
+  (PositionProvider,) and exact methods: __init__(self, filepath: Path, fix: bool =
+  False, ignore_names: frozenset[str] = frozenset()) -> None (always adds "_" to the
+  ignore set; state: scopes list of dict[str, tuple[int, str]] starting [{}], issues
+  list, _in_branch flag, _removal_stack list[bool]); @property current_scope;
+  _get_line(node) -> int via PositionProvider metadata start line; _record(name,
+  lineno, kind, fixable) -> bool (returns True when this definition is a fixable
+  duplicate to remove); _extract_target_names(target) -> list[str] recursing through
+  Name plus Tuple/List of Element/StarredElement; _is_ignored_decorator(dec) -> bool;
+  _extract_params(params) -> list[cst.Param] (posonly + params + kwonly + star_arg +
+  star_kwarg when Param instances); visit_FunctionDef / leave_FunctionDef /
+  visit_ClassDef / leave_ClassDef / leave_Assign / leave_AnnAssign / leave_NamedExpr /
+  leave_Import / leave_ImportFrom / visit_If / visit_Try with the semantics above.
+- process_file(filepath: Path, fix: bool = False, ignore_names: frozenset[str] =
+  frozenset()) -> FileReport: read utf-8 text, cst.parse_module; any exception sets
+  error "Could not parse file ({exc})"; visit via cst.MetadataWrapper; when fix and any
+  issue is fixed, write new_tree.code back with write_text(encoding="utf-8"), setting
+  error "Could not write file ({exc})" on OSError.
+- iter_python_files(target: Path, excludes: frozenset[str], include: str) ->
+  Iterable[Path]: a file target yields itself; otherwise yield
+  sorted(_scandir_glob(target, include, recursive=True)) skipping paths with any part
+  in excludes.
+- build_parser() -> argparse.ArgumentParser as specified above.
+- _use_color(choice: str) -> bool: "always" True, "never" False, auto via
+  sys.stdout.isatty().
+- main(argv: list[str] | None = None) -> int: full CLI orchestration described above.
+- Guard "if __name__ == '__main__': sys.exit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Must use LibCST (not ast) so fixes preserve formatting; positions come from
+  PositionProvider metadata.
+- Scope tracking is a stack of dicts pushed on non-duplicate FunctionDef/ClassDef and
+  popped on leave; conditional constructs copy-merge branch scopes as described.
+- Discovery walks with _scandir_glob and filters by path parts against the exclude set;
+  iteration order is sorted for deterministic output.
+- max-issues stops the scan early (inner file loop then outer path loop) and sets
+  max_issues_hit.
+- Third-party: libcst only; everything else stdlib (argparse, dataclasses, fnmatch
+  translate, json, os, pathlib, re, sys, typing).
+
+EDGE CASES & ERROR HANDLING
+- Unparseable files produce a FileReport with error, counted as files_with_errors, and
+  are always reported even under --quiet/--json.
+- "_" plus --ignore-names entries are never reported.
+- Duplicate function/class definitions are removed wholesale including their bodies.
+- Multi-target assignments (e.g. a, b = ...) are never auto-fixed.
+- Walrus (NamedExpr) duplicates are reported only.
+- Non-existent scan path aborts with exit 2 before any scanning.
+
+NON-FUNCTIONAL
+- Deterministic: sorted discovery, stable report ordering; output identical across runs.
+- Fixes are in-place writes of the round-tripped CST code, only when at least one issue
+  in that file was actually fixed.
+- Default exit code 0 even with findings (opt-in --exit-code for CI use)."""
 
 from __future__ import annotations
 import argparse

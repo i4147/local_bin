@@ -1,13 +1,186 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Compare behavior-relevant configuration between machine snapshots.
+"""PROMPT: config-diff.py - compare machine config snapshots.
 
-Standard-library only.
-Shell rc files are inspected, never executed.
-Snapshot files contain redacted values; review them before sharing.
+PURPOSE & SCOPE
+- Implement a single-file, standard-library-only Python 3.11+ CLI named config-diff (shebang
+  '#!/data/data/com.termux/files/usr/bin/env python', 'from __future__ import annotations')
+  that captures redacted, behavior-relevant configuration snapshots of a machine and
+  compares two snapshots, reporting differences with severity and effect annotations.
+- Safety invariants: shell rc files are inspected, never executed; SSH private-key contents
+  are never read (only name, presence and mode); snapshot values are redacted before
+  storage - review snapshots before sharing.
+- Stdlib only: argparse, configparser, datetime (datetime, timezone), fnmatch.translate,
+  json, os, pathlib.Path, re, shlex, socket, sys, typing (TYPE_CHECKING, Any);
+  collections.abc.Iterator under TYPE_CHECKING; lazily imported: tomllib, subprocess.
 
-"""
+CONSTANTS
+- SNAPSHOT_VERSION: int = 1; EFFECTS_VERSION: str = 'v1'; MAX_REPORT_LINES: int = 30;
+  MAX_GIT_INCLUDE_DEPTH: int = 10 (declared limit for git include chains).
+- SECRET_KEY_RE: case-insensitive regex matching keys containing password, passwd, token,
+  secret, api[_-]?key, private[_-]?key, credential, authorization or access[_-]?key.
+  SECRET_VALUE_RE: case-insensitive regex matching URLs with embedded credentials
+  (scheme://user:password@) or GitHub tokens (gh[pousr]_/github_pat_ with 12+ word chars)
+  or AWS key ids (AKIA + 16 [0-9A-Z]).
+- ENV_KEYS: {PYTHONHASHSEED, PYTHONPATH, PYTHONHOME, TZ, LANG, LC_ALL, NO_COLOR,
+  PIP_INDEX_URL, PIP_EXTRA_INDEX_URL, PIP_CONFIG_FILE, HTTP_PROXY, HTTPS_PROXY, ALL_PROXY,
+  NO_PROXY, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_SSH, GIT_SSL_NO_VERIFY}.
+- EFFECTS: curated catalog mapping normalized key -> (severity, effect text). Every entry
+  below is 'behavioral' unless noted: user.signingkey (different signing key; signature
+  checks can fail), commit.gpgsign (signed on one machine but not the other),
+  core.autocrlf (line-ending conversion churn), pull.rebase (rebase vs merge pulls),
+  init.defaultbranch (different initial branch names), core.editor (different editor),
+  index-url (different package index), extra-index-url (different extra index), addopts
+  (different pytest options/plugins/marker validation), pythonhashseed (hash randomization
+  differs), pythonpath (different import paths), tz (different local time), lang and lc_all
+  (different locale/encoding), no_color ('cosmetic', colorized output may be disabled),
+  http_proxy, https_proxy, all_proxy (different proxy), no_proxy (different bypass set),
+  ruff.line-length (different lint/format results), ruff.target-version (different syntax
+  rules), mypy.python_version (checked against a different Python), black.line-length
+  (different formatting), docker.context and docker.currentcontext (different context).
+  Unknown keys are never assigned guessed effects (see effect_for).
+
+PARSERS & HELPERS
+- redact(key, value) -> Any: None stays None; values whose key matches SECRET_KEY_RE or
+  whose text matches SECRET_VALUE_RE become 'SET (redacted)'; otherwise str(value).
+- safe_read(path) -> str: read UTF-8 with errors='replace' and newline='' (CRLF preserved);
+  OSError/UnicodeError give ''.
+- flatten(value, prefix='') -> dict[str, str]: dicts recurse with '{prefix}.{key}' names;
+  lists are json.dumps(ensure_ascii=False, sort_keys=True); scalars str().
+- toml_values(path, selector=None): tomllib over safe_read (decode/OSError errors give
+  {}); an optional selector tuple walks into nested tables (missing -> {}); flatten.
+- ini_values(path): configparser.ConfigParser(interpolation=None, strict=False) with
+  optionxform=str.lower; parse errors give {}; DEFAULT section keys map directly, other
+  sections produce '{section}.{key}' (raw items); values stripped.
+- json_values(path): json.loads; errors or non-dict roots give {}; else flatten.
+- ssh_values(path): line-oriented OpenSSH config parsing with shlex.split(comments=True)
+  (ValueError lines skipped); a 'host' directive switches the current host (joined args,
+  or 'default'); other directives with args store '{host}.{directive lowercased}' = joined
+  args. Nothing is followed or executed.
+- shell_values(path): only simple 'export NAME=value' or 'set -x NAME value' lines (regex,
+  identifier names); symmetric surrounding quotes stripped; values containing '$(' or
+  '${' or a backtick become 'conditional, unknown' (no shell evaluation).
+- environment_file_values(path): KEY=VALUE lines; blank/comment/empty-key lines skipped;
+  values stripped of surrounding quotes; keys must match an identifier regex.
+- project_root(args): Path(args.repo).expanduser().resolve() when --repo given else
+  Path.cwd().resolve(). xdg_config(home): $XDG_CONFIG_HOME or home/'.config'.
+- source(path, label, parser, *, selector=None, active=True) -> dict: {'label', 'exists'
+  (is_file), 'mode' (stat mode & 0o777, else None), 'active', 'values'} where values come
+  from the named parser ('toml', 'ini', 'json', 'ssh', 'shell', 'environment') and every
+  value is passed through redact keyed by its name.
+
+CAPTURE SOURCES (capture_tool_sources(tool, home, repo) -> list of source dicts)
+- git: presence-only entries for /etc/gitconfig (system), ~/.gitconfig and
+  $XDG_CONFIG_HOME/git/config (global), and <repo>/.git/config (repo), plus an
+  'effective (Git include/includeIf resolution)' entry whose values come from
+  git_effective(home, repo): run 'git -C <repo> config --null --list' with HOME and
+  XDG_CONFIG_HOME pinned to the snapshot's home and GIT_CONFIG_NOSYSTEM preserved
+  (timeout 5s, stderr dropped); NUL-separated 'key{newline}value' records are collected
+  lowercased and redacted; any failure or nonzero exit gives {}.
+- uv: $XDG_CONFIG_HOME/uv/uv.toml (user, toml) and pyproject.toml selector ('tool', 'uv')
+  (project). ruff: $XDG_CONFIG_HOME/ruff/ruff.toml and ~/.config/ruff.toml (user) plus
+  pyproject ('tool', 'ruff'). pytest: ~/.pytest.ini and $XDG_CONFIG_HOME/pytest/pytest.ini
+  (user ini), <repo>/pytest.ini and <repo>/tox.ini (project ini), pyproject selector
+  ('tool', 'pytest', 'ini_options'). pip: /etc/pip.conf (system), ~/.pip/pip.conf and
+  $XDG_CONFIG_HOME/pip/pip.conf (user). poetry: $XDG_CONFIG_HOME/pypoetry/config.toml and
+  pyproject ('tool', 'poetry'). mypy: ~/.mypy.ini and ~/mypy.ini (user), <repo>/mypy.ini
+  (project), pyproject ('tool', 'mypy'). black: $XDG_CONFIG_HOME/black/black.toml and
+  pyproject ('tool', 'black'). coverage: ~/.coveragerc and <repo>/.coveragerc (ini) plus
+  pyproject ('tool', 'coverage'). docker: $XDG_CONFIG_HOME/docker/config.json (user) and
+  /etc/docker/daemon.json (system), json. ssh: /etc/ssh/ssh_config and ~/.ssh/config
+  (ssh parser). shell: ~/.bashrc, ~/.zshrc, ~/.config/fish/config.fish (shell parser) and
+  /etc/environment (environment parser). Unknown tools give [].
+- editor: ~/.vimrc and ~/.config/nvim/init.lua as presence sources, plus conservative
+  settings extraction: lines matching optional leading spaces then 'set ' or 'vim.opt.'
+  then an option name ([A-Za-z0-9_.]+) and optionally '= value' store option -> redact(name,
+  value or 'enabled').
+- systemd: one entry 'user enabled units' over ~/.config/systemd/user/default.target.wants:
+  each sorted entry that is a symlink or file records name -> 'enabled'; exists reflects
+  the directory's existence; mode None.
+
+SNAPSHOT (capture(args) -> dict)
+- home = --home (expanduser, resolve) else Path.home(); repo = project_root; tools =
+  comma-split --tool or the full default list [git, uv, pytest, ruff, pip, poetry, mypy,
+  black, coverage, docker, ssh, shell, editor, systemd], normalized (strip, lower).
+- environment: every ENV_KEYS variable present in os.environ (sorted, redacted), then
+  values from the shell tool's 'user' entries filtered to ENV_KEYS and redacted.
+- ssh_keys: files under ~/.ssh matching 'id_*' (sorted glob) that are regular files not
+  ending '.pub' or '.known_hosts', recorded as {'name', 'exists': True, 'mode' & 0o777}.
+- Snapshot dict: {'snapshot_version': 1, 'effects_version': 'v1', 'captured_at':
+  datetime.now(timezone.utc).isoformat(), 'host': socket.gethostname(), 'tools': {name:
+  source list}, 'environment': ..., 'ssh_keys': ...}.
+
+COMPARISON
+- effective_values(sources): later active sources override earlier ones (project sources
+  are ordered last by construction).
+- normalize_key(key): lowercase, '_' -> '-'. effect_for(key): exact EFFECTS hit, then a
+  suffix hit on '.{known}' (e.g. 'user.addopts' matches 'addopts'), else ('behavioral',
+  'Effect unknown; review this configuration difference.').
+- display_value(value): None -> 'absent', else json.dumps(ensure_ascii=False).
+- compare_snapshots(a, b, selected) -> list[str]: for each tool (selected list or sorted
+  union), diff the effective values key by key (sorted union; equal values skipped),
+  emitting (rank, text) pairs: rank 0 for behavioral and 1 for cosmetic severities with
+  '  DIFFERS   {key}    {display a} {chr(0x2192)} {display b}' (chr(0x2192) is a right
+  arrow) followed by rank 2 '            effect: {effect} [{severity}]'; a tool header
+  '(0, tool.upper())' precedes its diffs.
+- Shadowed-config note for tools {ruff, uv, pytest, mypy, black, coverage, poetry}: when a
+  project config exists on either side and a user config exists on exactly one side, emit
+  rank 3 '{TOOL}  IGNORED   user config exists on {A|B} but project config takes
+  precedence' and rank 4 '            effect: none {chr(0x2014)} listed so you don't chase
+  it' (chr(0x2014) is an em dash).
+- environment diffs under a 'SHELL / ENVIRONMENT' header (same DIFFERS format); ssh key
+  diffs under 'SSH KEY PERMISSIONS': per key name (union, equal entries skipped) compare
+  '{mode:04o}' or 'absent' with the fixed effect text 'OpenSSH may reject a private key
+  with unsafe permissions. [behavioral]'.
+- Final ordering: stable sort by (rank, original position); empty result becomes ['No
+  differences found.']; when longer than MAX_REPORT_LINES - 1, keep the first
+  MAX_REPORT_LINES - 2 lines plus '  {chr(0x2026)} {n} more report lines omitted'
+  (chr(0x2026) is an ellipsis); always append 'SUMMARY  {differs} differences, {ignored}
+  benign shadowed config' where differs counts DIFFERS lines and ignored counts IGNORED
+  lines.
+
+CLI SURFACE (main(); prog='config-diff', description 'Compare behavior-relevant machine
+configuration snapshots.' - a literal, not the docstring; subparsers dest='command',
+required=True)
+- capture (-o/--output path, -j/--json flag, -t/--tool comma list, --home directory, -r/--
+  repo directory): build the snapshot; JSON text is json.dumps(indent=2,
+  ensure_ascii=False) + newline. With --output: write the file UTF-8 and print 'Snapshot
+  written to {output}' unless --json is also given; without --output: write the text to
+  stdout. Return 0.
+- compare (snapshot_a and snapshot_b positional nargs='?', -s/--ssh HOST, -T/--tool comma
+  list): snapshot_a is required (parser.error 'compare requires snapshot_a'); the second
+  snapshot comes from --ssh (remote capture) or snapshot_b (parser.error 'provide
+  snapshot_b or --ssh HOST' when neither); selected tools from -T (normalized lowercase);
+  print 'Effects catalog: v1' then the compare_snapshots lines joined by newlines; 0.
+- load_snapshot(path): json.load UTF-8; snapshot_version must equal 1 else ValueError
+  '{path}: unsupported snapshot version'.
+- remote_snapshot(host, tools): host must fully match [A-Za-z0-9_.@:-]+ else ValueError
+  'Invalid SSH host syntax.'; run ['ssh', '--', host, 'config-diff', 'capture', '--json']
+  (plus ['--tool', tools] when given) with capture_output, text, timeout 60; nonzero exit
+  -> RuntimeError 'Remote capture failed. Install config-diff on the host; remote mode
+  does not scrape configuration files.'; stdout must parse as JSON else RuntimeError
+  'Remote config-diff did not return valid JSON.'.
+- Errors (OSError, ValueError, RuntimeError, json.JSONDecodeError) print 'config-diff:
+  error: {exc}' to stderr and return 2. __main__ guard: raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Missing or unreadable config files simply record exists=False with empty values; parse
+  failures give empty values, never crashes.
+- Git config resolution failures (git missing, timeout, bad exit) degrade to empty
+  effective values.
+- SSH keys compare only by name/mode; private key material is never read or stored.
+- Values that look secret are replaced with 'SET (redacted)' before they ever reach a
+  snapshot.
+
+NON-FUNCTIONAL
+- Deterministic capture ordering (sorted keys, sorted tool lists); snapshots are plain
+  JSON with a version field for forward compatibility.
+- No file is ever executed or followed; the only subprocess calls are git config (5s
+  timeout) and ssh for remote capture (60s timeout).
+- _scandir_glob(root, pattern, *, recursive=False): os.scandir-backed drop-in for
+  Path.glob/rglob (fnmatch.translate per component, dotfiles matched, '**' whole-component
+  only, symlinked dirs not descended, absolute patterns raise NotImplementedError, empty
+  non-recursive patterns raise ValueError)."""
 
 from __future__ import annotations
 import argparse

@@ -1,21 +1,284 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-resolve_reqs.py — resolve the full dependency tree for one or more
-packages and emit a lock file (requirements.txt, uv-lock-style TOML,
-JSON, poetry, conda, markdown, or a custom Jinja2 template).
+r"""PROMPT: resolve_reqs.py, a Python CLI that resolves
+the full dependency tree of package specs by delegating to pip/uv/pip-tools
+dry runs and emits lock files (requirements.txt, JSON, uv-style TOML, poetry,
+conda, markdown, or a custom Jinja2 template) with drift check, diff, hash
+verification, audit and license-policy gates.
 
-Usage:
-    python resolve_reqs.py libretranslate python resolve_reqs.py
-    libretranslate[test] --format uv --with-hashes all python
-    resolve_reqs.py -f pkgs.txt -o reqs.txt --audit --check python
-    resolve_reqs.py flask --diff requirements.old.txt python
-    resolve_reqs.py flask --explain werkzeug python resolve_reqs.py
-    flask --backend uv --python-version 3.11 Exit codes: 0 success 1
-    resolution error 2 argument error 3 drift detected (--check) 4
-    vulnerability / license violation
+PURPOSE & SCOPE
+- Single-file executable utility for Linux/Termux; shebang line
+  '#!/data/data/com.termux/files/usr/bin/env python'; Python 3.11+.
+- Resolution is delegated to external resolver processes; parsing, filtering,
+  formatting, verification and CI gating happen in-process.
+- Diagnostics go to stderr; results go to stdout or --output.
 
-"""
+CLI SURFACE (argparse, ArgumentDefaultsHelpFormatter, description
+"Resolve package dependency trees into a lock file.")
+- --version prints "resolve_reqs.py 2.0" (action="version").
+- Positional: package (nargs="?").
+- Inputs: -f/--file FILE (one spec per line); -o/--output (default
+  "requirements.txt"); --config PYPROJECT (read deps from pyproject.toml).
+- Output: --format {requirements,json,toml,uv,poetry,conda,markdown}
+  (default "requirements"); --template FILE (Jinja2); --lock;
+  --with-hashes {none,all,top,both} (default "none"); --no-pin; --group
+  SUFFIX; --separate-dev (write <out> and <out>-dev); --top-level-only;
+  --transitive-only; --url (emit 'name @ url'); --show-licenses;
+  --show-size; --markers; --no-header; --json-out PATH ('-' = stdout).
+- Resolver: --backend {pip,uv,pip-tools} (default "pip"); --index-url;
+  --extra-index-url (repeatable); --pre; --constraint (repeatable);
+  --platform {win,linux,macos}; --python-version; --min-python; --abi;
+  --no-deps; --upgrade; --upgrade-package (repeatable); --resolve-from;
+  --incremental; --frozen; --offline; --cache-dir; --timeout INT;
+  --retries INT; --env-file (KEY=VALUE lines for pip backend).
+- Selection: --extras (comma list merged into positional pkg); --include
+  (repeatable fnmatch); --exclude (repeatable fnmatch); --skip-optional.
+- Operations: --check (CI drift detection); --diff OLD_FILE; --audit;
+  --vulnerable-exit; --license-check {allow,deny}; --license-list
+  (default ""); --strict; --verify (hashes vs PyPI); --explain PKG;
+  --why-not PKG==VER; --conflicts; --emit-marker-table.
+- UX: -y/--yes; --backup; --stdout; --progress; --print-pip-command;
+  --no-color; -v/--verbose; -q/--quiet.
+- Accepted but inert (must stay parsed, no effect): --lock, --abi, --strict,
+  --progress, --no-color; --markers is forwarded to the requirements
+  formatter but ignored there.
+
+FUNCTIONAL REQUIREMENTS
+- Exit codes: 0 EXIT_OK; 1 EXIT_RESOLVE (resolver failure); 2 EXIT_ARG
+  (argument/input error); 3 EXIT_DRIFT (--check mismatch); 4 EXIT_VULN
+  (hash/license violation, or --vulnerable-exit after failed audit).
+- main(argv: Sequence[str] | None = None) -> int; __main__ guard raises
+  SystemExit(main()). Flow in order:
+  1. --incremental with no --resolve-from and an existing --output implies
+     --resolve-from <output>; any --resolve-from value is appended to the
+     --constraint list.
+  2. --conflicts eprints a note that pip dry-run reports do not expose
+     resolver conflicts; --emit-marker-table eprints a note that it is only
+     meaningful with --backend uv. Both are otherwise no-ops.
+  3. --frozen: if --output does not exist, eprint "--frozen requires an
+     existing <path>" and return 2; else rebuild a ResolveResult from the
+     lock file, re-render, write, return 0.
+  4. Collect specs (positional + -f file + --config); empty -> eprint
+     "provide a package, -f FILE, or --config pyproject.toml", return 2.
+  5. Resolve; --explain PKG and --why-not PKG==VER print their report to
+     stdout and return 0 (short-circuit before writing).
+  6. Render text. --diff OLD_FILE: missing file -> eprint "--diff file not
+     found: <path>", return 2; else print diff_locks(old,
+     {p.key: p.version}) and return 0.
+  7. --check: --output missing -> eprint "<out> does not exist (drift)",
+     return 3; existing content != rendered text -> eprint "drift detected
+     in <out>", return 3; else eprint "<out> up to date", return 0.
+     Comparison is byte-for-byte on the full rendered text (timestamp header
+     included).
+  8. --verify then --license-check; a nonzero rc from either returns
+     immediately.
+  9. Output path: --group inserts "-<group>" before the suffix. With
+     --separate-dev, render and write <out> for requested packages and
+     <out>-dev for the rest (two independent renders); otherwise one write.
+ 10. --audit runs pip-audit on the final output path after writing; nonzero
+     rc -> eprint "pip-audit exit code <rc>"; return 4 only when
+     --vulnerable-exit is set.
+ 11. --json-out: payload {"resolved": <len(packages)>, "specs": [...],
+     "backend": <b>, "output": "<final path>"}; "-" prints compact
+     json.dumps to stdout, otherwise atomic write of json.dumps(indent=2).
+- Spec collection: positional package merged with --extras as "pkg[a,b]"
+  only when the name contains no "["; -f file must exist (else
+  SystemExit(EXIT_ARG)); --config feeds project.dependencies plus every
+  optional-dependencies group.
+
+PUBLIC INTERFACE
+- Constants: EXIT_OK=0, EXIT_RESOLVE=1, EXIT_ARG=2, EXIT_DRIFT=3,
+  EXIT_VULN=4, USER_AGENT="resolve_reqs.py/2.0 (+https://pypi.org/)".
+- @dataclass Package: name: str, version: str, url: str = "", hashes:
+  dict[str, str] = field(default_factory=dict), requires_dist: list[str] =
+  field(default_factory=list), requires_python: str = "", license: str =
+  "", summary: str = "", requested: bool = False, is_yanked: bool = False,
+  direct: bool = False; property key -> canonical(name); property sha256 ->
+  hashes.get("sha256").
+- @dataclass ResolveResult: packages: list[Package], specs: list[str],
+  python_version: str, platform: str, backend: str.
+- canonical(name: str) -> str: packaging canonicalize_name when available,
+  else re.sub(r"[-_.]+", "-", name).lower().
+- dep_name(req_str: str) -> str | None: canonical name of a PEP 508
+  requirement; via packaging Requirement, else first token of
+  re.split(r"[\s\[<>=!~;()]", req_str, 1).
+- eprint(*a, **kw) -> None: print() with file defaulting to sys.stderr.
+- parse_pip_report(data: dict[str, Any]) -> list[Package]: iterate
+  data["install"] (default []); skip items lacking metadata.name or
+  metadata.version; url = download_info.url; hashes from
+  download_info.archive_info.hashes dict, or archive_info.hash string
+  "alg=val" split on first "="; requires_dist/requires_python/license/
+  summary coerced from metadata; requested/is_yanked/direct from item keys
+  "requested"/"is_yanked"/"is_direct" (bool()).
+- parse_specs_file(path: Path) -> list[str]: lines with "#" comments cut,
+  blanks dropped.
+- parse_requirement_lines(text: str) -> list[str]: drop blank lines and
+  lines starting with "#" or "-"; cut trailing " #" comments.
+- _run(cmd: list[str], env: dict[str, str] | None = None, verbose: bool =
+  False) -> subprocess.CompletedProcess[str]: subprocess.run with
+  capture_output=True, text=True; verbose eprints "[cmd] <joined cmd>".
+- _extract_json(out: str) -> str: stripped out when it starts with "{",
+  else substring from the first "{"; no "{" -> SystemExit("no JSON report
+  found in output:\n<out>").
+- resolve_via_pip(specs, *, pre=False, constraints=(), index_url=None,
+  extra_index_urls=(), extra_env=None, timeout=None, retries=None,
+  cache_dir=None, offline=False, no_deps=False, upgrade=False,
+  upgrade_package=(), verbose=False) -> dict[str, Any]: builds
+  [sys.executable, -m, pip, install, --dry-run, --ignore-installed,
+  --quiet, --disable-pip-version-check, --report, -] plus --pre, --no-deps,
+  --upgrade, per-package "--upgrade <pkg>", "-c <file>" per constraint,
+  --index-url, --extra-index-url per url, --timeout/--retries/--cache-dir
+  when set, then specs; env = os.environ.copy() with PIP_NO_INDEX="1" when
+  offline, then extra_env merged; nonzero rc -> eprint stderr +
+  SystemExit(EXIT_RESOLVE); return json.loads(_extract_json(stdout)).
+- resolve_via_uv(specs, *, pre=False, constraints=(), index_url=None,
+  extra_index_urls=(), python_version=None, platform=None, upgrade=False,
+  verbose=False) -> dict[str, Any]: shutil.which("uv") required (else
+  SystemExit("backend 'uv' requested but 'uv' is not on PATH")); command
+  [uv, pip, install, --dry-run, --ignore-installed, --quiet, --report, -]
+  plus --prerelease=allow when pre, --constraint per file, --index-url,
+  --extra-index-url, --python-version, --python-platform, --upgrade; same
+  failure and JSON handling.
+- resolve_via_pip_tools(specs, *, python_version=None, upgrade=False,
+  verbose=False) -> list[Package]: shutil.which("pip-compile") required
+  (else SystemExit("backend 'pip-tools' requested but 'pip-compile' is not
+  on PATH")); write specs to a NamedTemporaryFile(mode "w", suffix ".in",
+  delete=False); run [pip-compile, --quiet, --output-file=-, INFILE] plus
+  optional --python-version and --upgrade; unlink temp file in finally;
+  extract pairs with regex ^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*==\s*([^\s;#]+)
+  into Package(name, version, requested=False).
+- filter_packages(pkgs, *, include=(), exclude=(), top_only=False,
+  transitive_only=False, skip_optional=False) -> list[Package]: top_only
+  drops non-requested; transitive_only drops requested; skip_optional drops
+  non-requested packages named pytest/tox/pre-commit (case-insensitive);
+  include keeps only names matching at least one pattern, exclude drops
+  matches; both use fnmatch.fnmatchcase on lowercased name vs lowercased
+  pattern.
+- format_requirements(pkgs, *, with_hashes: Literal['none','all','top',
+  'both'] = 'none', no_pin=False, use_url=False, show_licenses=False,
+  show_size=False, markers=False, header=None) -> str: optional header is
+  emitted as one "<space>#<space><line>" per line plus a blank line; each
+  package renders "name @ url" (use_url and url), bare "name" (no_pin), or
+  "name==version"; optional trailing comment "  # license: <lic>; <summary
+ [:60]>" (license part when show_licenses, summary part when show_size,
+  joined by "; "); hash suffix " \" + newline + 4 spaces +
+  "--hash=sha256:<sha256>" appended when with_hashes == "all", or "top" and
+  requested, or "both" and (requested or sha256 present), and sha256 exists;
+  output ends with a newline; markers accepted and ignored.
+- format_json(res) -> str: json.dumps({"generated": datetime.now(UTC).
+  isoformat(), python_version, platform, backend, specs, packages:
+  [asdict(p) for p in res.packages]}, indent=2) + "\n".
+- format_uv_toml(res) -> str: literal header lines: a comment line
+  reading 'Mini uv.lock-style output produced by resolve_reqs.py' (prefixed
+  by the comment character), "version = 1", 'requires-python = ">=<pv>"', a
+  commented-out 'generated = "<utc iso>"', then blank; per package a
+  "[[package]]" block with name, version, optional source = { url = "..." },
+  hash = "sha256:<h>", requires-python, dependencies = ["<dep>", ...].
+- format_poetry(res) -> str: "[tool.poetry.dependencies]" section with
+  'python = "^<pv>"' and one 'name = "^<version>"' per requested package;
+  blank line; "[tool.poetry.group.dev.dependencies]" with the rest.
+- format_conda(res) -> str: "@EXPLICIT" then one "<url>#<sha256>" line per
+  package having a url (hash appended only when present).
+- format_markdown(res) -> str: table header "| Package | Version | Direct |
+  License |", separator |---|---|---|---|, rows with "yes" or empty Direct
+  cell.
+- format_custom(res, template_path: str) -> str: SystemExit("--template
+  requires jinja2") when jinja2 is missing; else render the template file
+  with packages (list of asdict dicts), specs, python_version, platform,
+  backend, generated (UTC iso).
+- render_output(res, args) -> str: --template wins; then --format json/uv/
+  poetry/conda/markdown; otherwise requirements format with header (None
+  when --no-header) equal to "Generated by resolve_reqs.py on <utc iso>\n
+  Specs: <specs joined ', '>\nBackend: <b>  Python: <pv>  Platform: <p>".
+- load_pyproject(path: Path) -> dict[str, Any]: tomllib.loads of file text;
+  falls back tomli, then {} when neither importable; parse failure ->
+  eprint "failed to parse <path>: <e>" and return {}.
+- specs_from_pyproject(data) -> list[str]: project.dependencies plus all
+  optional-dependencies values.
+- load_lockfile(path: Path) -> dict[str, str]: map canonical(name) ->
+  version from "name==version" lines (same regex as pip-tools backend),
+  skipping lines starting with "#", "-" or "@".
+- diff_locks(old, new) -> str: sorted "Added:" entries "  + k==v", then
+  "Removed:" "  - k==v", then "Upgraded:" "  ~ k: <old> -> <new>"; the
+  string "(no changes)" when no section applies.
+- explain(pkgs, target) -> str: "name==version" header (" (top-level)"
+  suffix when requested) plus "  <- <requirer>==<ver> requires <dep>" lines
+  for every package whose requires_dist canonicalizes to the target;
+  "(no direct requirers)" fallback; "<target> not found in resolved tree"
+  when absent.
+- why_not(pkgs, arg) -> str: arg must contain "==" (else "--why-not
+  expects PKG==VERSION"); when present: "<name> resolved at <v>, not
+  <ver>.\nTo force it, rerun with --constraint 'file' or add a direct
+  spec."; when absent: "<name> not present in the resolved tree".
+- verify_hashes(pkgs) -> int: per package with a sha256, GET
+  https://pypi.org/pypi/<name>/<version>/json with User-Agent header
+  USER_AGENT and timeout 15; fetch error or sha256 not among
+  urls[].digests.sha256 -> eprint "<n>==<v>: fetch failed: <e>" or
+  "<n>==<v>: hash mismatch"; EXIT_VULN on any failure else EXIT_OK.
+- run_audit(path: Path) -> int: "pip-audit" not on PATH -> eprint
+  "pip-audit not on PATH; skipping" and 0; else returncode of
+  [pip-audit, -r, <path>].
+- license_check(res, mode: str, allow_list: str) -> int: allowed tokens =
+  comma-split lowercased non-empty; packages with empty license skipped;
+  mode "allow" flags packages whose lowercase license contains no allowed
+  token, "deny" flags those containing any; violations -> eprint "License
+  violations (<mode>):" then "  <name>==<ver>  (<license>)" per package,
+  return EXIT_VULN; else EXIT_OK.
+- build_parser() -> argparse.ArgumentParser; collect_specs(args) ->
+  list[str]; detect_platform() -> str: "win" when sys.platform startswith
+  "win", "macos" on darwin, else "linux"; do_resolve(args, specs) ->
+  ResolveResult; write_output(text: str, output: Path, args) -> None;
+  load_existing_as_result(path: Path) -> ResolveResult (packages from
+  lockfile, specs [str(path)], backend "frozen", current interpreter
+  version and detected platform); main(argv=None) -> int.
+
+ARCHITECTURE & ALGORITHMS
+- Hard third-party imports: dh.atomic_write (helper that writes text to a
+  path atomically: temp file in the target directory, then replace) used for
+  every non-stdout write; loguru.logger configured at import time via
+  logger.remove() then logger.add(sys.stderr, level from env LOGURU_LEVEL
+  default "INFO", format "<green>{time:HH:mm:ss}</green> | <level>{level:
+  <8}</level> | <level>{message}</level>") and not otherwise called.
+- Optional dependencies with graceful degradation: packaging (Requirement +
+  canonicalize_name) -> boolean _HAVE_PACKAGING with regex fallbacks;
+  tomllib -> tomli -> None; jinja2 Template -> _HAVE_JINJA gating
+  format_custom.
+- do_resolve(args, specs): eprint "[backend=<b>] specs=[<list>]" when
+  --print-pip-command; dispatch uv (resolve_via_uv then parse_pip_report),
+  pip-tools (resolve_via_pip_tools), pip (resolve_via_pip; --env-file lines
+  parsed as KEY=VALUE skipping blanks and "#" comments, split on first "=",
+  both sides stripped, merged over the copied environment); then
+  filter_packages with include/exclude/top-level-only/transitive-only/
+  skip-optional; sort packages by name.lower() unless --no-header;
+  ResolveResult.python_version = --python-version or --min-python or
+  "<major>.<minor>"; platform = --platform or detect_platform().
+- write_output(text, output, args): --stdout or output "-" ->
+  sys.stdout.write and return; when output exists and not --yes and not
+  --quiet, prompt via input("<path> exists <emdash> overwrite? [y/N] ")
+  where <emdash> is chr(8212); EOFError counts as "n"; answer not in
+  ("y", "yes") -> SystemExit(EXIT_OK); --backup renames the existing file
+  to "<stem><suffix>.bak" (with_suffix of suffix + ".bak") and eprints
+  "backed up -> <bak>"; write via atomic_write then eprint
+  "Wrote <output>".
+
+EDGE CASES & ERROR HANDLING
+- Missing -f file -> SystemExit(EXIT_ARG). Resolver subprocess failure ->
+  its stderr echoed, exit 1. Report without JSON -> SystemExit with the
+  "no JSON report found" message.
+- --frozen without an existing output -> eprint + exit 2. --diff with a
+  missing old file -> eprint + exit 2.
+- Unparseable pyproject.toml -> warning to stderr, empty result.
+- Overwrite prompt is suppressed by --yes or --quiet or non-tty EOF.
+
+NON-FUNCTIONAL
+- Determinism: package list sorted case-insensitively by name (unless
+  --no-header); diff/check sections sorted; only timestamps and environment
+  make outputs non-reproducible.
+- All file writes atomic; --backup preserves the previous file.
+- Runs on Python 3.11+ (datetime.UTC, tomllib); Termux-first shebang;
+  no Windows-specific code.
+- Exit status contract is load-bearing for CI use (--check, --verify,
+  --license-check, --audit --vulnerable-exit)."""
 
 from __future__ import annotations
 import argparse

@@ -1,16 +1,162 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Enforce repository size budgets.
+r"""PROMPT: repo-budget.py, a git-aware CLI that enforces repository size
+budgets defined in a TOML config, checking the working tree or a base..head diff, inspecting
+reachable blob history, and emitting GitHub Actions annotations.
 
-Sizes in configuration accept decimal units (MB = 1,000,000 bytes) and
-binary units (MiB = 1,048,576 bytes).
-Displayed sizes use decimal units.
+PURPOSE & SCOPE
+- Implement "repo-budget": configure per-path budget patterns (gitwildmatch pathspecs) with
+  size limits, temporary per-file allowances, and history limits (largest reachable blob,
+  .git directory size); check the working tree or PR diffs; report as a table, JSON, markdown,
+  or GitHub workflow annotations; exit non-zero according to a fail policy.
+- Size strings accept decimal units (KB/MB/GB/TB = powers of 1000) and binary units
+  (KiB/MiB/GiB/TiB = powers of 1024); displayed sizes always use decimal units. Budget paths
+  use pathspec gitwildmatch syntax (e.g. docs/** matches anything below docs/).
+- Third-party dependency: pathspec (import PathSpec at top; on ImportError print to stderr
+  "repo-budget requires pathspec; install it with `python -m pip install pathspec`" and exit
+  with code 2). Lazy stdlib imports: tomllib, subprocess. Python 3.11+.
 
-Budget paths use pathspec's gitwildmatch syntax.
-For example, docs/** matches files anywhere below docs/.
+PUBLIC INTERFACE (exact signatures)
+- SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?i?b)?\s*$", re.IGNORECASE)
+- DECIMAL_UNITS: dict[str, int] = {"B": 1, "KB": 1_000, "MB": 1_000_000, "GB": 1_000_000_000,
+  "TB": 1_000_000_000_000}; BINARY_UNITS: dict[str, int] = {"KIB": 1 << 10, "MIB": 1 << 20,
+  "GIB": 1 << 30, "TIB": 1 << 40}.
+- class BudgetError(Exception) - invalid configuration or a failed git operation.
+- parse_size(value: Any) -> int - ints pass through (negative -> "size cannot be negative");
+  strings must match SIZE_RE (unit optional, default "B"; binary table wins over decimal);
+  returns int(amount * multiplier); errors are BudgetError ("expected a size string, got
+  {value!r}", "invalid size {value!r}; examples: 2000000, 2MB, 2MiB", "unknown size unit in
+  {value!r}").
+- human_size(value: int) -> str - decimal: GB/MB/KB two decimals, plain "{n} B" below 1 KB.
+- @dataclass Allowance: limit: int; until: dt.date | None = None; why: str = "".
+- @dataclass Budget: pattern: str; limit: int; why: str = ""; allows: dict[str, Allowance] =
+  field(default_factory=dict); spec: PathSpec | None = None; matches(self, path: str) -> bool
+  (bool(self.spec and self.spec.match_file(path))).
+- @dataclass Config: fail: str = "error"; excludes: list[str] = field(default_factory=lambda:
+  [".git/", "node_modules/", ".venv/"]); budgets: list[Budget] = field(default_factory=list);
+  max_commit_bytes: int | None = None; max_repo_bytes: int | None = None;
+  case_insensitive: bool = False.
+- @dataclass FileInfo: path: str; size: int; allocated: int; lfs: bool = False.
+- pathspec_for(patterns: Iterable[str], case_insensitive: bool = False) -> PathSpec -
+  lowercases lines when case_insensitive, then PathSpec.from_lines("gitwildmatch", lines).
+- load_config(filename: str, case_insensitive: bool = False) -> Config
+- run_git(args: list[str], *, cwd: str = ".", input_data: bytes | None = None,
+  check: bool = True) -> bytes
+- repo_root() -> Path; lfs_patterns(root: Path) -> list[str]; is_lfs_pointer(path: Path) -> bool
+- working_tree(root: Path, config: Config) -> dict[str, FileInfo]
+- active_allowance(budget: Budget, path: str) -> tuple[Allowance | None, bool]
+- budget_findings(files: dict[str, FileInfo], config: Config, *, base_files: dict[str, int] |
+  None = None, changed_paths: set[str] | None = None, strict: bool = False)
+  -> list[dict[str, Any]]
+- git_tree_sizes(revision: str, config: Config) -> dict[str, int]
+- changed_paths(base: str, head: str) -> set[str]; git_blob_size(revision: str, path: str) -> int
+- pr_check(base: str, head: str, config: Config, strict: bool) -> list[dict[str, Any]]
+- history_objects() -> list[dict[str, Any]]; git_dir_size() -> int
+- latest_commit(path: str) -> tuple[str, str, int]; enrich_history(objects: list[dict[str,
+  Any]]) -> list[dict[str, Any]]
+- check_history(config: Config, top: int = 10) -> tuple[list[dict[str, Any]], list[dict[str,
+  Any]]]
+- print_table(findings: list[dict[str, Any]]) -> None; emit_annotations(findings:
+  list[dict[str, Any]]) -> None; report(findings: list[dict[str, Any]], output_format: str)
+  -> None
+- apply_fail_policy(findings: list[dict[str, Any]], config: Config, *, strict: bool = False)
+  -> int
+- command_check / command_history / command_explain / command_annotations (each
+  (args: argparse.Namespace, config: Config) -> int), build_parser()
+  -> argparse.ArgumentParser, main(argv: list[str] | None = None) -> int.
 
-"""
+CONFIGURATION FILE (default .repo-budget.toml)
+- Missing file -> defaults. Unreadable/invalid TOML -> BudgetError "cannot read {filename}:
+  {exc}". Tables: [defaults] with fail ("error"|"warn"|"off", else BudgetError) and excludes
+  (array of strings); [[budget]] array-of-tables, each with non-empty string path (required),
+  limit (size string, required; missing -> "budget {pattern!r} is missing limit"), optional
+  why, and optional allow table mapping path -> {limit (required), until (ISO date),
+  why}; [history] with optional max_commit_bytes and max_repo_bytes size strings. Each budget
+  compiles spec = pathspec_for([pattern], case_insensitive).
+
+CHECK SEMANTICS
+- Working-tree mode (check without --base): walk the repo root with os.scandir, skipping
+  symlinks; exclusions = config.excludes plus non-blank .gitignore lines (directories matched
+  with a trailing "/"); record per file FileInfo(path, st_size, allocated = st_blocks * 512 or
+  st_size, lfs) where lfs is true when the path matches an LFS pattern from .gitattributes
+  (lines whose later tokens contain filter=lfs, shlex-split with comments) or the file starts
+  with the 45-byte LFS pointer header "version https://git-lfs.github.com/spec/v1". Then
+  budget_findings plus history findings (top=1).
+- budget_findings per budget over the union of current paths and baseline paths (case-folded
+  when config.case_insensitive for matching): a path with an active allowance is excluded from
+  the aggregate but flagged individually when its size exceeds the allowance limit; an
+  allowance whose until date is before today yields a warning finding "allowance expired
+  {date}; remove or renew the exception". Aggregate finding (severity "budget", path None)
+  when current_total > limit and (no baseline, or the total grew, or strict): message
+  "{pattern} totals {human} (limit {human})", keys total/limit/baseline/why. Per-file
+  allowance findings: message "{path} is {human} (allowance {human})", skipped when a baseline
+  exists, strict is off, and the size did not grow, or when changed_paths is set and the path
+  is untouched.
+- PR mode (check/github-annotations with --base): touched = git diff --name-only -z
+  {base}...{head}; base and head sizes from git ls-tree -rlz (blobs only, utf-8 with
+  surrogateescape); deleted paths resolve to size 0 via git cat-file -s (check off, parse
+  failure -> 0); budget_findings runs on the complete head tree with base sizes as baseline
+  and touched as changed_paths; findings for touched paths gain a "delta" key
+  (after - before).
+- History mode: pipe git rev-list --objects --all into git cat-file --batch-check with format
+  "%(objecttype) %(objectname) %(objectsize) %(rest)"; keep blobs as {"type", "oid", "size",
+  "path"}; failures raise BudgetError. Largest reachable blob above max_commit_bytes ->
+  finding mentioning that blob sizes are uncompressed content sizes. .git size (resolving
+  worktree "gitdir:" pointer files) above max_repo_bytes -> finding. enriched keeps the
+  largest blob per path, stamped with the latest commit touching it (git log --all -1
+  --format=%h%x00%an%x00%ct -- path; parse failure -> empty strings and 0).
+
+CLI (argparse prog "repo-budget", description "Enforce repository size budgets. MB means
+1,000,000 bytes; MiB means 1,048,576 bytes.")
+- Global: -c/--config (default ".repo-budget.toml"); -C/--case-insensitive (flag, case-fold
+  paths before matching budget patterns). Subparsers (dest "command", required):
+  - check: -b/--base (base revision for PR mode), --head (default "HEAD"), -s/--strict (fail
+    on existing budget debt in PR mode), -f/--format choices ("table", "json", "markdown",
+    default "table").
+  - explain: positional path; -t/--top (int, default 20); -j/--json (flag).
+  - history: -T/--top (int, default 10); -J/--json (flag).
+  - github-annotations: -B/--base, -H/--head (default "HEAD"), -S/--strict.
+- explain command: match reachable blob paths equal to the needle (stripped of leading and
+  trailing "/"), starting with needle + "/", or by fnmatch.fnmatch; keep the largest blob per
+  path; take top N by size, stamp each with its latest commit, then sort by commit timestamp
+  descending; output JSON rows, or "No reachable blobs matched {path!r}." when empty, or a
+  table with header columns COMMIT DATE (20, left), SIZE (12, right), COMMIT (10, left),
+  AUTHOR (24, left), PATH, dates formatted "%Y-%m-%d %H:%M UTC" in UTC or "unknown". Always
+  returns 0.
+- history command: with -J print {"findings": ..., "blobs": ...} JSON (indent 2); otherwise
+  findings table (when any), then "No reachable blobs found." when empty, else a SIZE/COMMIT/
+  AUTHOR/PATH table (author tabs replaced by spaces, truncated to 24 columns).
+- github-annotations command: same data selection as check (PR mode when --base, else working
+  tree + history top=1), then emit_annotations instead of report (format option not offered).
+- Output formats: table - "No budget violations." or header f"{'LEVEL':<9} {'PATH':<36}
+  MESSAGE", a 40-dash separator, and rows f"{level:<9} {path:<36} {message}" (severity
+  uppercased, path "-" when None). json - json.dumps(findings, indent=2). markdown - header
+  "| Level | Path | Message |", separator "|---|---|---|", rows with backtick-quoted path
+  (or an em dash, chr(0x2014), when None) and "|" escaped as backslash-pipe. annotations -
+  GitHub workflow commands ::{level}{properties}::{message} where level is "warning" for
+  severity "warning" else "error", properties is " file={path}" when a path exists, and both
+  properties and message are escaped by replacing %, CR, LF, ":", and "," with %25, %0D, %0A,
+  %3A, and %2C respectively (in that order).
+- Fail policy (exit code of check/history/github-annotations): fail "off" -> 0; no finding
+  with severity "budget" -> 0; fail "warn" and not strict -> 0; otherwise 1.
+- main: parse, load_config, dispatch args.func; BudgetError and OSError are caught, printed as
+  "repo-budget: error: {exc}" to stderr, and return 2.
+
+EDGE CASES & ERROR HANDLING
+- Missing git executable -> BudgetError "git executable not found"; failing git commands ->
+  BudgetError "git {' '.join(args)} failed: {stderr}" (check=off calls return raw stdout).
+- Unreadable directories/files during the walk are silently skipped; allocated size falls
+  back to st_size when st_blocks is unavailable or zero.
+- Deleted paths in PR mode count as size 0; surrogateescape decoding keeps oddly named paths
+  working.
+- Malformed config values raise BudgetError with specific messages (see above); the tool never
+  partially applies a bad config.
+
+NON-FUNCTIONAL
+- Read-only with respect to the repository: it runs git plumbing commands and reads the
+  filesystem, never writes. Deterministic ordering (top-N sorts by size then timestamp).
+- Symlinks are never followed (walk, git-dir size, working tree).
+- Runs on Linux and Termux/Android; requires git on PATH and the pathspec package."""
 
 from __future__ import annotations
 import argparse

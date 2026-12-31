@@ -1,10 +1,276 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Sort and deduplicate lines in a file with sort(1)/uniq(1) semantics;
-uses mmap and external merge sort for large files.
+r"""PROMPT: sonic.py - sort/uniq-style line processor CLI.
 
-"""
+PURPOSE & SCOPE
+- Implement sonic.py, a single-file Python 3.11+ CLI (Termux/Linux) that sorts,
+  deduplicates, filters, samples and transforms text lines with sort(1)/uniq(1)
+  semantics: mmap-accelerated reading, external merge sort for large inputs, atomic
+  in-place rewriting, plus analysis, check and structured-output modes.
+- VERSION = "2.0.0"; Stats = dict[str, Any] (type alias).
+- Hard dependency: loguru (imported as logger and configured at import time:
+  logger.remove() then logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL",
+  "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>")); the module itself emits no log records - verbose
+  diagnostics are plain "[INFO] {msg}" prints to stderr.
+
+FUNCTIONAL REQUIREMENTS - PIPELINE
+- Per input, process_file builds this stream: read lines (mmap when enabled and the
+  file exceeds the mmap threshold, else buffered text I/O; stdin for "-") ->
+  _CountingIterator -> 1-based inclusive --from-line/--to-line range filter ->
+  LineFilter (comment drop, strip, whitespace normalize, empty skip, min/max length,
+  regex match with invert, optional whole-order reversal) -> one of: random shuffle,
+  external merge sort (when sorting and size > in-memory threshold and no --from-line),
+  in-memory sort, or plain pass-through -> dedupe (adjacent-group coalesce after
+  sort/shuffle; order-preserving Counter dedupe otherwise) -> --sample reservoir
+  sampling -> --sample-rate Bernoulli filter -> --limit/--head truncation ->
+  LineTransformer (lower/upper/prefix/suffix/numbering) -> LineFormatter ->
+  OutputWriter.
+- Every reader strips trailing "\r\n" from each raw line; the final newline of text
+  output is the separator after the last line unless --no-trailing-newline.
+- Lines are never implicitly trimmed; sorting and deduping are governed by
+  SortKeyFactory (below).
+
+FUNCTIONAL REQUIREMENTS - CLI
+- _build_parser() description: "Sort and deduplicate lines in a file with sort(1)/
+  uniq(1) semantics; uses mmap and external merge sort for large files."
+- Positional filenames: nargs="*", metavar="FILE", help "Input file(s) or
+  director(y/ies) (default: current directory, recursive); use '-' for stdin".
+- Output: -o/--output (metavar="FILE", default None, "Output filename (default:
+  overwrite each input; '-' for stdout)"); --output-dir (metavar="DIR", one output
+  file per input inside DIR, created with parents).
+- Content selection: --encoding/-e (default "utf-8"); --from-line/--to-line (type
+  int, 1-based, to-line inclusive); -m/--match (metavar="REGEX", re.search);
+  -v/--invert-match; --min-length/--max-length (type int); --strip;
+  --ignore-comments with --comment-prefix (default "#"); --normalize-whitespace
+  (runs of whitespace -> one space); --skip-empty; --reverse-lines (reverses the
+  order before sorting).
+- Sort controls: -s/--sort (BooleanOptionalAction, default True); -r/--reverse;
+  -i/--case-insensitive (legacy alias of -f); -n/--numeric; -V/--version-sort;
+  -R/--random (shuffle); -f/--ignore-case-sort; -b/--ignore-leading-blanks;
+  -d/--dictionary-order (keep only [A-Za-z0-9 ]); --human-numeric (1K < 2M < 1G);
+  -M/--month-sort; -K/--key (type int, 1-based field); -t/--field-separator
+  (default whitespace split); --locale (metavar="NAME"); --sort-by-length.
+- Dedupe controls: -u/--unique (BooleanOptionalAction, default True); -c/--count
+  (prefix each line with its occurrence count); -D/--repeated (all copies of
+  duplicated lines); --repeated-once (one copy each); -U/--unique-only (lines that
+  appear exactly once); --dedupe-ignore-case (accepted flag; it has no effect);
+  --keep (choices ["first","last"], default "first"); --dedupe-by-key (type int,
+  Nth field).
+- Transform/emit: --lower; --upper; --prefix/--suffix (metavar="S", default "");
+  --limit and --head (type int, --head is an alias); --sample (type int, reservoir);
+  --sample-rate (type float, 0..1); -N/--number (f"{index:6d}\t{line}" 1-based);
+  -z/--null-terminated (separator "\x00"); --no-trailing-newline; --crlf (separator
+  "\r\n"); --output-format (choices ["text","json","csv"], default "text").
+- Output json: one json.dumps({"lines": [...], "stats": stats}, indent=2) document
+  plus "\n". Output csv: csv.writer with lineterminator = the line separator, header
+  row ["line"], one row per line; with dedupe active the count is forced on
+  (show_count = bool(--count) or output_format == "csv"), each emitted line prefixed
+  f"{count:7d}\t".
+- Reporting/safety: -q/--quiet; --no-stats; --stats-file (JSON, prints "Stats saved:
+  {path}" or "Error saving stats: {exc}" to stderr); --check;
+  --check-only-duplicates; --backup (+ --backup-suffix default ".bak",
+  shutil.copy2 before
+  in-place modification); --dry-run; --fsync; --preserve-permissions;
+  --preserve-mtime; --analyze; --report-file; --verbose; --version
+  (f"%(prog)s {VERSION}").
+- Tuning: --no-mmap; --mmap-threshold (default MMAP_THRESHOLD_BYTES); --buffer-size
+  (default DEFAULT_BUFFER_SIZE); --in-memory-threshold (default
+  IN_MEMORY_THRESHOLD_BYTES); --chunk-lines (default DEFAULT_CHUNK_LINES).
+- main(argv: list[str] | None = None) -> int:
+  - files = _collect_input_files(args.filenames or ["."]): keep "-"; expand
+    directories recursively into sorted file lists (missing paths warn "warning:
+    path not found: {p}" on stderr).
+  - --analyze: FileAnalyzer.print_analysis per file; "-" -> "error: --analyze
+    requires file paths, not stdin" and 2; FileNotFoundError -> "error: file not
+    found: {filename}" and 2; OSError -> "error reading {filename}: {exc}" and 2;
+    otherwise 0.
+  - Validation errors (stderr, exit 2): --output with --output-dir; --output with
+    more than one input; --output-dir with stdin; --sample-rate outside [0, 1];
+    --from-line greater than --to-line.
+  - Process each collected file with FileSorter.process_file (output_path =
+    --output, or --output-dir/<input name>); exit 1 when --check reports
+    check_sorted/check_unique False; print the trailing summary unless --check or
+    --check-only-duplicates or -q/--no-stats.
+  - Exceptions per file: FileNotFoundError -> "error: {exc}" and 2; OSError or
+    ValueError -> "error processing {filename}: {exc}" and 2; KeyboardInterrupt ->
+    "\ninterrupted" on stderr and 130.
+  - --report-file: payload is the single stats dict, or {"files": [stats...]} for
+    multiple inputs, wrapped by save_report as {"timestamp":
+    datetime.now(tz=UTC).isoformat(), "statistics": payload} into the given file
+    (default name "sort_report.json"), printing "Report saved: {file}".
+  - Guard: if __name__ == "__main__": raise SystemExit(main()).
+
+FUNCTIONAL REQUIREMENTS - CHECK AND ANALYZE MODES
+- --check / --check-only-duplicates skip all output writing. --check verifies the
+  stream is non-decreasing under the sort key (key < previous key -> "not sorted");
+  uniqueness is tracked via group keys (adjacent equal group keys -> duplicates).
+  --check-only-duplicates additionally prints "duplicate groups: {n}" and
+  "duplicate lines: {n}" (counts over all group keys); --check prints
+  "sorted"/"not sorted" and, when any dedupe flag is active, "unique"/"duplicates
+  present". Returned stats: {"input_file", "check_sorted" (None unless --check),
+  "check_unique" (None unless a dedupe flag), "original_lines", "processing_time"}.
+- The default summary (print_stats) prints "removed {n} duplicate lines" (or
+  "would remove" under --dry-run) when original_lines - final_lines > 0, else "no
+  duplicate line"; for check stats it prints "sorted: {v}, unique: {v}".
+- FileAnalyzer.analyze_file returns {"file", "size_bytes", "size", "total_lines",
+  "unique_lines", "duplicate_lines", "duplicate_percentage", "max_line_length",
+  "avg_line_length", "most_common_lines" (Counter.most_common(10))};
+  print_analysis renders a "={'=' * 40}"-framed report titled "File Analysis:
+  {name}" with Basic Statistics (Size, Total lines, Unique lines, Duplicate lines
+  with percentage), Line Length Statistics (Maximum, Average with .1f), and Most
+  Common Lines (Top 10) as "  ({count}x) {line}" (lines longer than 50 chars shown
+  as first 47 chars plus "...").
+
+PUBLIC INTERFACE
+- Constants: IN_MEMORY_THRESHOLD_BYTES = 8 * 1024 * 1024; MMAP_THRESHOLD_BYTES =
+  1024 * 1024; DEFAULT_CHUNK_LINES = 100_000; DEFAULT_BUFFER_SIZE = 1 << 16.
+- def fsz(size: float) -> str: human size, 1024-based; below 1024 "N B" (int) or
+  "N.N B"; then KB/MB/GB/TB/PB/EB/ZB with two decimals; overflow "{size:.2f} YB".
+- class _CountingIterator(Iterator[str]) with __slots__ ("_iterator", "count"):
+  wraps an iterator counting consumed lines (attribute .count).
+- class SortKeyFactory: __init__(self, *, numeric: bool = False, version: bool =
+  False, human: bool = False, month: bool = False, ignore_case: bool = False,
+  ignore_blanks: bool = False, dictionary: bool = False, by_length: bool = False,
+  field: int | None = None, sep: str | None = None, locale_name: str | None = None,
+  dedupe_by_key: int | None = None); __call__(self, line: str) -> Any (the sort
+  key); group_key(self, line: str) -> Any. Semantics: field/dedupe_by_key select a
+  1-based field (split on sep when given else whitespace; missing -> ""); the key
+  pipeline normalizes (lstrip when ignore_blanks, lower when ignore_case, strip
+  non-[A-Za-z0-9 ] when dictionary) then picks the primary comparator in priority
+  version > month > human > numeric > length > locale (locale.strxfrm after
+  setlocale(LC_COLLATE); invalid locale raises ValueError f"invalid locale
+  {locale_name!r}: {exc}") > plain text; __call__ returns (primary, line) whenever
+  any modifier, field or length mode is active, else just the primary. group_key
+  returns the normalized extracted field when dedupe_by_key is set, else the raw
+  line. Key helpers: _version_key (digits -> (2, int), other runs -> (1, lowered
+  text)), _human_key (regex ^\s*([+-]?\d+(?:\.\d+)?)\s*([KMGTPEZY]?)i?[Bb]?\s*,
+  case-insensitive; units are powers of 1024, no match -> float("inf")),
+  _month_key (first three lowercased chars mapped jan..dec -> 1..12, else 0),
+  _numeric_key (leading signed decimal via regex, else 0.0).
+- class LineProcessor: __init__(self, *, verbose: bool = False); log(self, message:
+  str) -> None (prints "[INFO] {message}" to stderr when verbose); @staticmethod
+  get_file_size(path: Path | str) -> int.
+- class LineReader(LineProcessor): __init__(self, *, verbose: bool = False,
+  use_mmap: bool = True, mmap_threshold: int = MMAP_THRESHOLD_BYTES, buffer_size:
+  int = DEFAULT_BUFFER_SIZE); read(self, source: str, encoding: str = "utf-8") ->
+  Iterator[str] dispatches "-" to read_stdin else read_file; read_file wraps OSError
+  as OSError(f"unable to read {path}"); _read_mmap scans for b"\n" boundaries,
+  decodes each slice and rstrips "\r\n" (UnicodeDecodeError logs and drops the
+  line); _read_regular iterates a buffered text handle rstripping "\r\n".
+- class LineFilter(LineProcessor): __init__(self, *, verbose: bool = False, match:
+  str | None = None, invert_match: bool = False, min_length: int | None = None,
+  max_length: int | None = None, strip: bool = False, ignore_comments: bool = False,
+  comment_prefix: str = "#", normalize_whitespace: bool = False, skip_empty: bool =
+  False, reverse_lines: bool = False); apply(self, lines) applies the steps in this
+  order: reverse (materializing the sequence), comment drop, strip, whitespace
+  collapse, empty skip, length bounds, regex (re.search, honoring invert).
+- class LineRangeFilter(LineProcessor): __init__(self, *, start: int | None = None,
+  end: int | None = None, verbose: bool = False); apply keeps 1-based inclusive
+  indexes.
+- class LineSorter(LineProcessor): sort_in_memory(self, lines: list[str], *, key,
+  reverse) -> list[str]; create_sorted_chunks(self, lines, *, chunk_size: int,
+  reverse: bool, key, encoding: str) -> list[Path] writes each sorted chunk to
+  tempfile.gettempdir()/".sort_chunk_{pid}_{index}.tmp" (utf-style encoding,
+  newline="\n"), deleting partial files on failure; merge_sorted_files(self,
+  temp_files, *, reverse, key, encoding) -> Generator[str] merges all open chunk
+  files with heapq.merge(key=key, reverse=reverse); @staticmethod
+  cleanup_temp_files(temp_files) unlinks with missing_ok.
+- Dedupe: _format_group_line(line, count, show_count) prefixes f"{count:7d}\t" when
+  show_count; _emit_group(group, mode, show_count, keep="first") yields per mode
+  ("unique": one line (first or last by keep); "unique_only": only singleton
+  groups; "repeated": every copy of the group's first line; "repeated_once": one
+  line per multi-member group); coalesce(lines, *, group_key, mode, show_count,
+  keep="first") groups adjacent equal-key lines; class LineDeduplicator with
+  __call__(lines, *, group_key, mode, show_count, keep) (coalesce) and unsorted(
+  lines, *, group_key, mode, show_count, keep) (Counter over keys preserving first
+  occurrence order, emitting via _emit_group with [line] * count).
+- class LineTransformer(LineProcessor): __init__(self, *, verbose: bool = False,
+  lower: bool = False, upper: bool = False, prefix: str = "", suffix: str = "",
+  number: bool = False); apply applies lower, upper, prefix, suffix and
+  f"{index:6d}\t{line}" numbering in that order.
+- class LineFormatter(LineProcessor): __init__(self, *, verbose: bool = False,
+  output_format: str = "text", null_terminated: bool = False,
+  no_trailing_newline: bool = False, crlf: bool = False, stats: Stats | None =
+  None); serialize(self, lines) -> Iterator[str] yields text chunks (line +
+  separator, bare lines with --no-trailing-newline), one json document, or one csv
+  blob; _line_sep is "\x00" (null), "\r\n" (crlf) or "\n".
+- class OutputWriter(LineProcessor): __init__(self, *, verbose: bool = False,
+  dry_run: bool = False, fsync: bool = False, preserve_permissions: bool = False,
+  preserve_mtime: bool = False, encoding: str = "utf-8"); write(self, chunks,
+  destination: str, *, source_for_meta: Path | None = None, is_binary_stdout: bool
+  = False) -> tuple[int, int]: dry-run counts chunks and encoded bytes (logs "DRY
+  RUN: would write {count:,} chunk(s) ({fsz(size)})") and returns (count, size);
+  destination "-" writes to sys.stdout (via sys.stdout.buffer with encoded chunks
+  when is_binary_stdout) returning (-1, -1); otherwise writes atomically:
+  mkstemp(".{name}.", ".tmp", dir=parent), write + count bytes, flush, optional
+  fsync, optional chmod/utime copied from source_for_meta, os.replace over the
+  destination, tmp unlinked on any failure, returning (-1, byte_count).
+- class FileSorter(LineProcessor): __init__(self, *, verbose: bool = False,
+  dry_run: bool = False, quiet: bool = False, no_stats: bool = False);
+  process_file(self, path: str, output_path: str | None = None, *, args:
+  argparse.Namespace) -> Stats runs the whole pipeline (missing input ->
+  FileNotFoundError f"input file not found: {path}"; backup via shutil.copy2 to
+  name + --backup-suffix before in-place writes); stats keys: input_file,
+  output_file, original_lines, original_size_bytes, original_size (fsz),
+  final_lines, after_bytes (max(written, 0)), after (fsz or "n/a" when the writer
+  returned -1), processing_time, optional backup_file; temp merge files are always
+  cleaned up and the merge generator closed. Other methods: _run_check, _build_*
+  factories reading the argparse namespace, _write_stats_file, print_stats,
+  save_report.
+- class FileAnalyzer(LineProcessor): __init__(self, *, verbose: bool = False);
+  analyze_file(self, path: Path, encoding: str = "utf-8") -> dict[str, Any];
+  print_analysis(self, path: Path, encoding: str = "utf-8") -> None.
+- Sampling helpers: _take(lines, n) (first n) and _reservoir_sample(lines, k)
+  (standard reservoir algorithm using random.randint(0, i), k <= 0 yields nothing).
+- def _collect_input_files(paths: list[str]) -> list[str].
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob/rglob with identical
+  pattern semantics (*, ?, [...], whole-component **, dotfiles matched, no descent
+  into symlinked dirs); NotImplementedError for patterns starting with "/",
+  ValueError for an empty non-recursive pattern or "**" inside a component; yields
+  nothing when root is not a directory.
+
+ARCHITECTURE & ALGORITHMS
+- Everything is a lazy iterator pipeline except the stages that must materialize
+  (random shuffle, in-memory sort, unsorted dedupe, --reverse-lines); external sort
+  materializes in DEFAULT_CHUNK_LINES-line sorted temp chunks merged lazily with
+  heapq.merge so peak memory stays around one chunk.
+- Sorting is stable (sorted / heapq.merge); the (primary, line) tuple key makes
+  modified sorts total.
+- Choice of sort strategy: --random first; else sorting with size >
+  --in-memory-threshold and no --from-line triggers the external path; else
+  in-memory sorted(); else pass-through.
+- Output is atomic (temp file + os.replace in the destination directory), optional
+  fsync and metadata preservation; stdout ("-") is never atomic.
+- Stdlib plus loguru only. Imports include argparse, contextlib, csv, heapq, io,
+  json, locale (as _locale_module), mmap, random, re, shutil, time,
+  collections.Counter, collections.abc Callable/Generator/Iterable/Iterator,
+  datetime (UTC, datetime), fnmatch.translate, pathlib.Path, typing (Any, TextIO).
+
+EDGE CASES & ERROR HANDLING
+- stdin is denoted "-"; --analyze and --output-dir refuse it; encoding errors under
+  mmap drop the offending line (logged at verbose); unreadable inputs raise OSError
+  ("unable to read {path}") surfaced as exit 2.
+- Missing inputs: FileNotFoundError -> "error: {exc}", exit 2; paths that are
+  neither file nor directory warn and are skipped during collection.
+- Interrupts (KeyboardInterrupt) abort with exit 130 after printing "\ninterrupted"
+  to stderr; external-sort temp files are cleaned in a finally block.
+- Empty input: zero lines in, zero out; stats still emitted; empty file with mmap
+  reader returns immediately.
+- Field keys out of range sort/dedupe as "" ; human-sort garbage sorts as +inf;
+  month-sort unknowns as 0; numeric-sort non-numbers as 0.0.
+- --dry-run performs the full pipeline but writes nothing, reporting the would-be
+  chunk count and size.
+
+NON-FUNCTIONAL
+- Deterministic output for a given input and flags, except --random/--sample*
+  (random module). Sorting itself is stable.
+- In-place rewriting never leaves partial files (atomic replace); backups are plain
+  copies made before any modification.
+- Memory: O(chunk) for external sort, O(unique keys) for unsorted dedupe, O(n) when
+  materialization is required; mmap avoids decoding the whole file for line splits.
+- Exit codes: 0 success, 1 --check failure, 2 usage/IO errors, 130 interrupt."""
 
 from __future__ import annotations
 import argparse

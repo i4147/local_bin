@@ -1,10 +1,161 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Offline, explainable secret scanner.
-Requires Python 3.11+; no dependencies.
+r"""PROMPT: secret-scan.py -- "secret-scan", a dependency-free offline
+secret scanner that generates credential candidates (regex + AST flow), scores them with an
+explainable weighted logistic model, and reports JSON/SARIF/text with fingerprints instead of
+secret values, plus baselining and per-finding explain.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+  Stdlib only except a sibling module dh providing SKIP_DIRS (frozenset of directory names to
+  prune from walks, e.g. .git, __pycache__, node_modules, .venv and similar).
+- Privacy invariant: candidate secret VALUES live only in memory (Candidate.value); every
+  report path (JSON, SARIF, text, explain) prints only fingerprints, lengths, and features.
+- Exit codes: 0 clean, 1 fail-on threshold tripped (or explain found no candidate), 2 usage /
+  unreadable input errors.
+
+PUBLIC INTERFACE (exact)
+- Constants: MAX_FILE_BYTES: int = 1_000_000; SECRET_NAME = re.compile(r"(?i)(key|secret|token|
+  pass(?:word)?|cred(?:ential)?|sig|hmac|auth)"); PLACEHOLDER = re.compile(r"(?i)(?:xxx+|
+  <[^>]*>|\$\{[^}]*\}|changeme|change-me|example|placeholder|your[_ -]?(?:key|token|secret)|
+  dummy|not-a-secret)"); ASSIGNMENT_RE = verbose+icase regex matching NAME[:=]"QUOTED VALUE"
+  where the name is [A-Za-z_]\w*, the quote is ' or ", and the value is 12+ chars of
+  [^'"\r\n] closed by the same quote (backreference); KNOWN_TOKEN_RE = verbose regex
+  alternating AKIA[0-9A-Z]{16}, gh[pousr]_[A-Za-z0-9_]{20,}, github_pat_[A-Za-z0-9_]{20,},
+  xox[baprs]-[A-Za-z0-9-]{10,}, sk_(?:live|test)_[A-Za-z0-9]{12,} (all word-bounded);
+  URL_USERINFO_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@");
+  AUTH_CONTEXT_RE = re.compile(r"(?i)(authorization|x-api-key|x-auth|bearer|headers?|
+  sign(?:ature)?|hmac|credential|password|token)"); HEX_RE = re.compile(r"(?i)^[0-9a-f]{24,}$").
+- @dataclass Candidate(path: str, line: int, value: str, kind: str, name: str = "",
+  context: str = "", source: str = "text", flow: bool = False).
+- @dataclass Finding(path: str, line: int, fingerprint: str, length: int, entropy: float,
+  kind: str, score: float, disposition: str, reasons: list[str], features: dict[str, Any]).
+- fingerprint(value: str) -> str: sha256 of value.encode("utf-8", "surrogatepass"), first 8
+  hex chars.
+- shannon_entropy(value: str) -> float: 0.0 for empty; -sum((c/n) * log2(c/n)) over char
+  counts.
+- file_role(path: str) -> str: normalize backslashes to "/", lowercase; "test" when any path
+  part is test/tests/fixture/fixtures/mocks or the basename starts with "test_" or is
+  conftest.py/fixtures.py; "docs" for docs/doc/examples/example parts; "vendored" for
+  vendor/vendored/third_party; "generated" for .min.js/.min.css/.lock basenames; else
+  "source".
+- is_text(data: bytes) -> bool: no b"\x00" in the first 8192 bytes.
+- _line_context(lines, line, radius=2) -> str: join lines[max(0, line-3):min(len, line+2)]
+  with "\n" (scoring context only, never output).
+- _add(candidates, path, line, value, kind, *, name="", context="", source="text",
+  flow=False) -> None: strip value; drop when len < 8 or blank; dedupe key (line,
+  fingerprint(value)); on collision OR the flow flag into the existing candidate, fill an
+  empty name, and let kind "known-token" override.
+- generate_candidates(path: str, text: str) -> list[Candidate]: three regex passes --
+  KNOWN_TOKEN_RE matches -> kind "known-token"; URL_USERINFO_RE matches (value rstripped of
+  the chars space , ) ; " ') -> kind "url-userinfo"; ASSIGNMENT_RE matches -> kind
+  "sensitive-assignment" when SECRET_NAME matches the assigned name, else kind "entropy" when
+  the value is >= 20 chars with shannon entropy >= 3.4 (both with 2-line context); line
+  numbers via text.count("\n", 0, start) + 1 (assignment uses the value group start). Then an
+  AST pass (ast.parse; SyntaxError/ValueError -> skip): collect sensitive_names from every
+  ast.Call whose ast.unparse(node.func).lower() contains sign/hmac/auth/header (all Name ids
+  inside) and every Store-context ast.Subscript whose unquoted lowercase slice contains
+  authorization/api-key/token; then for every ast.Assign/AnnAssign/keyword with a str Constant
+  value of >= 8 chars: name = ", ".join(unparsed targets) / unparsed target / keyword arg,
+  flow = any identifier in name is in sensitive_names, sensitive = SECRET_NAME matches name,
+  auth_context = AUTH_CONTEXT_RE matches the source line; when sensitive or flow or
+  auth_context, add with kind "ast-flow" when flow else "ast-context", source "ast", context.
+- extract_features(candidate, role: str, tracked: bool) -> dict[str, Any]: keys exactly
+  length, entropy (round 3), charset_classes (count of [a-z], [A-Z], \d, [^A-Za-z0-9] regex
+  hits), sensitive_identifier (SECRET_NAME on the candidate name), auth_context
+  (AUTH_CONTEXT_RE on the context), one_hop_flow (candidate.flow), file_role, nearby_comment
+  (r"#|//|/\*|<!--" in context), tracked_by_git, placeholder (PLACEHOLDER on value),
+  looks_like_hash (HEX_RE.fullmatch), provider_hint (kind in {known-token, url-userinfo}).
+- WEIGHTS: dict[str, float] = {"bias": -2.0, "sensitive_identifier": 1.5, "auth_context":
+  1.2, "one_hop_flow": 1.7, "length_16_plus": 0.35, "length_24_plus": 0.55, "entropy_3_plus":
+  0.45, "entropy_4_plus": 0.65, "provider_hint": 2.8, "tracked_by_git": 0.2, "role_test":
+  -1.5, "role_docs": -1.0, "role_vendored": -2.0, "role_generated": -1.0, "placeholder": -3.0,
+  "looks_like_hash": -1.3} -- inspectable, deterministic, NOT a probability model.
+- rank_candidate(candidate, features) -> tuple[float, list[str]]: start at bias; add weight
+  for each truthy boolean feature (sensitive_identifier, auth_context, one_hop_flow,
+  provider_hint, tracked_by_git, placeholder, looks_like_hash) appending the underscore-to-
+  space reason for all but tracked_by_git; +0.35/+0.55 for length >= 16/24 (reason "length at
+  least 16" for the first); +0.45/+0.65 for entropy >= 3.0/4.0 (reason "higher character
+  diversity" for the second); + role_{file_role} weight with reason "{role} file role" when
+  present; confidence = logistic of the score clamped to [-30, 30]; kind known-token floors
+  confidence at 0.98 with reason "recognized provider-shaped token"; url-userinfo floors at
+  0.90 with reason "URL contains userinfo"; placeholder appends "placeholder-like value";
+  return round(confidence, 3) and the reasons.
+- git_tracked_files(root: Path) -> set[str]: subprocess git -C root ls-files (capture, text,
+  timeout 10); any OSError/SubprocessError -> empty set; backslashes normalized to "/".
+- iter_files(root: Path) -> Iterable[Path]: os.walk pruning dirs in SKIP_DIRS (in-place
+  sorted), sorted filenames, skip files larger than MAX_FILE_BYTES (OSError-tolerant).
+- scan(root: Path, files: "list[Path] | None" = None) -> list[Finding]: resolve root; walk
+  (or use the given files); skip unreadable, binary (is_text), and non-UTF-8 files; relpath =
+  posix path relative to root; role + git-tracked flag; per candidate build features, rank,
+  and set disposition: "likely-not" when placeholder else "confirmed" for score >= 0.70,
+  "likely" for >= 0.30, "likely-not" below; build Finding (fingerprint of the value, features
+  dict included); sort by (-score, path, line, fingerprint).
+- load_baseline(path) -> set[tuple[str, str]]: missing -> empty; unreadable/bad JSON ->
+  stderr "Warning: could not read baseline {path}" and empty; keep entries whose "expires"
+  (ISO) >= today; returns (path, fingerprint) pairs.
+- apply_baseline(findings, suppressed) -> list[Finding]: drop findings whose (path,
+  fingerprint) is suppressed.
+- write_baseline(path, findings, reason: str, expires: str) -> None: date.fromisoformat or
+  SystemExit("--expires must be YYYY-MM-DD"); past/equal dates SystemExit("--expires must be
+  a future date"); write {"version": 1, "entries": [{"path", "fingerprint", "reason",
+  "expires"} ...]} as indent=2 JSON plus trailing newline, UTF-8.
+- as_json(findings) -> str: json.dumps([asdict(f) for f in findings], indent=2).
+- as_sarif(findings) -> str: SARIF 2.1.0 (schema json.schemastore.org/sarif-2.1.0.json) with
+  one run, driver "semantic-secret-scan" (informationUri "https://github.com/"), one rule
+  "semantic-secret-scan" / "PotentialSecret" (warning level, helpUri "https://github.com/");
+  per finding: level "error" when score >= 0.85 else "warning", message text
+  "{disposition}: {kind}; fingerprint {fp}; {length} chars; score {score:.3f}", artifact uri +
+  startLine, partialFingerprints {"secretFingerprint": fp}.
+- print_report(findings, total, json_output, sarif) -> None: dispatch to as_json/as_sarif;
+  text mode prints "CANDIDATES {total} " + chr(8594) + " CONFIRMED {n} " + chr(183) + "
+  LIKELY {n} " + chr(183) + " LIKELY-NOT {n}", then per non-"likely-not" finding: level HIGH
+  (score >= 0.85) else MEDIUM in a 6-wide field, "{path}:{line}", "{kind} " + chr(183) + "
+  {length} chars " + chr(183) + " entropy {entropy:.2f} " + chr(183) + " fingerprint {fp} " +
+  chr(183) + " score {score:.2f}", then "       signals: {reasons joined ', '}" when present;
+  then a blank line, "Rotation checklist:" and four fixed checklist lines, ending with
+  "Secret values are never printed. This scanner does not verify credentials.".
+- explain(root: Path, target: str) -> int: split on the LAST ":" into PATH:LINE (int);
+  malformed -> stderr "Use: secret-scan explain PATH:LINE", return 2; the file must resolve
+  beneath the root and decode as UTF-8 text else stderr "Could not read a text file beneath
+  the scan root." and 2; no candidate at that line -> "No candidate found at {path}:{line}"
+  and 1; else per candidate print "{path}:{line} " + chr(8212) + " {kind}", "fingerprint:
+  {fp}", "score: {conf:.3f}", "features:" with one "  {key}: {value}" per feature, and
+  "signals: {...|none}"; return 0.
+- main(argv: list[str] | None = None) -> int; __main__ guard: raise SystemExit(main()).
+
+CLI SURFACE (argparse; prog "secret-scan"; description "Offline, explainable source scanner;
+candidate values are never output.")
+- paths: nargs "*", default ["."], help "files or directories to scan (default: current
+  directory, recursive)".
+- --json (print JSON report); --sarif (print SARIF 2.1.0); --report (print the
+  human-readable report (the default)); --fail-on {high, medium, low} default None ("exit
+  non-zero when a finding meets this confidence threshold").
+- --baseline default ".secret-scan-baseline.json"; --no-baseline; --explain metavar
+  "PATH:LINE"; --baseline-update; --reason ("required justification for baseline update");
+  --expires ("baseline expiry date (YYYY-MM-DD)").
+- Flow: resolve and dedupe roots; nonexistent root -> stderr "Scan path not found: {r}",
+  exit 2; scan root = first directory root else the file's parent. --explain delegates to
+  explain(). Directories scan via scan(r); files via scan(r.parent, files=[r]).
+  baseline_path = root / args.baseline. --baseline-update requires --reason and --expires
+  (parser.error otherwise): write_baseline then print "Baseline updated with {n}
+  fingerprints. Entries expire on the specified date." and return 0. Apply the baseline
+  unless --no-baseline. Report with total = len(all_findings) BEFORE baseline filtering.
+  --fail-on maps high/medium/low -> 0.85/0.70/0.30 and returns 1 when any surviving finding's
+  score >= the threshold; otherwise 0.
+
+EDGE CASES & ERROR HANDLING
+- Oversized (> 1 MB), binary, undecodable, or unreadable files are silently skipped.
+- Syntax-broken Python still gets the regex passes (AST pass skipped).
+- Placeholder-looking values are force-dispositioned "likely-not" regardless of score.
+- Expired or unreadable baseline entries never suppress findings; --no-baseline disables
+  suppression entirely.
+- git absence or failure degrades to "not tracked" (no weight), never an error.
+
+NON-FUNCTIONAL
+- Deterministic: fixed weights, stable sort keys, sorted directory traversal.
+- Values never reach any output or the baseline file; only 8-hex fingerprints.
+- File-size cap and NUL-sniff keep the scan cheap; no concurrency required."""
 
 from __future__ import annotations
 import argparse

@@ -1,17 +1,135 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-font_converter.py — Convert font files between ttf/otf/woff/woff2.
+"""PROMPT: font_converter.py, a parallel ttf/otf/woff/woff2 converter CLI.
 
-Usage examples -------------- # Convert every font under the current
-dir (recursive) to woff2 (default) python font_converter.py
+PURPOSE & SCOPE
+- Implement font_converter.py, a single-file Python 3.11+ CLI that batch-converts font files
+  between ttf/otf/woff/woff2 using fontTools, in a thread pool, with atomic writes, optional
+  removal of originals, skip-if-fresh logic, inline per-file status lines and a summary table.
+- Hard dependency: fontTools. The module MUST import WOFF2FlavorData from
+  fontTools.ttLib.woff2 at module level (marked unused/noqa) purely to ensure woff2 codec
+  support is registered; the heavy TTFont import happens inside convert_one.
 
-# Convert specific files to woff python font_converter.py a.ttf b.otf
---to woff
+CONSTANTS
+- SUPPORTED_EXTS: frozenset[str] = {".ttf", ".otf", ".woff", ".woff2"}; OUTPUT_EXTS: tuple =
+  ("ttf", "otf", "woff", "woff2"); DEFAULT_FORMAT = "woff2"; DEFAULT_WORKERS = 4; CHUNK = 1 <<
+  16 (64 KiB streaming-write chunk constant); log = logging.getLogger("font_converter").
 
-# Convert whole dirs in parallel, removing originals on success python
-font_converter.py dir1/ dir2/ --to ttf -r --max-workers 8
+FILE GLOB HELPER (must use os.scandir, not Path.glob)
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]: a
+  drop-in for Path.glob()/Path.rglob() with the same pattern semantics but driven by
+  os.scandir. Rules: reject absolute patterns (NotImplementedError "Non-relative patterns are
+  unsupported"); split on "/" discarding empty and "." components, keeping a trailing "" when
+  the pattern ends with "/"; recursive=True prepends "**", otherwise a non-empty pattern is
+  required (ValueError f"Unacceptable pattern: {pattern!r}"); "**" only as an entire component
+  (ValueError "Invalid pattern: '**' can only be an entire path component" otherwise);
+  per-component matchers re.compile(fnmatch.translate(part)).match for distinct components
+  except "", "**" and "..". iter_dirs yields a directory then descendants depth-first in
+  scandir order; "**" never descends into symlinked directories (is_dir(follow_symlinks=
+  False)); ".." components navigate up; select() recurses per component, requiring
+  directories while components remain; OSError is swallowed per entry; nothing is yielded
+  when root is not a directory.
 
-"""
+DATA CLASSES
+- @dataclass(slots=True) WorkerResult: source: Path, destination: Path, source_size: int,
+  dest_size: int, elapsed: float, success: bool, removed_source: bool, error: str | None =
+  None, skipped: bool = False, skipped_reason: str | None = None.
+- @dataclass(slots=True) SummaryStats: total/converted/failed/skipped: int = 0, in_bytes/
+  out_bytes: int = 0, elapsed: float = 0.0, per_format: dict[str, int] = field(
+  default_factory=dict); add(self, r: WorkerResult) -> None counts every result, sums elapsed,
+  and for successful conversions accumulates in/out bytes and increments per_format keyed by
+  destination suffix without the dot.
+
+HELPERS
+- human_size(n: int) -> str: f"{n} B" below 1024; otherwise divide by 1024.0 across the units
+  ("KiB", "MiB", "GiB", "TiB") returning f"{f:.2f} {u}" at the first value under 1024.0, else
+  f"{f:.2f} PiB".
+- gather_inputs(inputs: list[Path]) -> list[Path]: empty inputs -> log.info("No inputs given
+  " + chr(0x2014) + " recursively walking current directory.") and use [Path.cwd()]; per item:
+  non-existent -> log.warning("Skipping non-existent path: %s", item); files kept when the
+  lowercased suffix is in SUPPORTED_EXTS; directories expanded via sorted(_scandir_glob(item,
+  "*", recursive=True)) keeping regular files with supported suffixes; dedupe by Path
+  identity, preserving first-seen order.
+
+CONVERSION (convert_one(src: Path, out_ext: str, remove_original: bool) -> WorkerResult)
+- Never raises; all outcomes are reported through the returned WorkerResult. dest =
+  src.with_suffix(f".{out_ext}").
+- Skip conditions: dest == src -> skipped, reason "source and target format are identical";
+  dest exists with mtime >= src mtime -> skipped, reason "target already up to date".
+- Otherwise: open with fontTools TTFont(src, recalcBBoxes=False, recalcTimestamp=False,
+  lazy=False); set font.flavor = out_ext, except "ttf"/"otf" mean plain SFNT so flavor = None;
+  save atomically: tmp = dest.with_suffix(dest.suffix + ".tmp"), font.save(str(tmp)),
+  os.replace(tmp, dest), dest_size from the new file, success = True; the tmp file is
+  unlinked in a finally block when it still exists (OSError ignored); font.close() in a
+  finally block. TTLibError/OSError/ValueError are caught as error = f"{type).__name__}:
+  {exc}" ( TypeName: message); any other Exception as error = f"Unexpected {TypeName}: {exc}".
+- After a successful conversion with remove_original and dest != src: src.unlink() and
+  removed_source = True; unlink OSError -> error = "Converted OK but could not remove source:
+  {exc}".
+- elapsed from time.perf_counter(); source size read up front via src.stat().st_size.
+
+PARALLEL ORCHESTRATION (run(files, out_ext, max_workers, remove_original) -> tuple[
+list[WorkerResult], float])
+- Empty input -> ([], 0.0). workers = min(max_workers, len(files)) or 1. ThreadPoolExecutor(
+  max_workers=workers, thread_name_prefix="fontconv"); submit one convert_one per file;
+  consume via as_completed; a future raising (defensive) yields a failure WorkerResult with
+  error f"Worker crashed: {TypeName}: {exc}" and destination = source; each result is printed
+  immediately via _print_inline. KeyboardInterrupt is caught, logging log.error("Interrupted
+  by user. Partial results will be reported."), keeping partial results. Afterwards results
+  are re-sorted into submission order (by files.index(r.source)); return (results,
+  wall-clock seconds from perf_counter).
+
+REPORTING
+- _print_inline(r): status label "SKIP" / "OK  " (two trailing spaces) / "FAIL"; extra is
+  f" ({skipped_reason})" when skipped; for successes " " + human_size(source) + " " +
+  chr(0x2192) + " " + human_size(dest) + " (" + ("+" when delta >= 0 else "") +
+  human_size(abs(delta)) + " " + ("removed src" when the source was removed else "") +
+  ").strip()" (the literal characters ).strip() are part of the emitted text and must be
+  reproduced); for failures f" " + chr(0x2014) + " {error}" when error is set. Line:
+  f"[{status}] {r.source} " + chr(0x2192) + f" {r.destination.name} ({r.elapsed * 1000:.0f}
+  ms){extra}".
+- print_summary(results: Iterable[WorkerResult], total_time: float) -> SummaryStats: build
+  stats via add(); print a blank line then "=" * 72, "Summary", "=" * 40, then these exact
+  rows (label text then value): "  Total files processed : {total}", "  Converted            :
+  {converted}", "  Skipped              : {skipped}", "  Failed               : {failed}",
+  "  Input bytes          : {human_size(in)}", "  Output bytes         : {human_size(out)}",
+  "  Net size change      : {sign}{human_size(abs(delta))}" (sign "+" when >= 0), "  Worker
+  elapsed (sum) : {stats.elapsed:.2f} s", "  Wall-clock elapsed   : {total_time:.2f} s"; when
+  per_format is non-empty "  Output formats       : {k=v, k=v sorted, comma-joined}"; finish
+  with "=" * 40. Return the stats.
+
+CLI SURFACE (exact argparse; prog "font_converter", description "Convert font files between
+ttf/otf/woff/woff2 in parallel.", formatter_class=argparse.RawDescriptionHelpFormatter,
+epilog=__doc__ (the module docstring, i.e. this specification text, is reused verbatim as the
+help epilog)
+- positional inputs: nargs="*", type=Path, help "Files and/or directories to process. If
+  omitted, recursively processes the current directory."
+- --to: choices=OUTPUT_EXTS, default=DEFAULT_FORMAT, metavar="FORMAT", help "Target format
+  (default: woff2)."
+- -r/--remove-original: store_true, help "Remove the original font file after a successful
+  conversion."
+- --max-workers: type=int, default=DEFAULT_WORKERS, help "Maximum parallel workers (default:
+  4)."
+- -v/--verbose: action="count", default=0, help "Increase logging verbosity (-v=INFO,
+  -vv=DEBUG)."
+- setup_logging(verbosity: int) -> None: logging.WARNING by default, INFO at 1, DEBUG at >= 2;
+  logging.basicConfig(level=level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+  datefmt="%H:%M:%S").
+
+MAIN FLOW (main(argv: list[str] | None = None) -> int)
+- parse_args(argv); setup_logging(args.verbose); --max-workers < 1 -> log.error(
+  "--max-workers must be >= 1"), return 2; gather_inputs; no files -> log.error("No font
+  files found to process."), return 1; log.info("Converting %d file(s) to .%s using up to %d
+  workers.", len(files), args.to, min(args.max_workers, len(files))); run the pool;
+  print_summary; return 1 when stats.failed else 0. Entry point:
+  "if __name__ == '__main__': raise SystemExit(main())".
+
+EDGE CASES & NON-FUNCTIONAL
+- Conversions are atomic (tmp + os.replace) so partial files never replace originals; stale
+  .tmp files are cleaned up; up-to-date destinations and same-format requests are skipped,
+  not errors; per-file failures never abort the batch; Ctrl-C keeps and reports partial
+  results; conversion order in the summary matches input order even though completion order
+  differs; workers capped at file count; TYPE_CHECKING imports Iterator from
+  collections.abc."""
 
 from __future__ import annotations
 import argparse

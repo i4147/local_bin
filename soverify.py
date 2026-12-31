@@ -1,4 +1,99 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: soverify.py, a CLI that verifies shared
+libraries (.so files) by loading them with ctypes.CDLL and printing per-file
+verdicts plus a summary report.
+
+PURPOSE & SCOPE
+- Termux/Linux script with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python'. Given file/directory arguments (default: cwd, recursive '*.so'),
+  checks that each shared object can be dlopen-ed.
+- Deps: loguru (default stderr sink, never reconfigured in this module) and
+  the external shared module dh providing cprint(text, color) (also callable
+  with color= keyword).
+
+FUNCTIONAL REQUIREMENTS
+- No argparse; arguments are sys.argv[1:]. collect_files: no args -> sorted
+  regular '*.so' files under cwd; a file arg passes through; a directory arg
+  expands to its sorted '*.so' files; a nonexistent path prints
+  cprint(f'Warning: {path} does not exist', 'yellow').
+- Zero files: cprint('No .so files found to verify', 'yellow') and return.
+- Header on stdout: blank line, 'Verifying <n> shared object file(s)...',
+  blank line.
+- Per file (verify_single_file with a non-verbose CtypesVerifier):
+  nonexistent -> (False, 'File does not exist'); not a regular file ->
+  (False, 'Not a regular file'); else ctypes.CDLL(str(path),
+  use_errno=True); success -> (True, 'ok') with a non-zero
+  ctypes.get_errno() merely logged as a warning when verbose; OSError ->
+  (False, f'OSError: {e}'); other Exception -> (False,
+  f'{type(e).__name__}: {e}'). Success logs logger.debug(f'{chr(0x2713)}
+  {path.name}: Valid'); failure logs logger.error with chr(0x2717) plus
+  cprint('  ' + chr(0x2717) + f' {path}: {message}', 'red'); unexpected
+  wrapper exceptions are reported the same way with 'Unexpected error - <e>'.
+- Summary on stdout: blank line, 40 '=', 'VERIFICATION SUMMARY', 40 '=',
+  'Total files checked: <n>', then '{chr(0x2713)} Valid files:' followed by
+  7 spaces and the count, and '{chr(0x2717)} Files with errors:' followed by
+  one space and the count. With failures: blank line, 40 '=', 'FILES WITH
+  ERRORS:', 40 '=', then '  ' + chr(0x2717) + ' <path>' per file. Final
+  line 'Verification complete: <v> valid, <e> errors out of <n> files'.
+- Exit: sys.exit(1) inside main() when any file failed; otherwise main()
+  returns None (process exit 0).
+
+PUBLIC INTERFACE
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: shared glob helper, specified under ARCHITECTURE.
+- class CtypesVerifier: __init__(self, verbose: bool = False) -> None stores
+  verbose and sys.platform; log(self, message: str, level: str = 'DEBUG') ->
+  None emits f'[CTYPES] {message}' via loguru at the lowercased level only
+  when verbose; verify_so_file(self, path: Path) -> tuple[bool, str] per
+  above; verify_with_symbols(self, path: Path) -> tuple[bool, dict]: runs
+  verify_so_file, then if loadable runs ['nm', str(path)] via subprocess
+  (capture_output=True, timeout=10, text=True); returncode 0 -> count
+  non-blank stdout lines into the dict; FileNotFoundError (nm missing),
+  TimeoutExpired, and other exceptions are logged, never fatal; returns
+  (can_load, {'can_load', 'message', 'has_symbols', 'symbol_count'}).
+  Public API; not used by the CLI path.
+- verify_single_file(path: Path) -> bool | None: returns True/False.
+- _find_so_files(root: Path) -> list[Path]: sorted files among
+  _scandir_glob(root, '*.so', recursive=True) that are regular files.
+- collect_files(args: list[str]) -> list[Path].
+- main() -> None.
+- __main__ wiring: gil_state = ctypes.pythonapi.PyGILState_Ensure(); try:
+  raise SystemExit(main()); except KeyboardInterrupt: cprint('\nVerification
+  interrupted by user', 'yellow'), sys.exit(130); except Exception as e:
+  logger.error(f'Fatal error: {e}'), cprint(f'Fatal error: {e}',
+  color='red'), sys.exit(1); finally:
+  ctypes.pythonapi.PyGILState_Release(gil_state).
+
+ARCHITECTURE & ALGORITHMS
+- Verification is dlopen-based: ctypes.CDLL(str(path), use_errno=True)
+  actually loads the library (constructors run); loadability is the pass
+  criterion and errno is advisory only.
+- _scandir_glob reproduces Path.glob()/Path.rglob() semantics exactly ('*',
+  '?', '[...]', whole-component '**'; dotfiles matched; '**' never descends
+  into symlinked directories) but walks with os.scandir so entries are
+  classified without extra stat() calls; OSError per entry or directory is
+  swallowed; a non-directory root yields nothing. Validation: leading '/' ->
+  NotImplementedError('Non-relative patterns are unsupported'); empty
+  pattern in non-recursive mode -> ValueError(f'Unacceptable pattern:
+  {pattern!r}'); '**' inside a larger component -> ValueError("Invalid
+  pattern: '**' can only be an entire path component"). Split on '/' dropping
+  empty and '.' parts; trailing '/' appends an empty part; recursive=True
+  prepends '**'; matchers are re.compile(translate(part)).match cached per
+  distinct component (excluding '', '**', '..'; '..' recurses into
+  directory/'..'); iter_dirs() yields a directory then its subdirectories
+  depth-first (children from os.scandir with is_dir(follow_symlinks=False));
+  select() descends one component at a time, matching directories only when
+  components remain, deduping double-'**' results via a seen set.
+
+EDGE CASES & ERROR HANDLING
+- Missing, non-regular, or unloadable files become per-file errors that never
+  abort the batch; KeyboardInterrupt exits 130 with a yellow notice; any
+  other top-level exception is logged and exits 1.
+
+NON-FUNCTIONAL
+- Sequential, no concurrency; deterministic sorted order; per-file verdicts
+  on stderr (loguru/cprint), summary block on stdout."""
+
 from __future__ import annotations
 import ctypes
 from fnmatch import translate

@@ -1,4 +1,133 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: fml.py, a LibCST-based formatter CLI that flattens
+multi-line print calls, function signatures, and collection literals onto single lines, with
+colored diff preview, in-place writes, and a content-addressed undo cache.
+
+PURPOSE & SCOPE
+- Single-file Termux-friendly tool. For each given .py file (or each .py file found
+  recursively under a given directory), rewrite multi-line constructs onto one line: print
+  calls, function definition signatures, and list/dict/set/tuple literals. Constructs that
+  contain comments anywhere inside are left untouched. Default mode prints a colored unified
+  diff; -w rewrites in place (backing up to a cache for --undo); -o writes the flattened
+  result to a chosen file.
+- Dependencies: libcst (hard). Stdlib only otherwise: argparse, dataclasses, difflib,
+  hashlib, os, sys, pathlib.Path, typing (List, Optional, Set).
+- Shebang (first line above the docstring): the Termux env path
+  /data/data/com.termux/files/usr/bin/env followed by "python".
+
+PUBLIC INTERFACE (exact top-level names)
+- RED = "\033[31m"; GREEN = "\033[32m"; RESET = "\033[0m" (ANSI color escapes as octal).
+- CACHE_DIR = Path.home() / ".cache" / "fml".
+- EPILOG: exact string used as the argparse epilog. First line "examples:", then nine
+  two-space-indented lines, each an invocation followed by spaces (aligned to a common
+  column) and its description: "%(prog)s" + "flatten all .py files under cwd";
+  "%(prog)s script.py" + "show colored diff of flattening"; "%(prog)s script.py -w" +
+  "flatten script.py in place"; "%(prog)s script.py -o flat.py" + "write result to flat.py";
+  "%(prog)s src/*.py -w" + "flatten all files in directory"; "%(prog)s src -w" +
+  "recursively flatten .py files under src/"; "%(prog)s --undo script.py" + "restore
+  script.py from cache"; "%(prog)s --undo src" + "restore all cached files under src/";
+  "%(prog)s --undo" + "restore all cached files". argparse substitutes %(prog)s.
+- def _patch(node, **changes): apply node.with_changes only with the keyword arguments that
+  are real dataclass field names of the node (via dataclasses.fields); return the node
+  unchanged when none apply. (Guards against libcst node API differences.)
+- class CommentFinder(cst.CSTVisitor): __init__ sets found = False; visit_Comment sets
+  found = True.
+- def check_comment(node): True iff the subtree rooted at node contains any cst.Comment.
+- def _drop_trailing_comma(items): when the last element carries an explicit cst.Comma,
+  return the sequence with that comma replaced by cst.MaybeSentinel.DEFAULT; else return the
+  items unchanged.
+- class UniversalFlattener(cst.CSTTransformer): the core transformer (see SEMANTICS).
+- def _cache_key(path: Path) -> str: sha256 hexdigest of str(path.resolve()) encoded UTF-8.
+- def cache_save(path: Path, original_source: str) -> None: mkdir CACHE_DIR (parents,
+  exist_ok); write the original source to f"{key}.orig" and str(path.resolve()) to
+  f"{key}.path", both UTF-8.
+- def cache_remove(path: Path) -> None: unlink f"{key}.orig" and f"{key}.path" if present.
+- def cache_entries(): generator yielding (resolved_path, key) for every "*.path" file in
+  CACHE_DIR whose matching ".orig" exists and whose stored path text re-parses; skip broken
+  entries; yield nothing when CACHE_DIR does not exist.
+- def undo_file(path: Path) -> int / def undo_all() -> int: see CLI BEHAVIOR.
+- def expand_paths(paths: List[Path]) -> List[Path]: directories contribute sorted
+  p.rglob("*.py") entries that are files; plain files pass through; anything else prints
+  f"Warning: {p} not found, skipping." to stderr; dedupe by resolved path, first wins.
+- def run_undo(paths: List[Path]) -> int: see CLI BEHAVIOR.
+- def print_diff(filename: str, before: str, after: str): difflib.unified_diff over
+  splitlines(keepends=True) with fromfile f"a/{filename}" and tofile f"b/{filename}";
+  lines starting with "+" are printed wrapped in GREEN/RESET, "-" in RED/RESET, others bare,
+  always with end="" so the embedded newlines carry through.
+- def process_file(path: Path, output: Optional[Path], write: bool) -> int: see CLI
+  BEHAVIOR.
+- def main(): builds argparse and exits via sys.exit; __main__ guard calls main() directly.
+
+TRANSFORMATION SEMANTICS (UniversalFlattener)
+- Keep a context_stack of tags. visit_Call pushes "call" only when the call's func is the
+  Name "print" and its subtree has no comment; visit_FunctionDef pushes "func";
+  visit_List/visit_Dict/visit_Set/visit_Tuple push "list"/"dict"/"set"/"tuple", each only
+  when the subtree has no comment. The matching leave_* pops the tag when it is on top of
+  the stack.
+- While the stack is non-empty (inside a flattenable construct), leave_ hooks rewrite
+  whitespace: leave_Comma -> no whitespace before, exactly one space after;
+  leave_ParenthesizedWhitespace -> one space; leave_Arg -> empty whitespace_after_arg;
+  leave_Parameter -> when it has a comma, one space after that comma; left brackets/parens
+  (LeftParen, LeftSquare, LeftCurlyBrace) -> empty whitespace_after; right ones ->
+  empty whitespace_before; leave_DictElement -> empty before the colon, one space after.
+- leave_Call for a print call additionally sets whitespace_after_func and
+  whitespace_before_args to empty and drops the argument list's trailing comma.
+- leave_List / leave_Dict / leave_Set drop the trailing comma of their elements;
+  leave_Tuple drops it only when it holds more than one element (single-element tuples keep
+  their comma so semantics are preserved).
+- leave_FunctionDef returns _patch(updated_node, params=updated_node.params) (no structural
+  change; flattening comes from the whitespace hooks).
+
+CLI SURFACE
+- argparse.ArgumentParser(description="Flatten multi-line constructs in Python files.",
+  epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter). Positional paths
+  (nargs="*", type=Path, help "Files or directories to flatten (default: .)"); -w/--write
+  (store_true, help "Update files in place"); -o/--output (type=Path, help "Write output to
+  specific file"); --undo (store_true, help "Restore files from cache instead of
+  flattening").
+- --undo with -o or -w triggers parser.error("--undo cannot be combined with -o") /
+  parser.error("--undo cannot be combined with -w"); otherwise exit with run_undo(paths).
+- -o with more than one positional path triggers parser.error("-o can only be used with one
+  input file").
+- No positional paths defaults to [Path(".")]; expand_paths then selects files; empty
+  selection prints "No Python files matched." to stderr and exits 1.
+- process_file per file: read UTF-8 (any exception -> stderr f"Error reading {path}: {e}",
+  rc 1); cst.parse_module then visit with UniversalFlattener (any exception -> stderr
+  f"Error parsing {path}: {e}", rc 1); when the new source equals the original print
+  f"{path}: No changes needed." (rc 0); without -w and without -o, print_diff(str(path),
+  source, new_source) and return 0; otherwise the target is output if given else the file
+  itself, and when target.resolve() == path.resolve() first cache_save(path, source);
+  with -o write the new source to the output file and print f"Wrote flattened version to
+  {output}"; with -w write a sibling temp file named path.name + ".tmp" then os.replace it
+  onto path and print f"Updated {path} in place (run with --undo to restore)."; any write
+  exception prints f"Error writing {target}: {e}" to stderr and returns 1.
+- run_undo: with no paths, undo_all(). With paths: existing files become targets; resolved
+  directories additionally pull in every cache entry whose stored path lies under them
+  (Path.relative_to succeeds); missing paths print f"Warning: {p} not found." to stderr;
+  dedupe targets by resolved path; when empty print "No files to undo." to stderr and
+  return 1; otherwise undo_file each, and return 1 if any failed.
+- undo_file: missing f"{key}.orig" -> stderr f"{path}: no cached version found." rc 1;
+  restore failure -> stderr f"Error restoring {path}: {e}" rc 1; success writes the cached
+  text back to the path, removes the cache entry, prints f"Restored {path} from cache.",
+  rc 0.
+- undo_all: no entries -> print "Cache is empty; nothing to undo." rc 0; each entry writes
+  its .orig content back to the stored path, unlinks .orig and .path, prints
+  f"Restored {orig_path}"; failures print f"Error restoring {orig_path}: {e}" to stderr;
+  rc 0 when at least one restored else 1.
+- Overall exit code: 1 when any processed file failed, else 0.
+
+EDGE CASES & NON-FUNCTIONAL
+- Constructs with embedded comments are never flattened (both tag pushing and the
+  whitespace rules depend on check_comment).
+- Empty collections, single-argument calls, and already-flat code are left unchanged
+  ("No changes needed." path).
+- The cache is keyed by resolved input path only (sha256); -o to a different file creates
+  no cache entry, so --undo cannot restore it.
+- In-place rewrites are atomic (temp file + os.replace); cache and -o writes are plain
+  write_text calls, UTF-8 everywhere.
+- Pure deterministic tree transformation: no timestamps, no config files; output identical
+  across runs on the same input."""
+
 import argparse
 import ast
 import dataclasses

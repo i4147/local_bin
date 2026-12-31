@@ -1,5 +1,318 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+"""PROMPT: pystrip.py - a parallel Python comment/docstring stripper CLI.
+
+PURPOSE & SCOPE
+- Implement a single-file CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python";
+  Linux + Termux) that strips comments, docstrings and blank lines from Python files
+  in place, using one of three backends (tree-sitter, libcst, ast), with backups,
+  diffs, dry-run/check modes, parallel pools and a JSON run report.
+- __version__ = "2.0.0". The argparse parser is built with description=__doc__ and
+  formatter_class=argparse.RawDescriptionHelpFormatter, so this docstring is the
+  parser description shown by --help.
+
+DEPENDENCIES
+- Hard at module import: libcst (as cst) and tspack (an external helper exposing
+  tree_sitter parsers via tspack.get_parser(language_key)).
+- Hard inside main(): concurrent.futures, loguru logger, and rich (Console, Progress,
+  BarColumn, TextColumn, TaskProgressColumn, TimeElapsedColumn, Text) - imported
+  unconditionally at main() entry, so rich must be importable even without --rich.
+- Lazy/optional: tree_sitter and tree_sitter_python (only for the tree-sitter
+  backend), joblib (imported at run_tasks() entry for every pool method), fastwalk
+  (an optional external Rust walker, only with --fastwalk), tempfile (lazy).
+- main() pre-checks optional dependencies with importlib.util.find_spec and calls
+  parser.error("install dependencies: python -m pip install " + " ".join(missing))
+  for: tree_sitter + tspack (+ tree_sitter_python when tspack is absent) with the
+  tree-sitter backend; libcst with the libcst backend; joblib with --pool-method
+  joblib; rich with --rich.
+
+CLI SURFACE (exact; parsed with parse_intermixed_args())
+- inputs: nargs="*", type=Path, metavar="PATH", help "Files/directories to process
+  (default: current directory recursively)".
+- -V/--version: action="version", version "%(prog)s {__version__}".
+- -c (store_true): strip comments, keep directives and headers.
+- -d (store_true): strip function/class docstrings, keep module docstrings.
+- -a/--all (store_true): strip ALL comments and docstrings, including module docs,
+  headers and directives.
+- -b/--backend: choices ("tree-sitter", "libcst", "ast"), default "tree-sitter".
+- --remove-blank-lines (store_true): remove blank lines outside strings (usable
+  alone).
+- --pool-method: choices=METHODS (below), default "mp.map".
+- -j/--jobs/--workers (dest="workers"): type=int, default 4.
+- --chunksize: type=int, default None (adaptive, up to 64).
+- --exclude-dir: append, default [], metavar="NAME" (directory basenames).
+- --exclude: append, default [], metavar="GLOB".
+- --exclude-ext: append, default [], metavar="EXT" (dot optional).
+- --max-size: type=int, metavar="BYTES" (skip larger files; negative is an error).
+- --report-json: type=Path, metavar="PATH" (atomic machine-readable run report).
+- --error-log: type=Path, default Path("strip_python.errors.log"); created only on
+  error; rotated at 5 MB with 3 kept.
+- --diff (store_true); --backup (store_true, NAME.bak, refuses to overwrite);
+  --dryrun/--dry-run (store_true); --check (store_true, dry-run + exit 1 when any
+  file would change); --preserve-mtime; --no-fsync (Termux/FUSE friendly);
+  --follow-symlinks (resolve top-level inputs only; nested symlinks still refused);
+  -t/--time (per-file timings); --rich (progress bar); --color (auto|always|never,
+  default auto); --log-file (type=Path, DEBUG level); --log-level (DEBUG|INFO|
+  WARNING|ERROR, default WARNING).
+- Post-parse normalization and validation (parser.error on failure): --check forces
+  dryrun; when none of -c/-d/--all/--remove-blank-lines is given, both -c and -d
+  default on; --workers must be at least 1; --chunksize at least 1; --max-size
+  non-negative; --exclude-dir entries must be non-empty basenames without "/" or
+  backslash (message "--exclude-dir accepts a directory basename, not a path; use
+  --exclude for patterns"); "cf.interpreter requires Python 3.14+" when the
+  InterpreterPoolExecutor is unavailable.
+- Entry: main() -> int and entrypoint() -> int; "if __name__ == '__main__':
+  mp.freeze_support(); raise SystemExit(entrypoint())". entrypoint catches
+  KeyboardInterrupt (logs "Interrupted; already committed source updates are not
+  rolled back.", returns 130) and any other Exception (logs "Fatal unhandled
+  error", returns 1).
+
+FUNCTIONAL REQUIREMENTS
+- main() flow: parse; normalize; dependency check; color = "always" or (auto and
+  stdout isatty and NO_COLOR unset). With --rich build a rich Progress on a
+  stderr Console (force_terminal True for always, False for never, else None;
+  no_color when never) with columns: task description, bar, percentage,
+  completed/total, elapsed. Configure loguru: logger.remove(),
+  logger.configure(extra={"traceback": "", "file_path": ""}), format
+  "<level>{level: <7}</level> | {message}"; sink is the progress console (via
+  Text.from_ansi, colorize=False) when rich is on, else sys.stderr (colorize only
+  when always, or auto and stderr isatty and NO_COLOR unset), both at
+  --log-level; plus an ERROR-level file sink on --error-log (delay=True,
+  encoding utf-8, rotation 5 MB, retention 3, diagnose=False, format
+  "{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[file_path]} | {message}"
+  followed by a newline and "{extra[traceback]}"); an optional DEBUG-level
+  --log-file sink with the same format. Sink setup failure logs
+  "Cannot configure log output: {}" and returns 1.
+- Discovery: inputs default to the CWD; --follow-symlinks resolves top-level
+  inputs (expanduser().resolve(), falling back to expanduser()). Each input must
+  exist unless it has a symlink component (else FileNotFoundError "Input does not
+  exist: {path}"). --fastwalk requires an importable "fastwalk" module with a
+  callable walk_files (else AttributeError "fastwalk.walk_files is missing or is
+  not callable"). Excludes = --exclude globs plus "*.{ext}" built from
+  --exclude-ext (leading dots stripped). paths = sorted(iter_input_files(inputs,
+  use_fastwalk=..., exclude_dirs=frozenset(args.exclude_dir), excludes=...,
+  issues=discovery_issues)), then the absolute --error-log/--log-file/--report-json
+  paths are removed, then --max-size filtering (stat each file; oversize files are
+  skipped with a debug log; stat errors keep the file). Discovery failures: log
+  "Cannot load your fastwalk.walk_files API: {}. Install your custom fastwalk
+  package." for ImportError/AttributeError, else "File discovery failed: {}";
+  both return 1.
+- A FileOptions(comments, docstrings, backend, blank_lines, strip_all, dryrun,
+  backup, diff, preserve_mtime, no_fsync) and one Task(path, options) per file are
+  built; log "Found {} Python files; backend={}, pool={}, workers={}, dryrun={}";
+  with --all also log the warning "--all removes executable shebangs, encoding
+  comments and tool directives too."
+- Results loop over run_tasks(...): count processed; append report rows
+  {path, modified, bytes_reduced, elapsed_seconds, error, backup}; on error count
+  it and log "{name}: {error}" bound with the result's traceback and path; on
+  success accumulate saved bytes and modified count, debug-log details, print the
+  colorized diff when present (progress console or stdout), and without --rich
+  print "{name:<{width}}  {green(saved)}{timing}" (width = longest name; timing =
+  two spaces + "{elapsed:.4f}s" with -t; green renders "{n:,}" in SGR 32 when
+  color). With --rich advance the progress task and set its description to the
+  file name (plus a timing line with -t). A pool failure counts as an error and
+  logs "Execution backend failed: {}".
+- --report-json writes (atomically, indent=2, ensure_ascii=False, trailing
+  newline) a dict with keys version, dryrun, check, backend, pool_method, walker
+  ("fastwalk" or "pathlib"), discovered, processed, complete (processed ==
+  discovered), unreported_files, changed, errors, source_bytes_reduced,
+  elapsed_seconds, discovery_errors ([{path, error}...]), files (the rows).
+  Failure logs "Cannot write JSON report {}: {}" and counts as an error.
+- Final stdout: blank line + "{label}: {green(total)} bytes" where label is
+  "Would reduce source bytes" (dry-run), "Total source bytes reduced" (backup) or
+  "Total space freed"; --check prints "Would modify {n} file(s)." or "No files
+  would be modified."; plain dry-run prints "Dry run: {n} file(s) would change;
+  no source files or backups written."; backup without dry-run prints "Backup
+  copies consume additional space; byte totals count source files only."; errors
+  print "Errors: {n}; details logged to {error_log name}" to stderr; -t prints
+  "Total elapsed: {seconds:.4f}s". Logs "Finished: {} changed, {} errors, {}
+  source bytes reduced, {:.4f}s". Exit: 1 when any errors; 1 when --check and
+  changed; else 0.
+
+PUBLIC INTERFACE (module top level; exact)
+- __version__: str = "2.0.0"; _Edit = tuple[int, int, bytes]; METHODS: tuple of 21
+  pool-method names: mp.map, mp.imap, mp.imap_unordered, mp.map_async, mp.starmap,
+  mp.starmap_async, mp.apply, mp.apply_async, threadpool.(same 8), cf.process,
+  cf.thread, cf.interpreter, joblib.
+- SKIP_DIRS: frozenset[str] = {".git", ".hg", ".svn", ".bzr", ".venv", "venv",
+  "env", ".env", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache",
+  ".ruff_cache", ".cache", ".tox", ".nox", ".ipynb_checkpoints", "build", "dist",
+  "out", "target", ".eggs", "site-packages", ".idea", ".vscode", "htmlcov",
+  "coverage"}.
+- @dataclass(slots=True) StripFileResult: path: Path; saved: int = 0; modified:
+  bool = False; error: str | None = None; elapsed: float = 0.0; diff: str = "";
+  backup: Path | None = None; traceback: str = "".
+- @dataclass(frozen=True, slots=True) FileOptions: comments=False, docstrings=
+  False, backend="tree-sitter", blank_lines=False, strip_all=False, dryrun=False,
+  backup=False, diff=False, preserve_mtime=False, no_fsync=False.
+- @dataclass(frozen=True, slots=True) Task: path: Path; options: FileOptions.
+- class WalkFiles(Protocol): __call__(self, root: str | Path, /) -> list[Path].
+- @dataclass(frozen=True, slots=True) DiscoveryIssue: path: Path; error: str.
+- class ASTStripper - base stripper (see algorithms); subclasses TSStripper
+  (tree-sitter comment collection; parser from tspack.get_parser("python") with a
+  fallback to tree_sitter.Parser(tree_sitter.Language(tree_sitter_python.
+  language()))) and CSTStripper (libcst-based strip()).
+- Functions: _scandir_glob(root, pattern, *, recursive=False) -> Iterator[Path];
+  make_diff(before: str, after: str, name: str) -> str; create_backup(path: Path,
+  original: bytes, *, no_fsync: bool = False) -> Path; remove_blank_lines(source:
+  str) -> str; _cst_transformer_types(strip_all: bool) -> tuple of two
+  CSTTransformer classes; _libcst_strip(source: str, comments: bool, docstrings:
+  bool, strip_all: bool = False) -> str; get_worker_stripper(options: FileOptions)
+  -> ASTStripper; process_file(task: Task) -> StripFileResult;
+  check_interpreter_backend(backend: str) -> str; process_file_wire(payload:
+  bytes) -> bytes; result_from_wire(payload: bytes) -> StripFileResult;
+  should_skip(path: Path, root_dir: Path) -> bool; is_python_file(path: Path,
+  issues: list[DiscoveryIssue] | None = None) -> bool; is_skip_dir(path: Path) ->
+  bool; has_symlink_component(path: Path) -> bool; record_discovery_error(path:
+  Path, exc: Exception, issues) -> None; is_excluded(path: Path, root: Path,
+  patterns: tuple[str, ...]) -> bool; pathlib_walk_files(root_dir: Path, *,
+  exclude_dirs=frozenset(), excludes=(), issues=None) -> Iterator[Path];
+  iter_python_files(root_dir: Path, *, use_fastwalk=False, exclude_dirs=(),
+  excludes=(), issues=None) -> Iterator[Path]; iter_input_files(inputs, *,
+  use_fastwalk=False, exclude_dirs=(), excludes=(), issues=None) ->
+  Iterator[Path]; _run_pool_operation(pool, operation, tasks, chunk) ->
+  Iterator[StripFileResult]; run_tasks(tasks: list[Task], method: str, workers:
+  int, chunksize: int | None = None) -> Iterator[StripFileResult];
+  write_json_report(path: Path, report: dict[str, object]) -> None;
+  colorize_diff(diff: str, color: bool) -> str; main() -> int; entrypoint() ->
+  int.
+- class _WorkerState: strippers cache dict keyed by (backend, comments, docstrings,
+  blank_lines, strip_all).
+
+ARCHITECTURE & ALGORITHMS
+- ASTStripper(strip_comments, strip_docstrings, remove_blank_lines=False,
+  strip_all=False): each strip flag becomes "or strip_all". Keeps: shebangs
+  (first line starting "#!"), encoding cookies (first two lines matching the bytes
+  pattern "coding" + ":" or "=" + optional whitespace + letters/digits/underscore/
+  dot/hyphen), and directive comments matching, case-insensitively, a hash,
+  optional spaces, then type|fmt|ruff|editor at a word boundary. strip() parses
+  with ast, encodes to UTF-8, applies docstring edits then comment edits (only
+  when a "#" byte remains), decodes back, optionally removes blank lines, and
+  (when changed and blank lines were not removed) re-parses with ast as a guard.
+- Comment collection (default tokenizer-based): tokenize the source; for each
+  COMMENT token not kept, compute byte offsets; when only spaces/tabs precede it
+  on the line, cut from line start through the line end; otherwise cut the comment
+  plus immediately preceding spaces/tabs. TSStripper overrides this by walking
+  tree-sitter nodes of type "comment" with the same line/keep logic.
+- Docstring collection (ast-based, shared): for Module/FunctionDef/
+  AsyncFunctionDef/ClassDef whose first body statement is a string constant
+  expression - module docstrings only under strip_all - when the docstring is
+  alone on its lines, the next statement is not another string, and (it is a
+  module or the block has more statements), remove the whole lines; a module
+  docstring followed by a non-string statement is cut with an optional trailing
+  semicolon; every other case is replaced by the bytes "pass" so blocks never
+  become empty. Edits are applied sorted; overlapping edits raise ValueError
+  "Overlapping source edits".
+- CST backend (_libcst_strip): validate with ast.parse, parse with
+  cst.parse_module, visit a docstring remover then a comment remover
+  (classes built per strip_all, cached on the current thread under the attribute
+  "_strip_python_cst_types_v1"), and ast.parse the result. The comment remover
+  keeps header shebang/cookie comments and directive comments (unless strip_all),
+  dropping comment EmptyLines and clearing trailing comments. The docstring
+  remover replaces or drops the first statement of suites (SimpleStatementSuite
+  first statement becomes Pass with the same semicolon; a sole docstring line in
+  an IndentedBlock with more body and no trailing comment is dropped, its
+  leading lines merged onto the next statement, when that next statement is not
+  itself a docstring; otherwise the first statement becomes Pass); under
+  strip_all the module docstring is removed with the same next-string care.
+- remove_blank_lines(source): protect lines spanned by multi-line tokens, lines
+  whose predecessor ends with a backslash (line continuation), and the first two
+  lines when they contain an encoding cookie; drop lines that are blank after
+  stripping spaces/tabs/formfeed/CR/LF; then require identical ast.dump (without
+  attributes) before and after, else raise ValueError "Blank-line removal would
+  change the AST; not written".
+- strip_file(path, *, dryrun=False, backup=False, show_diff=False,
+  preserve_mtime=False, no_fsync=False) -> StripFileResult: refuse symlinks
+  (ValueError "Refusing to replace a symbolic link"); capture atime/mtime when
+  preserving; read bytes and decode via tokenize.detect_encoding; strip; when the
+  text changed: serialize with "utf-8" under strip_all else the detected
+  encoding, verify the serialized bytes' own encoding declaration decodes back
+  to the same text (else ValueError "Output encoding declaration does not match
+  serialized source"); record saved bytes and modified; build the diff when
+  requested (make_diff with fromfile "a/{name}", tofile "b/{name}", appending a
+  backslash + "No newline at end of file" marker line for unterminated lines);
+  unless dry-run:
+  optionally create_backup (which re-checks the file has not changed), then
+  atomically write (mkstemp ".{name}." prefix in the parent dir, ".tmp" suffix,
+  write + flush + optional fsync, chmod to the original mode, refuse replacement
+  when the path became a symlink or its bytes changed mid-run - RuntimeError
+  "File changed while processing; not replaced" - then os.replace and unlink of
+  the temp in a finally), and restore times via os.utime. Any exception becomes
+  result.error "{ExcType}: {exc}" plus a full traceback, zeroing saved/modified.
+- create_backup: exclusive-create ("xb") "{name}.bak" holding the original bytes
+  (optional fsync, chmod to the source mode); on any error unlink and re-raise.
+- Discovery: iter_python_files expanduser().absolute()s the root; refuses roots
+  with any symlink component; a regular file input is yielded when it passes
+  should_skip vs its parent, the parent is not excluded, it is not excluded by
+  glob and is_python_file; a non-directory non-file input raises ValueError
+  "Input is not a regular file or directory: {root}"; skipped-directory roots
+  yield nothing. Default walker (pathlib_walk_files): iterative stack walk using
+  _scandir_glob(directory, "*", recursive=True), skipping symlinked directories,
+  SKIP_DIRS and *.egg-info directories and excluded paths, classifying entries
+  via cached scandir info or lstat, recording OSError per entry as DiscoveryIssue
+  (also logged via loguru bound with traceback/file_path). fastwalk branch
+  imports fastwalk.walk_files, resolves relative results against the root, and
+  applies the same skip rules with a safe-parents cache. is_python_file accepts
+  ".py" (case-insensitive) or, for extensionless files, a "#!" first line whose
+  interpreter (after shlex splitting, resolving "env" with the first non-flag
+  non-assignment argument) matches python/pypy with optional 2/3 or dotted
+  version suffixes. iter_input_files deduplicates across inputs and records
+  per-input errors.
+- _scandir_glob: a pure-os.scandir reimplementation of Path.glob/rglob ("*" is
+  non-recursive, recursive=True prepends "**"); supports *, ?, [...] and
+  whole-component ** (never descending symlinked directories), rejects
+  non-relative patterns (NotImplementedError "Non-relative patterns are
+  unsupported"), empty non-recursive patterns (ValueError "Unacceptable pattern:
+  {pattern!r}") and "**" inside a component (ValueError "Invalid pattern: '**'
+  can only be an entire path component"); ".." components are allowed; duplicate
+  results from double-"**" patterns are deduplicated.
+- Pools (run_tasks): workers = min(workers, len(tasks)); chunk = chunksize or
+  max(1, min(64, ceil(len(tasks) / (4 * workers)))); chunk < 1 raises ValueError
+  "chunksize must be at least 1". "mp." and "threadpool." prefixes select
+  multiprocessing.pool Pool/ThreadPool with the suffix operation (map, imap,
+  imap_unordered, map_async, starmap, starmap_async, apply, apply_async; unknown
+  raises ValueError "Unknown pool operation: {operation}"). "cf.process",
+  "cf.thread", "cf.interpreter" select the corresponding concurrent.futures
+  executor (missing InterpreterPoolExecutor raises RuntimeError "{name} requires
+  Python 3.14+"); cf.interpreter first probes every needed backend inside the
+  pool via check_interpreter_backend (stripping "x = 1 # probe") and raises
+  RuntimeError "{backend} cannot run in InterpreterPoolExecutor: {problem}. Use
+  -b ast or --pool-method cf.process instead." on failure, then ships tasks as
+  JSON bytes (process_file_wire) and decodes results (result_from_wire). Any
+  other method uses joblib Parallel(n_jobs=workers, backend="loky",
+  return_as="generator") with delayed(process_file). run_tasks imports joblib at
+  entry, so joblib must be importable for every pool method.
+- Worker strippers are cached per thread (attribute
+  "_strip_python_worker_state_v1") keyed by (backend, comments, docstrings,
+  blank_lines, strip_all); process_file wraps strip_file and converts any
+  exception into an error result with traceback.
+
+EDGE CASES & ERROR HANDLING
+- Symlinks: top-level inputs may be resolved with --follow-symlinks; every nested
+  symlink (file or directory component) is refused/skipped; strip_file refuses to
+  replace symlinks.
+- Backups never overwrite (exclusive create); failures unlink the partial file.
+- Writes are refused when the file changed mid-run (symlink or content re-check
+  against the bytes originally read).
+- Output encoding: strip_all re-encodes as UTF-8; otherwise the declared encoding
+  is kept and its cookie must still match the serialized bytes.
+- Blank-line removal is AST-verified; token-level protections keep multiline
+  strings, continuations and encoding cookies intact.
+- Every per-file exception is captured into StripFileResult (error + traceback)
+  and counted; discovery errors become DiscoveryIssue records; the run still
+  finishes and exits 1 when any error occurred.
+- Empty task lists are a no-op; oversize files are skipped with a debug log.
+- NO_COLOR, non-TTY stdout and --color never disable color everywhere.
+
+NON-FUNCTIONAL
+- Determinism: files processed from a sorted list; diffs and reports are stable.
+- Performance: adaptive chunking (up to 64), per-thread stripper caches, scandir-
+  based globbing, optional external fastwalk; fsync can be skipped on Termux/FUSE.
+- Atomicity: source writes, backups and the JSON report all use mkstemp +
+  os.replace with cleanup on failure; the temp file is always unlinked.
+- Exit codes: 0 success; 1 errors, fatal errors, or --check with pending changes;
+  130 on Ctrl-C."""
+
 from __future__ import annotations
 import argparse
 import ast

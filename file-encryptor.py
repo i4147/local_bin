@@ -1,49 +1,206 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-file-encryptor: file-encryption operations and auditing helpers.
+"""PROMPT: file-encryptor.py - Shamir shares, age rotation, entropy audit.
 
-Commands: secret-share split|recover age-rotate age-rollback
-encfs-audit
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI named file-encryptor (shebang
+  '#!/data/data/com.termux/files/usr/bin/env python', 'from __future__ import annotations')
+  bundling four password-independent file-security utilities: Shamir secret sharing
+  (split/recover,GF(256)), age ciphertext rotation with rollback manifest, rollback, and a
+  heuristic high-entropy file audit.
+- Stdlib only: argparse, contextlib, hashlib, json, math, os, pathlib.Path, shutil, stat,
+  struct, sys, time, typing.Any; lazily imported: tempfile, secrets, subprocess.
+- Expected user-facing failures raise AppError(Exception) ('Expected, user-facing application
+  error.'); main catches AppError and OSError, prints 'error: {exc}' to stderr and returns 2.
 
-Secret-share format (version 1) -------------------------------- A
-share file consists of:
+CLI SURFACE (build_parser(); prog='file-encryptor', description 'Password-independent file
+security utilities.'; the description is a literal string, not the docstring)
+- Subparsers dest='command', required=True.
+- 'secret-share' (help 'split or recover a secret file') has nested subparsers
+  dest='secret_action', required=True:
+  - 'split': positional input (file to split; use a random recovery key); --threshold/-t
+    type=int required (shares required); --shares/-n type=int required (total shares to
+    create); -O/--out-dir default '.'; -f/--force store_true (allow replacing existing output
+    files).
+  - 'recover': positional shares nargs='+' (share files); --output/-o required; -F/--force
+    store_true (allow replacing the output file).
+- 'age-rotate' (re-encrypt .age files for new recipients): paths nargs='*' default ['.']
+  metavar PATH; -i/--identity action='append' required (old age identity file; repeatable);
+  -N/--new-identity action='append' (identity used to verify new ciphertext; defaults to
+  --identity); -r/--recipient action='append' required (new age recipient; repeatable);
+  -a/--age-bin default 'age'.
+- 'age-rollback': positional manifest (path to age-rotate manifest.json); -R/--force
+  store_true (restore even if current files changed).
+- 'encfs-audit' (heuristically find high-entropy files lacking key backup references): paths
+  nargs='*' default ['.'] metavar PATH; -k/--key-backup-index (JSON index, e.g.
+  '{"files":{"relative/file.age":"vault://ref"}}'); -m/--min-entropy type=float default 7.5;
+  -M/--min-bytes type=int default 256; -s/--sample-bytes type=int default 65536; -j/--json
+  store_true.
+- main() -> int (no argv parameter): after parse_args, cross-validate: split requires
+  2 <= threshold <= shares <= 255 (parser.error 'require 2 <= --threshold <= --shares <= 255');
+  encfs-audit requires --sample-bytes >= --min-bytes >= 1 (parser.error 'require
+  --sample-bytes >= --min-bytes >= 1') and 0.0 <= --min-entropy <= 8.0 (parser.error
+  '--min-entropy must be between 0 and 8'). Then run args.func(args); AppError/OSError ->
+  'error: {exc}' on stderr, exit 2; success exit 0. __main__ guard: raise SystemExit(main()).
 
-8 bytes magic: b"FESHARE\\0" 4 bytes unsigned big-endian JSON header
-length N bytes UTF-8 JSON header, encoded with sorted keys and no
-extra spaces S bytes share payload (one GF(256) polynomial evaluation
-per secret byte) 32 bytes SHA-256(header_bytes || payload)
+CONSTANTS & HELPERS
+- SHARE_MAGIC: bytes = b'FESHARE' plus one NUL byte; SHARE_VERSION: int = 1;
+  MAX_HEADER_SIZE: int = 16*1024; CHECKSUM_SIZE: int = 32.
+- sha256_file(path) -> str: stream the file in 1 MiB chunks into hashlib.sha256, return
+  hexdigest.
+- atomic_write(path: Path, data: bytes, *, force: bool = False, mode: int | None = None) ->
+  None: mkdir parents; if path exists and not force raise AppError('Refusing to overwrite
+  existing file: {path}'); tempfile.mkstemp(prefix='.{path.name}.', dir=parent); if mode is
+  given os.fchmod; write/flush/fsync via os.fdopen; re-check the exists/force condition;
+  os.replace; on any exception close the fd (suppressed), unlink the temp (missing_ok) and
+  re-raise.
 
-The JSON header contains: format, version, threshold, total, index,
-secret_length, secret_sha256
+GF(256) ARITHMETIC (field polynomial x^8 + x^4 + x^3 + x + 1, reduction constant 0x11B)
+- gf_mul(a, b) -> int: shift-and-XOR multiply reducing the high bit with 0x11B.
+- gf_pow(value, exponent) -> int: square-and-multiply over gf_mul.
+- gf_div(a, b) -> int: b == 0 raises AppError('Invalid share set: division by zero in
+  GF(256)'); otherwise gf_mul(a, gf_pow(b, 254)).
 
-GF(256) uses the AES irreducible polynomial x^8 + x^4 + x^3 + x + 1
-(0x11b).
-The per-share checksum detects accidental damage; it is not an
-authentication mechanism.
-The secret digest lets recovery detect an incorrect reconstruction,
-but it can enable guessing attacks against low-entropy secrets.
-Use this command for randomly generated recovery keys, not passwords
-or other low-entropy data.
-Keep shares private and in separate locations.
+SHAMIR SECRET SHARING
+- make_share_payload(secret: bytes, threshold: int, index: int) -> bytes: draw
+  secrets.token_bytes(len(secret) * (threshold - 1)) random coefficients; for each secret
+  byte evaluate an independent degree-(threshold-1) polynomial at x = index: value starts as
+  the secret byte and XOR-accumulates gf_mul(coefficient_k, index**k) for k = 1..threshold-1
+  (powers of index computed by repeated gf_mul); output one byte per secret byte.
+- Share file layout (version 1): 8-byte magic; 4-byte unsigned big-endian header length; N
+  bytes UTF-8 JSON header (json.dumps with sort_keys=True, separators=(',', ':'),
+  ensure_ascii=True); S bytes payload (one polynomial evaluation per secret byte); 32-byte
+  SHA-256 digest of (header bytes || payload). The checksum detects accidental damage only,
+  not tampering; the embedded secret digest enables wrong-reconstruction detection but
+  enables guessing attacks on low-entropy secrets - the tool targets randomly generated
+  recovery keys, not passwords.
+- encode_share(header: dict[str, Any], payload: bytes) -> bytes assembles the layout;
+  header over 16 KiB raises AppError('Share header is unexpectedly large').
+- decode_share(path: Path) -> tuple[dict[str, Any], bytes] validates in order: read errors ->
+  'Cannot read share {path}: {exc}'; too-short or wrong magic -> 'Not a file-encryptor
+  share: {path}'; header length outside 1..MAX_HEADER_SIZE -> 'Invalid share header length';
+  truncated -> 'Truncated share file: {path}'; checksum mismatch (secrets.compare_digest of
+  SHA-256(header||payload)) -> 'Share checksum mismatch (corrupt or modified file): {path}';
+  bad JSON/UTF-8 -> 'Invalid share header: {path}'; header keys must be exactly {format,
+  version, threshold, total, index, secret_length, secret_sha256} -> 'Unexpected share header
+  fields: {path}'; format must equal 'file-encryptor-secret-share' -> 'Unsupported share
+  format: {path}'; version must equal 1 -> 'Unsupported share version: {version}';
+  threshold/total/index/secret_length must be int (type check) -> 'Invalid numeric share
+  metadata: {path}'; 2 <= threshold <= total <= 255 -> 'Invalid threshold or share count';
+  1 <= index <= total -> 'Invalid share index: {path}'; secret_length == len(payload) ->
+  'Share payload length mismatch: {path}'; secret_sha256 must be a 64-char str -> 'Invalid
+  secret digest in share header: {path}'.
+- command_secret_split: input must be an existing regular file else AppError('Input is not a
+  regular file: {source}'); create out_dir; share filenames '{input.name}.share-{index:02d}
+  -of-{shares:02d}.feshare' for index 1..shares; without --force refuse if any exists
+  (AppError 'Refusing to overwrite: ' + comma-joined existing paths); write each share with
+  atomic_write(..., force=args.force, mode=stat.S_IRUSR | stat.S_IWUSR); on failure delete
+  already-created files (only when not --force) to avoid partial sets, then re-raise. Print
+  'Created {shares} shares; any {threshold} can recover the input.' followed by each path.
+- command_secret_recover: fewer than 2 share paths -> AppError('Provide at least two share
+  files'); decode all; headers must agree on format, version, threshold, total,
+  secret_length and secret_sha256 else 'Shares do not belong to the same set'; duplicate
+  indices -> 'Duplicate share index supplied'; fewer than threshold -> 'Need at least
+  {threshold} shares; got {n}'; use the first threshold shares; per byte reconstruct via
+  Lagrange interpolation at x = 0: value = XOR over i of gf_mul(y_i, product over j != i of
+  gf_div(x_j, x_i XOR x_j)); verify SHA-256 of the result equals secret_sha256 else
+  'Recovered data digest mismatch; shares may be inconsistent'; atomic_write(output, ...,
+  force=args.force, mode 0o600); print 'Recovered {n} bytes to {output}'.
 
-Age rotation ------------ The command processes files ending in .age,
-decrypts and re-encrypts each with the age CLI, and verifies the new
-ciphertext by decrypting it and comparing plaintext hashes.
-It saves original ciphertexts and a manifest in a new
-.age-rotate-backup-* directory under the target directory.
-This is not a substitute for an independent backup.
+AGE ROTATION (delegates to the external age CLI)
+- age_run(age_bin, arguments) -> None: subprocess.run([age_bin, *arguments], stdin=DEVNULL,
+  stdout=PIPE, stderr=PIPE, check=False); FileNotFoundError -> AppError('Cannot find age
+  executable: {age_bin}'); nonzero exit -> AppError('age command failed (exit {code})' plus
+  ': {stderr}' when stderr (utf-8/replace, stripped) is non-empty).
+- age_decrypt(age_bin, identities, ciphertext, output): ['--decrypt', ('--identity', i)...,
+  '--output', str(output), str(ciphertext)].
+- age_encrypt(age_bin, recipients, plaintext, output): [('--recipient', r)..., '--output',
+  str(output), str(plaintext)].
+- is_within(path, root) -> bool: True when path.resolve() is under root.resolve().
+- command_age_rotate: each path arg resolved; directories rotate recursively; files must end
+  '.age' else 'warning: skipping non-.age file: {path}' to stderr and then rotate that single
+  file under its parent; missing paths warn 'warning: path not found: {raw}' on stderr.
+- _age_rotate_root(root, args, explicit_files: list[Path] | None = None): locate the binary
+  with shutil.which(args.age_bin) else AppError('Cannot find age executable: {args.age_bin}');
+  create '{root}/.age-rotate-backup-{%Y%m%d-%H%M%S}-{secrets.token_hex(3)}' with mode 0o700;
+  candidates = explicit files, else os.walk(root, followlinks=False) pruning symlinked
+  directories and the backup dir itself, collecting non-symlink .age files. No candidates ->
+  rmdir the backup and print 'No .age files found.'. Otherwise, inside a
+  tempfile.TemporaryDirectory('.age-rotate-stage-', dir=root): for each candidate (sorted,
+  numbered from 1) stage plain/rotated/verified files; decrypt with --identity, re-encrypt
+  with --recipient, decrypt again with --new-identity or --identity; AppError('Plaintext
+  verification failed for {relative}') when sha256_file(plain) != sha256_file(verified).
+  Then copy originals into backup/files/<relative> (copy2, parents created) building entries
+  {'path', 'backup_path', 'original_sha256'} (posix relative paths); write manifest.json
+  {'format': 'file-encryptor-age-rotate-rollback', 'version': 1, 'root': str(root),
+  'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'entries': [...]} as
+  json indent=2 sort_keys + trailing newline, mode 0o600; then record 'rotated_sha256' per
+  entry and rewrite the manifest with force=True. Finally replace each original via copy2 to
+  a '.{name}.rotate-tmp' sibling plus os.replace; if any replacement fails, restore the
+  already-replaced files from the backup via '.{name}.restore-tmp' siblings and re-raise. On
+  any outer failure remove the backup directory only when empty, then re-raise. Success
+  prints 'Rotated {n} file(s).', 'Rollback manifest: {path}' and 'Keep the backup directory
+  until the new recipients have confirmed access.'.
+- command_age_rollback: read and parse manifest (OSError/decode/JSON errors ->
+  AppError('Cannot read rollback manifest: {exc}')); must be a dict with format
+  'file-encryptor-age-rotate-rollback', version 1 and a list 'entries' else
+  'Unsupported or invalid rollback manifest'; root = manifest['root'] resolved, must be a
+  directory else 'Original directory is unavailable: {root}'; each entry must be a dict;
+  original = (root/entry['path']).resolve(), saved = (root/entry['backup_path']).resolve();
+  both must stay inside root else 'Manifest path escapes the original directory'; saved must
+  exist else 'Missing rollback ciphertext: {saved}'; original must exist else 'Current
+  ciphertext is missing: {original}'; without --force, when entry has 'rotated_sha256' and
+  the current file hash differs -> 'Current file changed since rotation; refusing rollback:
+  {original} (use --force to override)'. Restore loop: backup checksum must equal
+  'original_sha256' else 'Backup checksum mismatch: {saved}'; copy2 to '.{name}.rollback-tmp'
+  and os.replace. Print 'Restored {n} file(s) from {manifest}'.
 
-Encfs audit ----------- Entropy and magic-byte checks are only
-heuristics.
-The optional key-backup index is an operator-maintained JSON file of
-the form: {"files": {"relative/path/file.age":
-"vault://backup/reference"}} A candidate is marked AT_RISK if it has
-no non-empty entry in this index.
-The tool cannot verify that a listed backup exists or corresponds to
-the key.
+ENTROPY AUDIT
+- MAGIC_PREFIXES: tuple of known-plaintext prefixes to skip: b'age-encryption.org/v1' +
+  newline; b'-----BEGIN PGP MESSAGE-----'; b'-----BEGIN AGE ENCRYPTED FILE-----';
+  b'Salted__'; gzip (chr(31) + chr(139)); ZIP ('PK' + chr(3) + chr(4)); PNG (chr(137) +
+  'PNG' + CR + LF + chr(26) + newline); JPEG (chr(255) + chr(216) + chr(255)); b'SQLite
+  format 3' + NUL; b'%PDF-'; chr(127) + b'ELF'; the FESHARE magic.
+- shannon_entropy(data: bytes) -> float: byte-frequency Shannon entropy in bits/byte; 0.0
+  for empty input.
+- command_encfs_audit: optional -k index loaded as JSON; must be a dict whose 'files' value
+  is a dict else AppError('Key-backup index must contain a "files" object'); path args are
+  resolved: directories audited recursively, single files audited under their parent,
+  missing paths warn on stderr.
+- _encfs_audit_root(root, args, backup_refs, explicit_files=None): os.walk(followlinks=
+  False) pruning symlinked directories and names starting '.age-rotate-backup-' or
+  '.age-rotate-stage-'; consider regular non-symlink files; read at most --sample-bytes
+  (read errors print 'WARNING: cannot read {path}: {exc}' to stderr and skip); skip samples
+  shorter than --min-bytes, files starting with a MAGIC_PREFIX, and entropy below
+  --min-entropy. A candidate record is {'path': posix-relative, 'sample_bytes': len,
+  'entropy_bits_per_byte': round(entropy, 4), 'status': 'UNVERIFIED_KEY_BACKUP' when the
+  key-backup index has a non-empty string reference for the path else 'AT_RISK',
+  'key_backup_reference': the reference or None}. Sort by path. Report object: {'directory':
+  str(root), 'heuristic': {'minimum_sample_bytes', 'sample_bytes',
+  'minimum_entropy_bits_per_byte', 'note': 'High entropy is not proof of encryption; key
+  references are not verified.'}, 'candidates': [...]}. --json prints json.dumps(report,
+  indent=2, sort_keys=True); otherwise print 'Scanned: {root}', 'High-entropy candidates:
+  {n} (threshold {min_entropy:.2f} bits/byte)', per item '{status:22} entropy={entropy:.4f}
+  {path}' (status left-aligned in 22 columns) plus '  index reference: {ref}' when present,
+  and a closing 'Note: results are heuristic; verify candidates and backup references
+  manually.'.
 
-"""
+EDGE CASES & ERROR HANDLING
+- The split cleanup deletes files only this invocation created and only without --force.
+- Rollback refuses drift without --force and verifies backup checksums; no automatic redo
+  exists if rollback itself fails midway.
+- Symlinked directories are never followed during rotation or audit walks; share files and
+  manifests are written 0o600.
+- All AppError/OSError messages go to stderr with exit code 2; argparse errors exit 2 via
+  parser.error.
+
+NON-FUNCTIONAL
+- Atomic replacement everywhere (mkstemp + fsync + os.replace); rotation stages and verifies
+  every replacement before touching any original; manifest records both original and rotated
+  hashes before files are replaced.
+- Streaming hash for large files; audit samples only the leading bytes (default 64 KiB).
+- Share recovery is O(secret_len * threshold^2) GF operations; splitting is O(secret_len *
+  threshold) with fresh randomness per share from the secrets module."""
 
 from __future__ import annotations
 import argparse

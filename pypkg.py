@@ -1,4 +1,256 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: pypkg.py, a site-packages manager that repacks installed
+pure-Python packages into zip archives stored under a pylibs directory (wired onto sys.path via a
+sitecustomize.py hook it installs), and can revert those zips back into site-packages.
+
+PURPOSE & SCOPE
+- Single-file interactive CLI, argparse description "Repack pure-Python site-packages into zips,
+  or revert them back.".
+- Two modes: forward (pack eligible installed packages into zips, verify importability, then
+  uninstall the loose files) and reverse/revert (unpack zips from pylibs back into site-packages
+  and delete the archives).
+- Stdlib only (argparse, base64, hashlib, json, os, re, shutil, site, sys, sysconfig, typing,
+  zipfile; py_compile, subprocess and tempfile imported lazily where used).
+- Target Linux and Termux/Android, Python 3.11+; first line is the Termux env-python shebang.
+
+FUNCTIONAL REQUIREMENTS - PATHS AND ENVIRONMENT
+- pylibs_dir(): $PYPKG_PYLIBS if set, else ~/pylibs, returned as an absolute path.
+- site_dir(): $PYPKG_SITE_DIR if set (absolutized); else the sysconfig "purelib" path when it is
+  an existing directory; else the first existing entry of site.getsitepackages(); else
+  $PREFIX/lib/python{major}.{minor}/site-packages when it exists; otherwise abort with
+  SystemExit("could not locate a system site dir (sysconfig gave {purelib!r})").
+- cache_path(): $PYPKG_CACHE if set (absolutized), else ($XDG_CACHE_HOME or ~/.cache) joined with
+  "pypkg/cache.json".
+- norm(name): re.sub(r"[-_.]+", "-", name).strip().lower() (PEP 503 normalization).
+- PROTECTED normalized names are never offered or touched: pip, setuptools, pkg-resources,
+  wheel, distutils-hack, sitecustomize, usercustomize, _virtualenv.
+
+FUNCTIONAL REQUIREMENTS - CLI SURFACE (parse_args, no argv parameter)
+- -f/--file FILE: read package names to process from FILE (one per line or comma separated, with
+  '#' comments) instead of prompting.
+- -l/--list: list available packages (or packed archives with --reverse) and exit without
+  modifying anything.
+- -n/--dry-run: preview planned changes without writing, extracting, or deleting files.
+- -r/--reverse (aliases -R/--revert, -u/--undo, all dest="reverse"): unpack zipped packages from
+  pylibs back into site-packages and remove the zips.
+- -F/--force-pyc-revert: allow --revert to unpack .pyc-only zip archives.
+- -p/--pyc: argparse.BooleanOptionalAction, default False; write compiled .pyc into the zips
+  instead of .py sources.
+- -N/--no-cache: do not read or write the scan cache.
+- -e/--rescan: discard cached scan data for this site dir and rebuild it.
+- -E/--retry-failed: offer packages that failed in an earlier run again.
+- -o/--optimize: int, choices (0, 1, 2), default 0; optimization level for --pyc.
+- Entry point: _main() -> int; __main__ guard raises SystemExit(_main()).
+
+FUNCTIONAL REQUIREMENTS - STARTUP OUTPUT AND CACHE
+- Print "System site dir: {sd}", "Zip output dir:  {pl}", "Interpreter:     {sys.version
+  first token}"; when dry-run and not --list also "Dry-run:         enabled (no files or cache
+  will be modified)".
+- Cache file holds {"version": CACHE_VERSION (3), "sites": {site_dir: {...}}} with per-site keys
+  "dists", "pkgs", "failed". load_cache returns the empty skeleton on OSError/ValueError or when
+  version/sites are invalid. save_cache(path, data, dry_run=False) is a no-op in dry-run;
+  otherwise writes via a "{path}.tmp{pid}" temp file and os.replace, printing
+  "(could not write cache {path}: {e})" on OSError. --no-cache disables both loading and saving
+  (cache object None); --rescan replaces the site's entry with a fresh dict.
+
+FUNCTIONAL REQUIREMENTS - SCANNING SITE-PACKAGES (list_installed)
+- Distribution metadata: every *.dist-info / *.egg-info directory in sd yields name/version
+  (dirname minus suffix, rpartition on "-"), top-level names (from top_level.txt lines; else
+  from RECORD first path components, skipping "..", *-info and .data entries and stripping a
+  .py suffix; else {name with - replaced by _}), an editable flag (direct_url.json containing
+  dir_info.editable true), and mtime_ns; results are cached by directory mtime.
+- Editable markers scanned separately: *.egg-link stems, __editable__.<name>(-version)?.pth
+  filenames, __editable___<name>_finder references inside .pth import lines, and .pth path lines
+  pointing at directories outside sd (adds both the target basename and the .pth stem).
+- Package entries: directory entries of sd that are .py module files or directories, skipping
+  names starting with "__", "bin", protected names, and .dist-info/.egg-info/.egg-link/.pth/.pyc
+  suffixes. For each, compute editable = symlinked OR name in editable markers OR any owning
+  dist editable OR any owning dist name in markers; multi_top = any owning dist has more than
+  one distinct normalized top OR owns more than one of the entries seen; fingerprint fp =
+  [lstat mtime_ns, [[dist dir, dist mtime] ...], editable, multi_top]. npy/nbin/namespace come
+  from the cache when fp matches, else from analyze() (count of .py files and of binary files -
+  extensions .so/.pyd/.dylib/.dll/.exe or containing ".so." - via a sorted walk that skips
+  __pycache__ and .pyc/.pyo) plus is_namespace (module -> False; directory without __init__.py
+  -> True; __init__.py whose first 4096 chars match declare_namespace|extend_path -> True).
+- A package dict has keys: entry, name, fp, version (first owning dist's or ""), dist_names
+  (normalized dist names set), dists (owning dist dirs), path, is_module, editable, multi_top,
+  pure (nbin == 0), namespace, failed (cached fingerprint equals fp), npy, nbin. Only entries
+  with npy > 0 are kept. Prints "Scanned {total} entries ({hits} from cache)" when a cache
+  object is passed. Unreadable sd aborts with SystemExit("cannot list site dir {sd}: {e}").
+- skip_reason precedence: "editable install", "multiple top-level directories/modules", "contains
+  compiled files, not pure-Python", "namespace package", "name contains '_' or '-'",
+  "failed in a previous run (use --retry-failed)", else None (eligible).
+
+FUNCTIONAL REQUIREMENTS - SCANNING PYLIBS (list_packed)
+- Every *.zip / *.whl / *.egg file in pl (sorted): open with zipfile, count non-directory
+  entries, collect *.dist-info/*.egg-info top dirs separately from other top-level entries, note
+  has_py / has_pyc / pyc_only (pyc without py). Inferred package name = the first sorted
+  non-"__" top-level entry with a trailing .py/.pyc stripped, else the filename stem's name
+  part. Unreadable archives print "  ! skipping unreadable archive {fname}: {e}" and are
+  skipped. Result dicts: entry, name, dist_name, version, path, dist_names (normalized filename
+  name and inferred name), dist_dirs, top_entries, has_py, has_pyc, pyc_only, count.
+
+FUNCTIONAL REQUIREMENTS - SELECTION AND LISTING
+- print_list_report: forward mode prints (after a blank line) "Eligible pure-Python packages in
+  {sd}:" with lines "  {i:2d}. {name:<28} {version or '?':<12} py files: {npy}", then a
+  "Skipped / ineligible packages:" block with "  -  {name:<28} {version or '?':<12} ({reason})",
+  then "Currently packed in {pl}:" with "  *  {entry}" lines. Reverse mode prints "Packed
+  archives in {pl} (target site dir: {sd}):" with lines "  {i:2d}. {name:<28} {version or
+  '?':<12} entries: {count:<4} [{pyc-only|source (.py)|other}] -> {entry}". Empty lists print
+  "  (none found)".
+- select_packages (interactive): numbered list "  {i:2d}. {name:<30} {version or '?':<14}
+  {extra}" where extra is "py files: {npy}" for installed packages or "entries: {count}" plus
+  " [pyc-only]" for archives; optional hidden_note line; prompt loop
+  "Enter numbers/names separated by commas, 'a' = all, or blank (Enter) to exit: ". Blank or
+  EOF/interrupt returns []; "a"/"all" returns everything; comma tokens resolve via find_pkg
+  (1-based index for digits; normalized name/entry match; then dist_names membership) with
+  "(not recognized: {tok})" feedback; no valid tokens re-prompts with "  Nothing selected.".
+- select_from_file(path, allp, reverse=False): read the file (SystemExit "cannot read {path}:
+  {e}" on OSError); per line drop '#' comments, split on [,\s]+, trim each token at the first of
+  = < > ! ~ ; [ @; digits are ignored; unknown tokens print "  skip {tok}: not found in
+  {site_dir or pylibs_dir}"; forward mode also skips ineligible ones with "  skip {tok}:
+  {reason}"; results deduplicated.
+
+FUNCTIONAL REQUIREMENTS - PACKING (forward)
+- process_package: target zip is {pl}/{name}-{version}.zip (or {name}.zip without a version).
+  Dry-run prints "  [dry-run] Would pack {name} [{.pyc (optimize=N) or .py sources}] ->
+  {out_zip} and remove {entry}{', remove ' + dists when present}" and returns True. Real run
+  prints "  Repacking {name} -> {out_zip}", builds the zip in a TemporaryDirectory
+  (prefix="pypkg-") next to the output, then atomically os.replace's it into place:
+  - Sources mode: a single-module package writes name.py; a package directory writes every
+    walked file under name/{relpath}. Matching .dist-info/.egg-info directories of owning dists
+    are embedded afterwards.
+  - --pyc mode: each .py is compiled with py_compile.compile(..., doraise=True,
+    optimize=optimize) into a staged .pyc and stored as the .py path with a .pyc suffix;
+    non-.py files are copied verbatim; compile failures print "  ! compile failed for {arc}:
+    {e}" and fail the package.
+  - Empty or failed builds print "  FAIL {name}: zip incomplete, discarded" (or the exception)
+    and the partial zip is removed.
+- Import verification: test_zip_import runs a subprocess [sys.executable, "-c", code] with the
+  zip prepended to sys.path, imports the package, asserts the module's __file__ starts with the
+  zip path, and prints "IMPORT_OK {file}"; env has PYTHONNOUSERSITE=1 and no PYTHONPATH,
+  timeout 120 s, cwd = tempfile.gettempdir(). Failure returns the last four non-empty
+  stderr/stdout lines joined with "; " (or "exit code N"); success returns None. On failure the
+  zip is deleted, "  import test FAILED for {name}: {err}" and "  -> NOT uninstalling {name}
+  (the zip is not importable)" are printed, and the package is not uninstalled.
+- On success "  import test OK" then uninstall_pkg removes the loose install: the package
+  path (rmtree for plain directories, os.remove otherwise), __pycache__/{name}.*.pyc for
+  single modules, and each owning dist-info directory that no longer has any top-level entry
+  left in sd; prints "  uninstalled from site dir: {list}" or "  (no site-dir entries removed
+  for {name})". Removal errors print "  ! could not remove {path}: {e}".
+- Before any real packing, pl is created (os.makedirs exist_ok) and ensure_sitecustomize runs:
+  sd/sitecustomize.py gets the managed block appended unless the start marker is already
+  present; the block is a template formatted with the pylibs path (both plain and via !r)
+  consisting of: marker comment line "# pypkg-managed: {pylibs}", imports of os as _os and sys
+  as _sys, a blank line, "_DIR = {pylibs!r}", an if _os.path.isdir(_DIR): block that iterates
+  sorted(_os.listdir(_DIR), reverse=True) and for entries ending in .zip/.whl/.egg that are
+  files inserts their full path at sys.path position 0 when not already on sys.path, and the end
+  marker comment "# end-pypkg-managed: {pylibs}". Prints "sitecustomize.py written to: {path}";
+  OSError prints "Could not write sitecustomize.py in {sd}: {e}" and fails the run (exit 1).
+
+FUNCTIONAL REQUIREMENTS - REVERTING (reverse)
+- revert_package unpacks an archive into sd via a staging TemporaryDirectory
+  (prefix="pypkg-revert-") inside sd: every member path is normalized (backslashes to slashes,
+  leading slashes stripped) and rejected with RuntimeError "unsafe archive member path:
+  {name!r}" when it contains a ".." component; extracted tops are moved over existing entries
+  (existing entries removed first); when the archive carries no .dist-info/.egg-info directory a
+  minimal one is synthesized (see below); finally the zip file is removed. Messages:
+  "  Reverting {entry} -> {sd}", "  FAIL {entry}: archive is empty", "  FAIL reverting
+  {entry}: {e}", "  restored {sorted tops} and removed {entry}" (or a warning variant when the
+  zip could not be deleted). pyc-only archives are skipped with "  SKIP {entry}: archive
+  contains only .pyc files (pass --force-pyc-revert to extract anyway)" unless -F. Dry-run
+  prints "  [dry-run] Would extract {entry} ({tops}{ + synthesized <dist-info> note}) -> {sd}
+  and remove {entry}".
+- Synthesized dist-info (_synthesize_dist_info): directory {name with - -> _}-{version or
+  0.0.0}.dist-info containing METADATA ("Metadata-Version: 2.1", "Name:", "Version:" lines),
+  WHEEL ("Wheel-Version: 1.0", "Generator: pypkg-revert", "Root-Is-Purelib: true",
+  "Tag: py3-none-any"), top_level.txt (top path components of the extracted files with .py/.pyc
+  stripped, "__"-prefixed excluded, falling back to the dist name), INSTALLER ("pypkg"), and a
+  RECORD with sha256/urlsafe-base64 (padding stripped) hashes and sizes for each existing file
+  plus "{dist}/RECORD,," for itself.
+- After each revert round, cleanup_sitecustomize_if_empty removes the managed block from
+  sitecustomize.py when no .zip/.whl/.egg remains in pylibs: the block between the start and
+  end markers is cut (regex, DOTALL) and the file rewritten, or deleted entirely when nothing
+  else remains ("Removed empty sitecustomize.py from: {path}" / "Removed pypkg hook from:
+  {path}"); dry-run prints the matching "[dry-run] Would ..." messages.
+
+FUNCTIONAL REQUIREMENTS - MAIN FLOW (_main)
+- Reverse mode prints "Mode:            reverse / revert (unpack zips -> site-packages)".
+  --list prints the packed report and exits 0. --file processes the selection once, then prints
+  "\nDone: {ok}/{len} reverted." (exit 0 only when all succeeded). Interactive mode loops:
+  list packed archives, select, revert selection, clean up sitecustomize, save cache, print the
+  Done line; loop ends on an empty selection; exit 1 if any round failed.
+- Forward --list prints the forward report (eligible + skipped + packed), saves the cache, and
+  exits 0. Forward --file: scan, optionally clear failed flags (--retry-failed), select from
+  file, pack each (recording per-package failures in the cache "failed" map keyed by name with
+  the fingerprint), save cache, print "\nDone: {ok}/{len} repacked.", exit 0 only when all
+  succeeded. Interactive forward mode loops the same way over eligible packages (hidden note
+  "({n} ineligible/skipped packages hidden; run with --list to see all)" when any), with
+  --retry-failed honored only on the first pass.
+- Cache saves are always dry-run-aware; failures never abort the run, they only mark the cache
+  and the exit code.
+
+PUBLIC INTERFACE
+- Top-level functions (exact signatures):
+  - norm(name: str) -> str; pylibs_dir() -> str; site_dir() -> str
+  - is_binary(fname: str) -> bool; iter_files(path: str) -> Iterable[tuple[str, str]]
+  - analyze(path: str) -> tuple[int, int]; cache_path() -> str
+  - load_cache(path: str) -> dict[str, Any]; save_cache(path: str, data: dict[str, Any], *,
+    dry_run: bool = False) -> None
+  - is_namespace(path: str, is_module: bool) -> bool; skip_reason(p: dict[str, Any]) ->
+    Optional[str]
+  - _is_dist_editable(dist_dir: str) -> bool; _scan_editable_markers(sd: str) -> set[str]
+  - read_dists(sd: str, cached: Optional[dict[str, Any]] = None) -> dict[str, dict[str, Any]]
+  - list_installed(sd: str, cache: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]
+  - list_packed(pl: str) -> list[dict[str, Any]]
+  - print_list_report(sd: str, pl: str, allp: list[dict[str, Any]], packed: list[dict[str,
+    Any]], reverse: bool) -> None
+  - find_pkg(pkgs: list[dict[str, Any]], tok: str) -> Optional[dict[str, Any]]
+  - select_packages(pkgs: list[dict[str, Any]], title: str, hidden_note: str = "") ->
+    list[dict[str, Any]]
+  - select_from_file(path: str, allp: list[dict[str, Any]], reverse: bool = False) ->
+    list[dict[str, Any]]
+  - _write_dist_info_into_zip(sd: str, pkg: dict[str, Any], zf: zipfile.ZipFile) -> None
+  - build_zip_pyc(sd: str, pkg: dict[str, Any], out_zip: str, optimize: int) -> tuple[bool, int]
+  - build_zip_sources(sd: str, pkg: dict[str, Any], out_zip: str) -> tuple[bool, int]
+  - test_zip_import(zip_path: str, name: str) -> Optional[str]
+  - _rm(path: str) -> bool; uninstall_pkg(sd: str, pkg: dict[str, Any]) -> list[str]
+  - _synthesize_dist_info(sd: str, pkg_name: str, version: str, installed_files: list[str])
+    -> str
+  - revert_package(sd: str, pkg: dict[str, Any], force_pyc: bool = False, dry_run: bool = False)
+    -> bool
+  - ensure_sitecustomize(sd: str, pl: str, *, dry_run: bool = False) -> bool
+  - cleanup_sitecustomize_if_empty(sd: str, pl: str, *, dry_run: bool = False) -> None
+  - process_package(sd: str, pl: str, pkg: dict[str, Any], use_pyc: bool, optimize: int, *,
+    dry_run: bool = False) -> bool
+  - parse_args() -> argparse.Namespace; _main() -> int
+- Module constants: PROTECTED (set of normalized names listed above); SITECUSTOMIZE_START /
+  SITECUSTOMIZE_END ("# pypkg-managed: {pylibs}" / "# end-pypkg-managed: {pylibs}"); the
+  SITECUSTOMIZE_TEMPLATE format string described above; CACHE_VERSION = 3; _NS_RE =
+  re.compile(r"declare_namespace|extend_path").
+
+EDGE CASES & ERROR HANDLING
+- Never touches protected packages, "__"-prefixed entries, or the "bin" directory; packed
+  archives are matched back to their dist names via normalized names.
+- Unreadable site dir aborts; unreadable archives, failed compiles, failed import tests, and
+  failed removals degrade to per-item messages and a nonzero exit code instead of crashing.
+- Unsafe archive members (".." components) abort the single revert with a FAIL message.
+- Dry-run covers every mutation: no zip creation, no extraction, no deletion, no cache writes,
+  and prints exactly what would happen.
+- Cache is keyed by fingerprints (mtimes, dist layout, flags) so edits between runs invalidate
+  stale entries; a version bump resets the whole cache.
+- Interactive prompt treats EOF and Ctrl-C as "exit with nothing selected".
+
+NON-FUNCTIONAL
+- Deterministic ordering: directory walks and listings are sorted; Done lines and cache
+  contents are derived from sorted structures.
+- Zip writes are staged in a temp directory and moved into place with os.replace; the cache is
+  written atomically (temp file + os.replace).
+- Import verification runs in a clean subprocess (PYTHONNOUSERSITE, no PYTHONPATH, 120 s
+  timeout) so user-site interference is excluded.
+- Performance: filesystem scans reuse an on-disk cache; zips use ZIP_DEFLATED; everything is
+  single-process."""
+
 from __future__ import annotations
 import argparse
 import base64

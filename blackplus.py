@@ -1,18 +1,185 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-black-plus: Black formatter (line-length 120, py311) with adoption
-features.
+r"""PROMPT: blackplus.py - Black wrapper with ratchet and cache extras.
 
-Uses Black's public API: black.format_str(src, mode=black.Mode(...))
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ formatter front-end around Black's public API
+  (black.format_str(src, mode=Mode(...))). All actual formatting is delegated to Black; this
+  module adds: --ratchet GIT_REF (format only lines changed since a ref), --interactive,
+  --explain, a .black-plus-cache.json cache, --check/--diff/--quiet/--verbose, and warnings
+  for unknown [tool.black] keys in pyproject.toml.
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux).
+- Stdlib: argparse, contextlib, dataclasses (dataclass, field), difflib, fnmatch.translate,
+  hashlib, json, os, pathlib.Path, re, sys, typing (Iterator, Optional, Sequence);
+  tomllib and subprocess imported lazily inside the functions that use them.
+- Third-party: black. At import time (after the helper _scandir_glob below is defined), try
+  "import black" and "from black import Mode, TargetVersion"; on ImportError print
+  "error: requires Black (pip install black)" to stderr and sys.exit(2).
+- The module docstring is used nowhere programmatically; argparse uses its own strings.
 
-and layers on: --ratchet GIT_REF only format lines changed since
-GIT_REF --interactive / -i show diff and prompt before writing
---explain heuristic classification of Black's changes --no-cache
-disable .black-plus-cache.json --check / --diff / --quiet / --verbose
+PUBLIC INTERFACE (exact)
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/Path.rglob() with identical pattern semantics (*, ?,
+  [...], whole-component **; dotfiles matched; ** does not descend into symlinked
+  directories) but implemented with os.scandir so entries are classified from directory
+  data without extra stat() calls. recursive=True mirrors root.rglob(pattern) (prepends a
+  ** component), otherwise mirrors root.glob(pattern). Pattern rules: leading "/" raises
+  NotImplementedError("Non-relative patterns are unsupported"); empty pattern with
+  recursive=False raises ValueError(f"Unacceptable pattern: {pattern!r}"); "**" appearing
+  inside a non-whole component raises ValueError("Invalid pattern: '**' can only be an
+  entire path component"). Non-dir root yields nothing. Matching uses
+  re.compile(fnmatch.translate(part)).match per component; "" component (trailing slash)
+  matches the directory itself; ".." components are traversed.
+- @dataclass PlusConfig: line_length: int = 120; target_versions: set = field(
+  default_factory=set); string_normalization: bool = True; preview: bool = False;
+  ratchet: Optional[str] = None; interactive: bool = False; explain: bool = False.
+  __post_init__(): when target_versions is empty, look up TargetVersion.PY311; if the
+  installed Black lacks it print "warning: this Black build has no TargetVersion.PY311;
+  target versions ignored" to stderr and keep the empty set, else use {PY311}.
+  black_mode() -> black.Mode(line_length=..., target_versions=..., string_normalization=...,
+  preview=...). mode_hash() -> sha256 hexdigest (first 16 chars) of json.dumps(sort_keys=True)
+  of {"black_version": black.__version__, "line_length", "target_versions": sorted version
+  .name strings, "string_normalization", "preview"}.
+- CACHE_VERSION = 1.
+- class FormatCache: __init__(self, path: Path, mode_hash: str) -> None -- load existing JSON
+  file if it parses and its "version" equals CACHE_VERSION, taking its "entries" dict;
+  JSONDecodeError/OSError leave the cache empty. is_clean(self, file: Path, content_hash:
+  str) -> bool -- entry lookup by str(file.resolve()); True iff entry exists, its "mode_hash"
+  equals the current mode_hash and its "output_hash" equals content_hash. mark_clean(self,
+  file: Path, output_hash: str) -> None -- store {"mode_hash", "output_hash"} keyed by
+  resolved path string. save(self) -> None -- write_text(json.dumps({"version":
+  CACHE_VERSION, "entries": ...}, indent=2, sort_keys=True)), suppressing OSError.
+- def ratchet_ranges(file: Path, git_ref: str) -> Optional[list[tuple[int, int]]] -- run
+  ["git", "diff", "--unified=0", git_ref, "--", str(file)] with capture_output=True,
+  text=True, timeout=10, check=False; return None on SubprocessError/FileNotFoundError or
+  non-zero exit; otherwise parse hunk headers matching the regex
+  ^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@ and collect 0-indexed half-open ranges
+  (start_1 - 1, start_1 - 1 + count) where count defaults to 1 when the group is absent;
+  count 0 (pure deletion) adds nothing.
+- def _overlaps(ranges: Sequence[tuple[int, int]], start: int, end: int) -> bool -- any
+  [s, e) intersects [start, end): s < end and e > start.
+- def apply_ratchet(original: str, formatted: str, ranges: list[tuple[int, int]]) -> str --
+  split both texts with splitlines(keepends=True); diff via
+  difflib.SequenceMatcher(None, orig_lines, fmt_lines, autojunk=False); walk get_opcodes()
+  skipping "equal"; for replace/delete hunks (i2 > i1) apply iff the original-side range
+  [i1, i2) overlaps a ratchet range; for pure insertions apply iff [i1 - 1, i1 + 1)
+  overlaps (insertion touches the neighboring lines); when a hunk applies, emit
+  orig_lines[pos:i1] then fmt_lines[j1:j2] and set pos = i2; finally append
+  orig_lines[pos:]. Conservative: hunks that join/split across a boundary are applied
+  whole (never miss a change).
+- def unified_diff(original: str, formatted: str, filename: str) -> str --
+  "".join(difflib.unified_diff(..., fromfile=f"a/{filename}", tofile=f"b/{filename}"))
+  over keepends lines.
+- def _classify(orig_slice: list[str], fmt_slice: list[str]) -> list[str] -- heuristic
+  reasons: more fmt lines -> "split ({n}{arrow}{m} lines)"; fewer -> "joined ({n}{arrow}{m}
+  lines)" (arrow is chr(0x2192)); single quotes in original plus more double quotes in
+  formatted -> "quotes {arrow} double"; tab in original -> "tabs {arrow} spaces"; two or
+  more spaces in original while formatted (newlines stripped) has no "  +non-space" ->
+  "multiple spaces {arrow} single"; any original line ending " \n" -> "trailing whitespace
+  removed"; empty original but non-empty formatted -> "blank line(s) inserted"; non-empty
+  original but empty formatted -> "blank line(s) removed"; any formatted line (lstripped)
+  starting with "def " or "class " -> "def/class blank-line normalization"; if still empty,
+  ["reformatted"].
+- def explain_diff(original: str, formatted: str) -> str -- same SequenceMatcher walk; per
+  non-equal opcode emit "lines {i1 + 1}-{i2}: {reasons joined by ', '}" then "  - {line}"
+  for each original line and "  + {line}" for each formatted line (rstrip()ed); join with
+  "\n".
+- BLACK_CONFIG_KEYS: set[str] with exactly: line-length, target-version,
+  skip-string-normalization, skip-magic-trailing-comma, preview, unstable,
+  enable-unstable-feature, exclude, extend-exclude, force-exclude, include, extend-include,
+  required-version, workers, color, diff, check, quiet, verbose, fast, safe, jupyter,
+  python-cell-magics, pyi, ipynb.
+- def validate_config(path: Path) -> None -- if the file is absent, return; parse with
+  tomllib (binary open); any exception prints "warning: could not parse {path}: {e}" to
+  stderr and returns; for every key in data["tool"]["black"] not in BLACK_CONFIG_KEYS,
+  compute difflib.get_close_matches(key, BLACK_CONFIG_KEYS, n=1, cutoff=0.55) and print
+  "warning: unknown [tool.black] key {key!r}{hint}" to stderr where hint is " {em dash}
+  did you mean {match!r}?" when a match exists (em dash is chr(0x2014)) else empty.
+- @dataclass FileResult: path: Path; changed: bool = False; errored: bool = False;
+  skipped_clean: bool = False; error_message: str = "".
+- def format_file(path: Path, config: PlusConfig, cache: Optional[FormatCache], *,
+  check_only: bool, diff_only: bool) -> FileResult -- see pipeline below.
+- def iter_files(paths: Sequence[Path]) -> Iterator[Path] -- for each path: files pass iff
+  p.is_file() and suffix == ".py"; directories yield sorted(_scandir_glob(p, "*.py",
+  recursive=True)) minus any path containing a component in skip_dirs = {".git",
+  "__pycache__", ".venv", "venv", "node_modules"} (set intersection on f.parts).
+- def build_parser() -> argparse.ArgumentParser and def main(argv: Optional[Sequence[str]]
+  = None) -> int -- see CLI section.
 
-Config typo hints are printed for pyproject.toml [tool.black] keys.
+FUNCTIONAL REQUIREMENTS (format_file pipeline)
+- Read the file as UTF-8; OSError/UnicodeDecodeError -> errored=True, error_message=str(e).
+- content_hash = sha256 of the original text encoded UTF-8. If a cache is present and
+  is_clean(path, content_hash), return skipped_clean=True (no formatting work).
+- Format with black.format_str(original, mode=config.black_mode()); black.InvalidInput ->
+  errored with "cannot parse: {e}"; any other Exception -> errored with
+  "{ExceptionTypeName}: {e}".
+- When config.ratchet is set, compute ratchet_ranges(path, ratchet); if it returns ranges
+  (not None), replace formatted with apply_ratchet(original, formatted, ranges). Git
+  failures silently skip the ratchet (full format).
+- If formatted == original: when a cache exists and not diff_only, mark_clean(path,
+  content_hash); return unchanged result.
+- changed=True. If config.explain: print "=== {path} ===", then explain_diff(...), then a
+  blank line, all to stderr. If diff_only: print the unified diff to stdout and return.
+  If config.interactive: print the unified diff to stdout, then input("Apply changes to
+  {path}? [y/N] ") (strip+lower; EOFError counts as "n"); any answer other than "y"/"yes"
+  resets changed=False and returns without writing.
+- Unless check_only: write_text(formatted, encoding="utf-8") and, with a cache,
+  mark_clean(path, sha256(formatted.encode()).hexdigest()).
 
-"""
+CLI SURFACE (build_parser)
+- prog="black-plus", description="Black (line-length 120, py311) + adoption features."
+- positional "paths" nargs="*" default=["."] help "Files or directories (default: current
+  directory)".
+- --check store_true, help "Exit 1 if changes are needed; do not write".
+- --diff store_true, help "Print unified diff to stdout; do not write".
+- --interactive / -i store_true, help "Show diff and prompt before writing each file".
+- --ratchet metavar="GIT_REF" default=None, help "Only format lines changed since GIT_REF
+  (e.g. main)".
+- --explain store_true, help "Print heuristic per-hunk reasons to stderr".
+- --no-cache store_true, help "Disable .black-plus-cache.json".
+- --config type=Path default=Path("pyproject.toml"), help "pyproject.toml to validate".
+- --quiet / -q store_true; --verbose / -v store_true (no help text).
+- --version action="version" version=f"black-plus (black {black.__version__})".
+
+MAIN FLOW & EXIT CODES
+- parse args (argv optional); validate_config(args.config); build PlusConfig(ratchet=...,
+  interactive=..., explain=...); unless --quiet print "black-plus: -l 120 -t py311 (black
+  {black.__version__})" to stderr; cache = None when --no-cache else
+  FormatCache(Path(".black-plus-cache.json"), config.mode_hash()).
+- files = list(iter_files([Path(p) for p in args.paths])); when empty print "No Python
+  files found." to stderr and return 0.
+- Per file call format_file(f, config, cache, check_only=args.check, diff_only=args.diff).
+  errored -> print "error: {f}: {res.error_message}" to stderr. skipped_clean -> count it;
+  with --verbose print "clean (cached): {f}" to stderr. changed -> with --check and not
+  --diff print "would reformat: {f}" to stdout; elif not --quiet and not --diff print
+  "reformatted: {f}" to stderr. else (unchanged, not cached) -> with --verbose print
+  "clean: {f}" to stderr.
+- After the loop: cache.save() when a cache exists; with --verbose print "summary: {n}
+  files, {cached_clean} cached clean, {changes or no changes}" to stderr (the last token
+  is "changes" when any file changed else "no changes").
+- Exit codes: 123 if any file errored; 1 if --check and any file needs changes; else 0.
+  Entry guard: sys.exit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Black not installed: import-time message + exit 2 (before any CLI parsing).
+- Black without TargetVersion.PY311: warning to stderr, empty target set.
+- Unreadable/undecodable files: per-file error, continue, final exit 123.
+- Unparseable Python (black.InvalidInput): "cannot parse: ..." per-file error, exit 123.
+- Broken cache file: ignored silently (empty cache).
+- Cache writes are best-effort (OSError suppressed); cache file is plain JSON, written at
+  the end of the run only.
+- Ratchet: git failures or a ref with no diff degrade to full-file formatting; deletions
+  only are treated as nothing to format.
+- Interactive prompt declined or EOF: file left untouched, reported as unchanged.
+- Empty path list default "." walk skips VCS/venv/cache directories; sorted deterministic
+  order.
+
+NON-FUNCTIONAL
+- Files are only written after formatting succeeds and (when interactive) confirmation;
+  --check and --diff never write source files. The cache is keyed by resolved path plus a
+  mode hash covering Black version, line length, target versions, string normalization and
+  preview, so stale entries for other modes never skip work.
+- Cache hit requires the file content hash to equal the previously formatted output hash.
+- Determinism: file iteration sorted; diff output from difflib is deterministic."""
 
 from __future__ import annotations
 import argparse

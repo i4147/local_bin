@@ -1,9 +1,237 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-add_short_flags.py — Add/rewrite/strip one-letter short flags on CLI
-definitions.
+r"""PROMPT: addshortflags.py, a LibCST-based codemod CLI that adds,
+rewrites, or strips one-letter short flag aliases on argparse, click and typer CLI
+definitions across files and directories, with dry-run/check/diff/backup/parallel modes and
+stdin/stdout piping support.
 
-"""
+PURPOSE & SCOPE
+- Single-file executable, shebang "#!/data/data/com.termux/files/usr/bin/env python",
+  Python 3.11+, Linux and Termux/Android.
+- Parses Python source with libcst (import libcst as cst) so formatting and comments are
+  preserved; only flag definitions are touched. Depends on a sibling module dh for
+  SKIP_DIRS (built-in directory exclusion patterns), imported as "from dh import SKIP_DIRS".
+- Three transform modes: "add" (default; insert a short alias for long flags that lack one),
+  "fresh" (strip existing shorts, then redesign new ones), "strip" (remove shorts, keep
+  longs). Version constant __version__ = "0.3.0".
+
+FUNCTIONAL REQUIREMENTS - CLI SURFACE
+- argparse.ArgumentParser(prog="add_short_flags.py", RawDescriptionHelpFormatter),
+  description explaining it adds/rewrites/strips one-letter short flag aliases for argparse,
+  click and typer definitions, scanning files or directories, defaulting to the current
+  directory. "--version" prints "%(prog)s {__version__}".
+- Positional: paths nargs="*" metavar PATH (files or directories; default current dir).
+- Options exactly: --path/-p (append, metavar PATH, extra paths); --backup/-b (store_true,
+  backup before modifying); --backup-suffix/-S (default ".bak", metavar SUFFIX); --diff/-d
+  (unified diff per change); --diff-context/-C (int, default 3, metavar N); --write/-w
+  (modify in place); --force/-f (alias for --write); --dry-run/-n (never modify, overrides
+  --write); --check/-c (CI mode: exit 1 if any file would change; implies dry-run);
+  --fresh/-r; --strip/-s; --list/-l (print only paths that would change); --exclude/-e
+  (append, metavar GLOB); --exclude-dir (append, metavar GLOB); --include/-I (append,
+  metavar GLOB, default "*.py"); --ext/-E (append, metavar EXT, comma-separated extensions
+  like "py,pyi" expanded to "*.py" style patterns); --frameworks (metavar LIST, default
+  "argparse,click,typer", comma-separated); --jobs/-j (int, default 0 = CPU count,
+  metavar N); --max-files (int, default 0 = unlimited, metavar N); --depth (int, default
+  None = unlimited, metavar N); --quiet/-q; --verbose/-v; --ignore-errors/-i; --fail-fast;
+  --stats/-t; --alias-strategy (choices first-letter/sequential/alphabetical, default
+  first-letter, metavar STRATEGY); --require-short; --no-verify; --no-default-excludes;
+  --follow-symlinks; --color (choices auto/always/never, default auto, metavar WHEN);
+  --no-color; --stdin; --stdout; --report-json (metavar FILE, default None);
+  --no-summary; --file-timeout (float, default 30.0, metavar SECONDS, hint only - stored
+  in options but never enforced); --version.
+- Validation via parser.error (exit 2): --quiet with --verbose; --jobs < 0; --file-timeout
+  <= 0; --diff-context < 0; --max-files < 0; --depth < 0; empty --backup-suffix; --fresh
+  with --strip; --force with --dry-run; --force with --check; empty or unknown
+  --frameworks ("unknown framework(s): {names}"). --stdin additionally errors with paths or
+  --path, --backup, --write/--apply/--force (message text mentions --apply verbatim even
+  though no such flag exists), --list, --report-json, --stats, or when stdin is a tty.
+  --stdout errors with --write/--apply/--force, --backup, --list, --report-json, or when
+  the matched file count is not exactly 1.
+- Mode resolution: fresh wins over strip, else add. Write intent: --force -> True;
+  --dry-run or --check -> False; otherwise the value of --write. Colour: disabled by
+  --no-color or --color=never, enabled otherwise.
+
+FUNCTIONAL REQUIREMENTS - TRANSFORM SEMANTICS
+- Option calls are cst.Call nodes whose callee name (Attribute attr or Name) is in
+  OPTION_CALL_NAMES = {"add_argument", "option", "Option"}; "Option" alone marks a typer
+  option call. A flag is a SimpleString argument whose evaluated value starts with "-".
+  A short flag is exactly 2 chars: "-" plus an alphabetic.
+- Framework detection: inspect top-level Import/ImportFrom statements; roots in
+  SUPPORTED_FRAMEWORKS = {"argparse", "click", "typer"}. If no imports match (e.g. a piped
+  snippet), fall back to idiom detection: Call add_argument -> argparse, option -> click,
+  Option -> typer; Decorator option -> click, command -> typer. A file is processed only
+  when detected frameworks intersect the requested --frameworks set.
+- Flag inventory (_UsedFlagCollector, a cst.CSTVisitor over all option calls): collects
+  every flag string; for each "--x" also records "--no-x" (argparse BooleanOptionalAction
+  convention); for each short flag records both its lower- and upper-case forms so the
+  picker never reuses a letter already bound case-insensitively.
+- Short-flag picking (_pick_short_flag) over the letters of the long flag (leading dashes
+  stripped, underscores replaced by "-"): strategy "first-letter" tries the first letter
+  (lower then upper), then remaining letters in order; "sequential" walks every letter in
+  order (lower then upper each); "alphabetical" takes the first free "-a".."-z", "-A".."-Z".
+  Returns None when everything is taken.
+- add mode (on each option call): find the long ("--") flag args; skip a long that already
+  has a paired short (a short whose letter equals the long flag's first letter, compared
+  case-insensitively after stripping dashes and mapping "_" to "-"); when the call already
+  contains ANY short and --require-short is off, skip entirely; otherwise pick a free short
+  and insert it as a new string argument immediately before the long flag's position,
+  matching the original argument's quote character (single-char quotes only, default
+  double), with an explicit trailing comma. Chosen shorts are added to the used set as the
+  transform proceeds.
+- strip/fresh modes: remove every short flag argument from option calls, but only when the
+  call still has at least one long flag (never leave a call flagless); removed shorts are
+  discarded from the used set and recorded; commas are fixed so remaining args stay valid.
+  fresh then re-runs the add pass with the freed letters available. leave_Call always
+  applies strip first, then add.
+- typer synthesis (leave_Param, add mode only): when a function parameter's default or an
+  Annotated[...] annotation slice contains a typer Option(...) call with no flag strings,
+  synthesize a pair: long flag from the parameter name (strip leading/trailing "_", must
+  start with a letter, "_" -> "-"), short flag via the picker; bool parameters (annotation
+  exactly bool, Optional[bool], or Annotated[bool, ...]) get the combined spec
+  "--name/--no-name". Both strings are inserted after the Option call's existing
+  positional args (before the first keyword/star arg), preserving commas; the annotation
+  Subscript slice is rebuilt in place. Counts as 2 additions.
+- Post-transform verification (_verify_transform, skipped with --no-verify): the result
+  must re-parse; no previously declared flag may disappear (fresh/strip: no long flag may
+  disappear; strip additionally allows no new short flags); in add mode every new flag must
+  be a short, or a "--x/--no-x" pair, or a long flag matching some parameter name of the
+  transformed source. Violations raise ValueError with messages like "lost flags after
+  transform: [...]", "lost long flags: [...]", "unexpected new short flags: [...]",
+  "unexpected new flag: '...'".
+
+FUNCTIONAL REQUIREMENTS - FILE PROCESSING AND OUTPUT
+- process_source(source, path, opts): parse (libcst ParserSyntaxError -> status "error",
+  error "libcst: {exc}"); skip frameworks not requested (status "unchanged"); run the
+  collector then the transformer (unexpected exceptions -> "transform: {exc}"); identical
+  code -> "unchanged"; verify failures -> "verify: {exc}"; compute a unified diff
+  (fromfile "a/{path}", tofile "b/{path}", context opts.diff_context) when --diff.
+  Without --write return status "would_change"; with --write optionally copy2 the file to
+  path + backup_suffix first, then rewrite it with plain open(path, "w", encoding="utf-8"),
+  returning "changed" (write failures -> "write: {exc}").
+- Discovery: os.walk (sorted dirnames/filenames), honoring --include globs on file names
+  (default "*.py"), --exclude on file names and full paths, --exclude-dir on directory
+  names and full paths, built-in SKIP_DIRS unless --no-default-excludes, --depth by
+  counting os.sep in the relative path, symlinked dirs only with --follow-symlinks, and
+  self-exclusion by absolute path. Explicit file arguments must match includes/excludes;
+  missing paths warn "[warning] path does not exist: {path}" on stderr; results deduped by
+  absolute path. --max-files truncates with an "[info] limiting to N of M matching
+  file(s)" stderr note; zero files prints "No matching Python files found." and exits 0.
+- Per-file reporting to stderr with badges: "[error]" red + message; "[=]" dim for
+  unchanged and "[.]" dim for skipped (verbose only); --list prints just the path to
+  stdout; --diff writes the diff text to stdout; otherwise "[dry-run]" yellow or
+  "[updated]" green followed by the path and a delta label ("+added", "-removed", or
+  "+added/-removed"). Colour is disabled when opts.color is off, NO_COLOR is set, or the
+  stream is not a tty (ANSI_COLORS: green 32, yellow 33, red 31, cyan 36, dim 2).
+- Execution: workers = --jobs when > 0 else os.cpu_count() or 1; sequential loop when
+  workers <= 1 or a single file, otherwise concurrent.futures.ProcessPoolExecutor with
+  as_completed (future exceptions become per-file errors); --fail-fast stops at the first
+  error (cancelling pending futures in parallel mode); KeyboardInterrupt prints
+  "Interrupted." and returns 130.
+- Summary (stderr, suppressed by --quiet or --no-summary): "\nDone. {modified|would modify}
+  {changed+would_change} file(s); {unchanged} unchanged; {errors} error(s)." --stats adds
+  "Total aliases {added|pending}: {aliases}  removed: {removed}" and "Scanned {total}
+  file(s) in {elapsed:.2f}s ({total/files:.1f} files/s)".
+- --report-json writes a JSON object (indent=2, trailing newline) with keys version, mode,
+  write, check, elapsed_seconds (round 3), stats{total, changed, would_change, unchanged,
+  errors, skipped, aliases_added, aliases_removed}, and files[{path, status, added,
+  removed, new_aliases, removed_aliases, error, elapsed_seconds (round 4)}]. Write failure
+  prints "[error] could not write JSON report: {exc}" and exits 2 unless --ignore-errors.
+- --stdin: read all of stdin, transform as path "<stdin>" with write forced off and output
+  captured; on error print "[error] {error}" and return 2; on would-change write the
+  transformed source to stdout (diff to stderr first when --diff) and return 1 under
+  --check, else 0; unchanged echoes the original source and returns 0. --stdout behaves
+  identically for the single matched file.
+- Exit codes: 0 success/no changes; 1 --check with would-change files (or stdin/stdout
+  would-change under --check); 2 argument errors, per-file errors (unless
+  --ignore-errors), stdin/stdout read/transform errors, JSON report failures; 130 on
+  KeyboardInterrupt.
+
+PUBLIC INTERFACE (exact names and signatures)
+- Constants: __version__ = "0.3.0"; DEFAULT_INCLUDES = ("*.py",); DEFAULT_BACKUP_SUFFIX =
+  ".bak"; DEFAULT_FILE_TIMEOUT = 30.0; DEFAULT_DIFF_CONTEXT = 3; SUPPORTED_FRAMEWORKS;
+  OPTION_CALL_NAMES; ALIAS_STRATEGIES = ("first-letter", "sequential", "alphabetical");
+  TRANSFORM_MODES = ("add", "fresh", "strip"); ANSI_COLORS.
+- Dataclasses: ScanOptions (frozen; fields write=False, backup=False, backup_suffix,
+  diff=False, diff_context, list_only=False, check=False, quiet=False, verbose=False,
+  ignore_errors=False, fail_fast=False, alias_strategy="first-letter", require_short=False,
+  color=True, file_timeout, no_verify=False, mode="add", frameworks=SUPPORTED_FRAMEWORKS);
+  FileResult (path: str, status: str, added=0, removed=0, diff_text="", error="",
+  elapsed=0.0, new_aliases=list, removed_aliases=list, output_source=""); AggregateStats
+  (total, changed, would_change, unchanged, errors, skipped, aliases, removed, elapsed).
+- CST helpers: _call_name(node: cst.Call) -> str | None; _is_option_call(node: cst.Call)
+  -> bool; _is_typer_option_call(node: cst.Call) -> bool; _flag_string_value(expr:
+  cst.BaseExpression) -> str | None; _is_short_flag(flag: str) -> bool;
+  _flag_pair_matches_short(long_flag: str, short_flag: str, long_name: str) -> bool;
+  _detect_frameworks_from_module(module: cst.Module) -> set[str]; _pick_short_flag(
+  long_flag: str, used: set[str], strategy: str = "first-letter") -> str | None;
+  _param_name_to_long_flag(param_name: str) -> str | None; _subscript_slice_nodes(sub:
+  cst.Subscript) -> list[cst.BaseExpression]; _is_bool_annotation(param: cst.Param) ->
+  bool; _make_comma() -> cst.Comma.
+- Analysis/verification: _detect_frameworks(source: str) -> set[str];
+  _uses_supported_cli(source: str) -> bool (defined twice with identical bodies - one
+  definition suffices); _extract_declared_flags(source: str) -> set[str];
+  _extract_param_names(source: str) -> set[str]; _verify_transform(original_src: str,
+  transformed_src: str, mode: str = "add") -> None.
+- Classes: _UsedFlagCollector(cst.CSTVisitor) with flags: set[str] and visit_Call;
+  _ShortFlagTransformer(cst.CSTTransformer) with __init__(self, used_flags: set[str],
+  strategy: str = "first-letter", require_short: bool = False, mode: str = "add"),
+  counters added/removed, lists new_aliases/removed_aliases, helpers _flag_args(node),
+  _fix_commas(args) (staticmethod), _add_shorts(node), _strip_shorts(node), leave_Call,
+  _find_flagless_typer_option(param), leave_Param.
+- Processing/discovery/reporting: process_source(source: str, path: str, opts: ScanOptions,
+  *, capture_output: bool = False, start: float | None = None) -> FileResult;
+  process_file(path: str, opts: ScanOptions) -> FileResult; _matches_any(name, patterns)
+  -> bool; iter_python_files(root, includes, excludes, *, exclude_dirs=(), self_path=None,
+  use_default_excludes=True, follow_symlinks=False, max_depth=None) -> Iterator[str];
+  iter_input_paths(paths, includes, excludes, *, exclude_dirs=(), self_path=None,
+  use_default_excludes=True, follow_symlinks=False, max_depth=None, warn=True) ->
+  Iterator[str]; _colorize(text: str, color: str, *, enabled: bool, stream: Any =
+  sys.stderr) -> str; _delta_label(added: int, removed: int) -> str; report_result(result:
+  FileResult, opts: ScanOptions) -> None.
+- Drivers/entry: build_parser() -> argparse.ArgumentParser; _run_sequential(files:
+  list[str], opts: ScanOptions) -> list[FileResult]; _run_parallel(files: list[str], opts:
+  ScanOptions, workers: int) -> list[FileResult]; _aggregate(results: list[FileResult],
+  elapsed: float) -> AggregateStats; _write_json_report(report_path: str, results:
+  list[FileResult], stats: AggregateStats, opts: ScanOptions) -> None; _expand_exts(
+  ext_args: list[str]) -> list[str]; main(argv: list[str] | None = None) -> int; __main__
+  guard raises SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Stdlib: argparse, dataclasses, difflib, fnmatch, json, os, shutil, sys, time, typing
+  (Any, Iterator). Third-party: libcst (required, hard dependency), dh (SKIP_DIRS).
+- Single-pass design: parse once, reuse the tree for framework detection, flag inventory
+  and transformation; the transformer mutates a shared used-flags set so picks are unique
+  within a file. Timings use time.monotonic().
+- File status values: "changed", "would_change", "unchanged", "error", "skipped";
+  AggregateStats counts each bucket and sums added/removed aliases over changed and
+  would_change results.
+- Parallelism uses ProcessPoolExecutor (lazy import inside _run_parallel); ScanOptions is
+  frozen so it pickles safely.
+
+EDGE CASES & ERROR HANDLING
+- Unparsable source (libcst or verification) never becomes a file write: the result is an
+  error status with the reason prefixed "libcst: ", "transform: ", "verify: " or
+  "write: ".
+- Files that use none of the requested frameworks are silently unchanged (reported only
+  in verbose mode).
+- A short flag is never removed if that would leave an option call without any long flag
+  (argparse requires at least one option string).
+- The tool never processes its own file (self_path exclusion by absolute path).
+- --dry-run and --check force write off regardless of --write; --force cannot be combined
+  with either.
+- Keyboard interrupt during parallel execution shuts the executor down with
+  cancel_futures and exits 130.
+
+NON-FUNCTIONAL
+- Determinism: directory entries walked in sorted order; alias picks depend only on the
+  used-flag set built in a deterministic visit order.
+- Safety: writes are plain utf-8 rewrites (not atomic) but optional copy2 backups and a
+  default dry-run posture (--write is opt-in); post-transform verification re-parses and
+  audits flags unless --no-verify.
+- Performance: per-file processing parallelized with ProcessPoolExecutor; single file or
+  jobs <= 1 runs inline; --max-files caps work; elapsed times reported per file and in
+  aggregate.
+- Portability: pure Python plus libcst; no shell-outs; Termux shebang; NO_COLOR and tty
+  detection honoured for colour."""
 
 from __future__ import annotations
 import argparse

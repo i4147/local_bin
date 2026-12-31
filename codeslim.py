@@ -1,4 +1,435 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: codeslim.py -- AutoSlim, a libcst-based python code slimmer CLI.
+
+PURPOSE & SCOPE
+- Implement a single-file tool (first line: Termux shebang invoking env python from
+  /data/data/com.termux/files/usr/bin) named AutoSlim, VERSION '2.0.0', python 3.11+.
+- AutoSlim traces the import graph reachable from entry files (restricted by endpoints), then
+  regenerates a smaller, behavior-equivalent copy: imports flattened or relativized, inheritance
+  chains merged into leaf classes, one-line functions inlined at call sites, unreachable
+  defs/assignments/imports pruned. All transforms are libcst CSTTransformers, so comments and
+  formatting survive. It is both a library (AutoSlim facade plus Parser, CodeGenerator, Entry,
+  EndPoint classes) and an 'autoslim' CLI with subcommands slim, inspect, graph, verify, demo,
+  selftest.
+- Deps: libcst (import libcst as cst; from libcst.metadata import MetadataWrapper,
+  ParentNodeProvider, PositionProvider) and loguru (at import: logger.remove() then
+  logger.add(sys.stderr, level=os.environ.get('LOGURU_LEVEL', 'INFO'), format rendering time
+  HH:mm:ss, level name padded to 8, message; never used again).
+
+FUNCTIONAL REQUIREMENTS -- CLI
+- Root parser: prog='autoslim', formatter_class=argparse.RawDescriptionHelpFormatter, description
+  'Slim a python project with libcst: trace the import graph, flatten imports, merge inheritance
+  chains, inline one-liners and drop dead code -- while keeping comments and formatting.'; epilog
+  'examples:' plus five indented lines: 'autoslim slim pkg/run.py -o slim/ --merge eliminate
+  --prune-methods', 'autoslim verify pkg/run.py -o slim/ --cmd 'python -m pkg.run'', 'autoslim graph
+  pkg/run.py --dot graph.dot', 'autoslim inspect pkg/run.py', 'autoslim demo'. '-v/--version' prints
+  'autoslim (libcst edition) {VERSION}, libcst {libcst_version()}, python
+  {platform.python_version()}'; libcst_version() = importlib.metadata.version('libcst') with
+  fallbacks cst._version then 'unknown'. Subparsers: dest='command', metavar='COMMAND'; each wires
+  set_defaults(func=cmd_*) and main() returns args.func(args).
+- SHARED OPTIONS (_shared_options(sub), on slim/inspect/graph/verify): 'entries' nargs='*'
+  default=['.'] metavar='ENTRY'; '-m/--mode' choices ['file','segment'] default 'segment';
+  '-M/--merge' choices ['none','eliminate','keepone'] default 'none'; '-l/--layout' choices
+  ['flat','mirror'] default 'flat'; '-i/--inline' choices ['never','single','always'] default
+  'never'; store_true flags -p/--prune-methods, -P/--prune-decorated, -r/--prune-entry,
+  -k/--keep-unused-imports, -K/--keep-external-imports, -e/--keep-empty, -E/--emit-init,
+  -n/--no-header, -R/--resolve-installed; '-a/--map' action='append' default=[] metavar='OLD=NEW';
+  '--header' default=CODEGEN_PREFIX metavar='TEXT'; '-f/--format-with' default None metavar='CMD';
+  '-N/--entry-type' choices ['file','string'] default 'file'; '-d/--endpoint' choices
+  ['local','builtin','local+builtin'] default 'local'.
+- slim: adds required '-o/--out' plus '-O/--notes', '-j/--json', '-D/--dry-run', '-q/--quiet'. Build
+  entry + Parser (resolve_installed_modules from -R), generate. With -j print json.dumps(payload,
+  indent=2, default=str), payload = summary dict with 'notes' replaced by the deduped generator
+  notes; else unless -q print format_report(summary) and, when -O, each note as '  - {note}'. With
+  -D delete every written output afterwards (unlink(missing_ok=True)). Return 0.
+- inspect: adds '-J/--json'. Human output: parser.info(). JSON payload: 'entries' (list),
+  'endpoints' (repr), 'files' (list of dicts: file, module, imports (name -> {module, level,
+  traced}), defs, classes (name -> bases), methods (class -> names), calls, all), 'relations' (file
+  basename -> target basenames).
+- graph: adds '-t/--dot' metavar 'FILE'. Default: indented tree -- recursive walk from each entry
+  file (then unvisited files), two spaces per depth, dotted module name, '*' suffix for entry files,
+  '  (see above)' for already-printed nodes; footer blank line then '{N} module(s), * marks an entry
+  point'. With --dot: Graphviz digraph, header 'digraph autoslim {' and '  rankdir=LR; node
+  [shape=box, style=rounded];', one node per module (entry nodes add ', style="rounded,filled",
+  fillcolor="#ffe9a8"'), edges '  "{a}" -> "{b}";'; FILE '-' prints to stdout, else writes the file
+  and prints 'wrote {path} ({N} modules, {E} edges)'.
+- verify: adds '-o/--out' (default None), required '-c/--cmd', '-C/--cmd-out' (default None),
+  '-T/--timeout' (int, default 300), '-I/--ignore-stderr', '-s/--notes', '-q/--quiet'. Slim into out
+  (unset: mkdtemp(prefix='autoslim-verify-') announced to stderr as '[autoslim] writing the slimmed
+  tree to {dir}'); print the report unless quiet; run the command (shlex.split; first token
+  'python', 'python3' or sys.executable becomes sys.executable) via
+  subprocess.run(capture_output=True, text=True, timeout=timeout) in cwd=parser.source_root with
+  args.cmd, then in cwd=out with args.cmd_out or args.cmd; unless quiet print '$ (cd {cwd} &&
+  {command})  -> exit {rc}' then indented stdout-or-stderr prefixed '  | '. Print 'VERIFIED:
+  identical behaviour' when returncode, stdout and (unless -I) stderr match, else 'MISMATCH' with
+  per-stream diffs; exit 0 when identical else 1.
+- demo: '-w/--workdir' (default None), '-q/--quiet'; runs run_demo. selftest: '-W/--workdir',
+  '-q/--quiet'; runs SELFTEST checks, printing '  [PASS] ' / '  [FAIL] ' lines with labels padded to
+  the widest label, then 'all self tests passed' or '{N} self test(s) FAILED'; exit 1 on any
+  failure.
+- ENTRY RESOLUTION: _collect_entry_files expands directory ENTRY values recursively to sorted *.py
+  files (skipping paths containing '__pycache__') via _scandir_glob; plain files pass through; other
+  values stay verbatim and _build_entry raises SystemExit('no such entry file(s): {comma-joined}').
+  '-N string': each ENTRY is python source (or the contents of an existing file) wrapped as
+  StringEntry snippets entry_0.py, entry_1.py, ... _endpoints_for: root = entry.origin_root or
+  common_root of package_root of every entry; 'local' -> [LocalEndPoint(root)], 'builtin' ->
+  [BuiltinEndPoint()], 'local+builtin' -> both.
+- GENERATOR WIRING (_generator_for): each -a item must contain '=' (else SystemExit('--map expects
+  OLD=NEW, got {item!r}')), split at the first '=', both sides stripped. Mode 'file' ->
+  FileLevelCodeGenerator else SegmentCodeGenerator; merge maps {'none': None, 'eliminate':
+  ClassMerging.Eliminate, 'keepone': ClassMerging.KeepOne}; inline maps {'never': InLine.Never,
+  'single': InLine.Single, 'always': InLine.Always}; a merge level with mode file aborts
+  SystemExit('--merge needs --mode segment'), a truthy inline with mode file aborts
+  SystemExit('--inline needs --mode segment'). kwargs: layout, emit_init=True only when -E else
+  None, module_mapper=mapper or None, header='' when -n else args.header, format_with,
+  prune_unused_imports=not -k, prune_external_imports=not -K, drop_empty_modules=not -e; segment
+  mode adds prune_methods, prune_decorated, prune_entry, inline_level.
+- main(argv: Sequence[str] | None = None) -> int: argv defaults to sys.argv[1:]; when the first
+  token is neither a COMMANDS name nor a '-...' option, insert 'demo' in front; empty argv becomes
+  ['demo']; the __main__ guard raises SystemExit(main()).
+
+PUBLIC INTERFACE
+- __all__ (exact, 66 names): CODEGEN_PREFIX, REMOVE_NODE, VERSION, AutoSlim, BuiltinEndPoint,
+  CSTFileParser, ClassEntry, ClassMerging, CodeGenerator, CombinePolicy, EndPoint, EndPointManager,
+  ExceptEndPoint, FileEntry, FileLevelCodeGenerator, FileReport, FlattenImports, InLine,
+  IncludeEndPoint, InlineCandidate, InlinePlan, LocalEndPoint, MergeImportStatements, MergePlan,
+  Parser, PruneUnusedDefs, PruneUnusedImports, RelativizeImports, RemovalResult, RenameRefs,
+  Rewriter, SegmentCodeGenerator, SegmentEntry, StringEntry, SuperRewriter, TidyModule,
+  UnusedRemoval, add_codegen_header, annotate_docstring, apply_transform, assigned_names,
+  binding_names, bound_names_of, build_arg_parser, cd, chain_name, chain_root, chain_root_str,
+  chain_tail, collect_chains, collect_names, collect_string_identifiers, free_names, get_file_name,
+  import_statement_for, insert_imports, is_file_exist, is_simple_expression, main, makedirs,
+  mirror_package, name_use_counts, node_code, parse_source, run_demo, scan_module,
+  write_demo_package.
+- Constants, exact: VERSION='2.0.0'; CODEGEN_PREFIX='# Auto Generated by AutoSlim (libcst edition)';
+  SLIM_PREFIX='_slim_'; REMOVE_NODE=cst.RemovalSentinel.REMOVE;
+  SIDE_EFFECT_MODULES={'readline','site','this','antigravity','idlelib','__future__'};
+  _IDENTIFIER_RE=re.compile(r'[A-Za-z_]\w*');
+  _CHAIN_SUFFIX_RE=re.compile(r'(?:\(\)|\[[^\[\]]*\])+$'); _IMPORT_CACHE=['torch','torch.nn'] (never
+  used); Hook=Callable[[cst.CSTNode, cst.CSTNode], Any];
+  COMMANDS=('slim','inspect','graph','verify','demo','selftest'); DEMO_PACKAGE: OrderedDict[str,
+  str].
+- Path helpers: cd(target) @contextmanager chdir (expanduser) restoring cwd; makedirs(path) -> str;
+  is_file_exist(dir, filename); get_file_name(file_path) -> name minus last dot-suffix;
+  common_root(paths) -> Path (longest shared directory prefix of resolved paths; cwd when empty);
+  package_root(file_path) -> Path (walk parents while the dir has an __init__.py);
+  dotted_module_name(file_path) -> str (relative to package_root; '__init__.py' drops its component,
+  others drop '.py'); package_of(file_path) -> str ('' for a top-level module, full dotted name for
+  __init__.py); resolve_dotted(file_path, level, module_name) -> str (level<=0 -> module_name or '';
+  else drop level-1 trailing components of the owner package, append module_name);
+  mirror_package(source_dir, target_dir) -> Path (recurse into dirs holding __init__.py; symlink
+  other entries to the resolved source, falling back to copytree(symlinks=True)/copy2 on
+  OSError/NotImplementedError; skip existing destinations).
+- CST and name helpers (exact names and signatures): parse_source(code, origin='<string>') ->
+  cst.Module -- SyntaxError('Cannot parse {origin}: {exc}') from cst.ParserSyntaxError;
+  parse_file(filename) -> cst.Module -- .py only (else ValueError('AutoSlim only slims python files,
+  got: {filename}')), utf-8; add_codegen_header(module, text=CODEGEN_PREFIX) -- prepend an EmptyLine
+  comment with the first line of text unless present; node_code(node) -> str -- render any
+  statement/small statement/expression via a synthetic cst.Module; chain_name(node) -- dotted
+  Name/Attribute chain, Call appends '()', Subscript renders '[i, j]' with '?' for complex indices,
+  ':' for slices; chain_root / chain_root_str / chain_tail -- leftmost identifier of a chain, and
+  the attribute after the last dot once trailing ()/[...] suffixes are stripped (None without a
+  dot); collect_names(node) -- read Names plus attribute tails, skipping binding positions,
+  def/class/param names and imports; name_use_counts, collect_chains, collect_string_identifiers,
+  binding_names, contains_node_types, statement_name, is_docstring -- use-count map, chain set,
+  string-identifier set, Names inside a binding target, node-type membership, def/class/assignment
+  name, raw docstring literal; assigned_names(node) -- names bound by params, assignment targets,
+  for/compfor targets, with-as, except-as, walrus and import aliases; bound_names_of(stmt) -- import
+  roots or asnames ('*' for star imports), assignment targets, def/class names; free_names(node) --
+  reads minus assigned minus dir(builtins), ignoring attribute tails and keyword names;
+  apply_transform(node, transformer) -- visit a Module directly, or wrap a statement/expression in a
+  synthetic Module and unwrap (empty statement result becomes cst.RemovalSentinel.REMOVE);
+  validate_module(module, origin) -- re-parse module.code, RuntimeError('AutoSlim generated invalid
+  python for {origin}: {exc}') on failure; insert_imports(module, statements) -- insert after the
+  leading run of import-only statements, before the first def/class (leading blank/comment lines
+  stripped when inserting mid-module); import_statement_for(record: _ImportNode, source_file: str)
+  -- rebuild the record's import resolved against source_file (plain cst.Import for Import nodes,
+  else cst.ImportFrom with the resolved dotted module; None when empty); is_simple_expression(node)
+  -- names, numeric literals, Ellipsis, strings and containers without Call/Await/Yield/Lambda,
+  attributes, unary/binary ops over simple operands, call-free boolean/comparison chains;
+  annotate_docstring(stmt, origin) -- prepend comment '# Inlined from {origin} by AutoSlim.';
+  scan_module(module) -> FileReport.
+- FileReport (dataclass): module; defs: OrderedDict[str, cst.BaseStatement] (module-level functions
+  and classes); classes: dict[str, cst.ClassDef]; methods: dict[str, OrderedDict[str,
+  cst.FunctionDef]]; imports: dict[str, tuple[small-stmt, str | None, int]] (local name -> (node,
+  dotted module, relative level); '*' key for star imports); references, chains, strings,
+  annotation_strings (identifiers inside annotations), top_level_references (collect_names over
+  non-def, non-import top-level statements): set[str]; all_names: list[str]; statements:
+  list[cst.BaseStatement].
+- Entry hierarchy: Entry(metaclass=ABCMeta) with attrs entries/asts, classmethod build(*args),
+  abstract convert_to_cst(entries) and get_cache(), origin_root property (None default),
+  module_for(entry_id) (KeyError when absent), __iter__ yielding (file, module) pairs.
+  FileEntry(entry_files: str | Path | Sequence[str | Path]) resolves each path,
+  FileNotFoundError('Entry file does not exist: {entry}') when missing. StringEntry(entries: str |
+  tuple[str, str] | Sequence[Any], roots: Sequence[str] | None=None) writes snippets (str or (name,
+  source) tuples) into mkdtemp(prefix='autoslim-src-') as dedented, newline-terminated files; roots
+  pick the entry subset (KeyError 'roots are not part of the snippets: {missing}');
+  cleanup()/__del__ rmtree the tempdir; build() returns FileEntry(*args) (the Parser depends on this
+  to parse files discovered on disk). SegmentEntry(segments, roots=None, imports=None,
+  owner_file=None, keep=False) accepts source strings, (name, source) pairs, cst nodes (rendered via
+  node_code, named from node.name.value or 'segment_{i}'), mappings or sequences; writes '{name}.py'
+  under mkdtemp(prefix='autoslim-segments-') with the dedented imports block prepended; when
+  owner_file is set its package root is mirrored in and segments land beside the owner; root names
+  get '.py' appended if missing (KeyError 'roots are not part of the segments: {missing}');
+  keep=True preserves the tempdir; origin_root = package_root(owner_file); build() -> FileEntry.
+  ClassEntry(class_nodes, owner_file=None, imports=None, preamble_from_owner=True, keep=False) (temp
+  prefix 'autoslim-classes-') wraps cst.ClassDef nodes as 'class_{Name}.py' segments,
+  ValueError('ClassEntry needs ClassDef nodes or (name, source) segments') when empty; classmethods
+  from_file(path, *class_names, preamble_from_owner=True, keep=False) (KeyError '{path.name} does
+  not define {missing}'; ValueError('{path} does not define any class')) and from_source(source,
+  *class_names, imports=None, keep=False); staticmethod owner_preamble(owner_file, nodes=()) -> str
+  (the owner's import-only lines plus 'from . import {names}' for an __init__.py owner or 'from
+  .{stem} import {names}' for class free names defined locally in the owner).
+- EndPoint hierarchy: EndPoint(metaclass=ABCMeta) with __target__=['file_path'] and abstract
+  __call__(**kwargs) -> bool. BuiltinEndPoint (__target__ ['module_name']) is True iff the module's
+  root name is NOT in dir(builtins) | sys.builtin_module_names | sys.stdlib_module_names.
+  LocalEndPoint(local_dir): True when file_path equals or lies below the resolved local_dir.
+  ExceptEndPoint(local_dir, excepts): LocalEndPoint minus excluded modules (full or root name).
+  IncludeEndPoint(modules): True when module_name equals an entry or its root equals an entry's
+  root. CombinePolicy(Enum): ALL='all', ANY='any'. EndPointManager(endpoints,
+  policy=CombinePolicy.ALL) wraps a single endpoint, rejects ANY combinations from
+  INCOMPATIBLE=[(LocalEndPoint, ExceptEndPoint)] with ValueError('Incompatible endpoints for ANY
+  policy: {pair}'), exposes classmethod add_imcompatible_pair(pair) (exact spelling), and
+  check(local: Mapping[str, Any]) -> bool building each endpoint's kwargs from its __target__ keys
+  (missing values default to '') and combining with all()/any(); an empty endpoint list passes.
+- Rewriter(targets: Mapping[str, Hook] | None=None, pre_hooks=None, post_hooks=None): generic
+  CSTTransformer dispatching on type(node).__name__; register(node_type, func) is chainable; a pre
+  hook returning False prunes the subtree; leave hooks may return None (keep), REMOVE_NODE (remove)
+  or a replacement. RenameRefs(mapping) renames Name values and Attribute attrs.
+  SuperRewriter(resolver: Callable[[str], str | None], self_name='self') rewrites 'super().attr'
+  into '{self_name}.{resolved}' and 'super().m(args)' into '{self_name}.{resolved}({self_name},
+  args)'.
+- ClassMerging(parser: Parser, target_file: str, class_name: str, level: int = Eliminate, provided:
+  set[str] | None=None) with constants Eliminate=1 (merge the whole chain) and KeepOne=2 (only the
+  direct parent); plan() -> MergePlan | None. MergePlan (dataclass): file, class_name, chain,
+  new_bases, body, extra_defs, extra_imports, merged, notes, provided; properties merged_classes and
+  provided_names (provided plus names bound by extra defs/imports). ClassMergeTransformer(plan)
+  applies a plan. RemovalResult (dataclass): module, report, roots, keep, method_keep, used,
+  removed, notes.
+- UnusedRemoval(externally_used=None, attribute_names=None, is_entry=False, is_init=False,
+  prune_methods=False, prune_decorated=False, prune_assignments=True, prune_unused_imports=True,
+  prune_external_imports=True, local_modules=None, owner_file='<module>', prune_entry=False) with
+  methods used_names(report), roots(report), keep_set(report), method_keep(report) -> dict[str,
+  set[str]], remove(module, report=None) -> RemovalResult, remove_once(module, report=None).
+- InLine constants Never=0, Single=1, Always=2. InLine(parser: Parser, level: int=Single,
+  max_args=8, cross_file=True, remove_inlined=True) with qualifies(node: cst.FunctionDef) ->
+  InlineCandidate | None, plan_for(file, module) -> InlinePlan, substitution(file, call, candidate,
+  bound) -> (expression | None, extra statements), apply(module, plan), inline(file, module) ->
+  (module, plan). InlineCandidate (dataclass): file, name, node, params, defaults, expression.
+  InlinePlan (dataclass): file, replacements (id(Call) -> expression), inlined, notes,
+  extra_imports; property inlined_names.
+- Import transformers: FlattenImports(owner_file: str, generator) and RelativizeImports(owner_file,
+  generator); MergeImportStatements(); PruneUnusedImports(used: set[str], is_init: bool,
+  prune_external: bool, local_modules: set[str], owner_file: str, notes: list[str] | None=None);
+  PruneUnusedDefs(keep: set[str], prune_methods=False, method_keep=None, notes=None, used=None,
+  prune_assignments=True); TidyModule().
+- CodeGenerator(target_dir: str | Path, parser: Parser, module_mapper=None, custom_rewriter=None,
+  class_merge_level: int | None=None, layout=None, emit_init: bool | None=None, header:
+  str=CODEGEN_PREFIX, validate=True, prune_unused_imports=True, prune_external_imports=True,
+  drop_empty_modules=False, format_with=None) (mapper params typed Mapping[str, str] / Mapping[str,
+  Hook]); class attrs layout='flat', max_iterations=8; methods _plan_layout, reexport,
+  output_module_for_dotted, file_of_dotted, output_path_of, generate, transform, rewrite_imports,
+  after_transform, finalize, stamp, write, generate_init(target_path, force=False),
+  copy_file(source_file, target_dir, force=False), format(file_path, command=None), report() ->
+  dict, format_report(summary=None). Subclass FileLevelCodeGenerator (layout 'flat'). Subclass
+  SegmentCodeGenerator(*args, prune_methods=False, prune_decorated=False, inline_level=InLine.Never,
+  inline_cross_file=True, prune_entry=False, **kwargs) overriding _plan_merges, transform,
+  after_transform, _resolve_import, removal_for, finalize.
+- AutoSlim(entries: Any, target_dir: str | Path, refactor_info: Mapping[str, str] | None=None):
+  fluent facade with class aliases FileLevel, SegmentLevel, File, String, Segment, Class, Eliminate,
+  KeepOne, Never, Single, Always, Removal=UnusedRemoval, Inliner=InLine; chainable methods mode,
+  merge_class, entry_type, endpoints, layout, module_mapper, custom_rewriter,
+  prune_methods(flag=True), prune_entry(flag=True), prune_decorated(flag=True), inline(level=None)
+  (None means InLine.Single), formatter, options(**kwargs); generate() runs the pipeline and returns
+  self; report(notes=False) -> str; print_report(notes=False); generate() prints '[autoslim] option
+  {key} ignored by {Mode}' to stderr for options the chosen generator cannot accept.
+- Demo helpers: write_demo_package(root) -> Path writes DEMO_PACKAGE under root and returns root /
+  'demo_pkg' / 'run.py'; run_demo(workdir=None, verbose=True) -> dict[str, Any]; _run_python(cwd:
+  Path, args) -> str (sys.executable + args, capture_output=True, text=True, timeout=120;
+  RuntimeError('`{cmd}` failed in {cwd}:...') on nonzero exit).
+
+ARCHITECTURE & ALGORITHMS
+- CSTFileParser(module, endpoints: EndPointManager, file_name: str,
+  resolve_installed_modules=False): cst.CSTVisitor with METADATA_DEPENDENCIES (ParentNodeProvider,
+  PositionProvider); __init__ visits MetadataWrapper(module) and records imports (OrderedDict local
+  name -> _ImportNode; star imports go to uncertain_imports with name '*'), module-level defs (via
+  ParentNodeProvider), classes with base/decorator chains, per-class method tables, calls (chain ->
+  _CallNode), __all__ string elements, references, chains, string identifiers. resolve_imports()
+  resolves every record and returns traced paths; get_target_merge_class() keeps only classes with
+  at least one import base that resolved to a traced local file (record.bases narrowed to those);
+  base_source(base_name) maps an imported base to (file, class name); line_of(node) uses
+  PositionProvider (-1 on error); info() renders the labelled lines 'file      : ...', 'imports   :
+  ...', 'defs      : ...', 'classes   : ...', 'methods   : ...', 'calls     : ...', '__all__   :
+  ...', 'uncertain : ...' (empty -> '-'); print() prints info().
+- _ImportNode (dataclass: node, name, module_name, asname=None, level=0, imported_name=None,
+  file_path=None, is_target=False, dotted_module='') resolve(): dotted_module via resolve_dotted;
+  relative imports walk level-1 parents above the owner file's directory; absolute imports try
+  package_root(owner), cwd and each sys.path entry for '{dotted}.py' and '{dotted}/__init__.py'
+  (os.sep separators, deduplicated); optional importlib fallback (non-relative only) imports the
+  module and uses __file__ or the first __path__ entry's __init__.py; a found candidate passes
+  endpoints.check() and only then is_target=True and the path is returned.
+- Parser(entry, endpoints=None, parser_type=CSTFileParser, resolve_installed_modules=False,
+  policy=CombinePolicy.ALL): worklist loop -- build one parser per unseen file, record
+  relations[file] = traced import paths, feed every newly discovered path through
+  entry.build(discovered) (FileEntry) and repeat; imported_by is the inverse of relations; default
+  endpoint LocalEndPoint(origin_root or common_root of entry files). Accessors: get_parsers(),
+  files, parser_of(file), module_of(file), source_root (origin_root or common_root of package
+  roots), dotted_index(), file_for_dotted(dotted), names_imported_from(file) (names other traced
+  files import from a file, star imports expanding to public_names), public_names(file) (__all__ if
+  present else non-underscore defs), attribute_names() (tails of every chain), info()/print()
+  (header lines 'entries   : ...', 'traced    : N file(s)', 'endpoints : ...' plus one '----------
+  {file} ----------' block per parser).
+- ClassMerging.plan(): build the leaf-to-root chain by following each class's first resolvable local
+  base (cycle-guarded, capped at the direct parent for KeepOne); a chain shorter than two yields
+  None. The merged body starts from the leaf body with every super() reference rewritten
+  (SuperRewriter; resolver = nearest lower class defining the method); each ancestor contributes its
+  non-docstring statements, with method names already owned nearer the leaf renamed to SLIM_PREFIX +
+  '{ancestor class}_{method}' (e.g. '_slim_BaseModel___init__') and their super() calls rewritten;
+  an ancestor docstring is injected first (annotated) when the leaf lacks one; the followed leaf
+  base is replaced by the root class's bases (deduplicated by chain name/keyword, commas
+  normalized); _dependencies() BFS-copies still-free names from the ancestor files into
+  extra_imports/extra_defs (import records, module defs, single-name top-level assignments --
+  transitively), noting every copy and every unresolved reference. ClassMergeTransformer swaps the
+  body of the matching top-level class, splices extra defs before it and extra imports into the
+  import block.
+- UnusedRemoval semantics: used_names = references | annotation_strings | all_names | chain tails.
+  roots = all_names | top_level_references | externally_used, plus decorated defs unless
+  prune_decorated, plus every import name when is_init, plus all defs when keep_entry_whole
+  ((is_entry or is_init) and not prune_entry). keep_set: transitive closure of roots through kept
+  def bodies. method_keep: per class keep dunder methods, decorated methods, names in
+  attribute_names or externally_used, names referenced by non-function class-body statements, plus
+  the transitive closure through method bodies (names and chain tails); all methods when
+  keep_entry_whole. remove() runs remove_once up to max_iterations=4 while something changes;
+  remove_once() optionally prunes unused imports first (rescanning after), computes
+  keep/method_keep, applies PruneUnusedDefs then TidyModule. PruneUnusedImports keeps star imports,
+  '__future__' and anything lexically inside a Try; non-local modules are pruned only when
+  prune_external (local = relative import, dotted in local_modules, or an unused stdlib root not in
+  SIDE_EFFECT_MODULES); is_init keeps all names; each drop notes "dropped unused import '{bound}'"
+  (ImportFrom adds ' (from {module or dots})'). PruneUnusedDefs removes top-level defs/classes not
+  in keep, prunes class methods per method_keep, and removes top-level Assign/AnnAssign lines whose
+  targets are all plain Names, non-dunder, unused, with values free of Call/Await/Yield. TidyModule
+  strips non-comment leading lines of the first statement and keeps only comment footer lines.
+- InLine: a candidate is a module-level def with no decorators, not async, only plain positional
+  params (no star/kwonly/posonly), at most max_args, whose body is exactly one 'return <expr>' with
+  no Yield/Await inside. A name defined as a candidate in more than one traced file is dropped
+  (note). A call site (plain Name callee, bound in the target module, resolving to a candidate, same
+  file unless cross_file) is inlined when level is Always, or Single with exactly one call site
+  overall; substitution maps positional and keyword args onto params (defaults filled; starred args,
+  unknown keywords, arity mismatch or missing params abort), refuses when an argument used more than
+  once is not a simple expression (side-effect guard), and for cross-file candidates transplants
+  missing free names as imports (reusing the source file's import statements or importing from the
+  candidate's dotted module); _Substituter replaces names but never inside names assigned within the
+  replacement expressions. apply() swaps Call nodes by identity and inserts the extra imports.
+- FlattenImports (flat layout): resolve each ImportFrom base (relative levels against the owner);
+  when every imported alias is itself a traced submodule the statement becomes a plain cst.Import;
+  otherwise the base is replaced by the target output module (relative markers dropped; ImportStar
+  kept as-is); a base mapping to a skipped __init__.py is expanded through its reexport table into
+  one ImportFrom per target module (cst.FlattenSentinel when several); unresolvable names keep the
+  statement and add a note; an untraced relative import in flat layout adds a note recommending
+  layout='mirror'. leave_Import rewrites traced dotted module names to their output names,
+  synthesizing asname dotted.replace('.', '_') when needed; 'import a.b' without asname whose root
+  is still referenced is kept with a note. RelativizeImports (mirror layout): an absolute ImportFrom
+  of a traced module is rewritten relative, one Dot per package level up to the shared package plus
+  one. MergeImportStatements: every ImportFrom sharing (module, level) merges into its first
+  occurrence, deduplicating aliases by (name, asname).
+- CodeGenerator._plan_layout: 'mirror' keeps each file's path relative to origin_root (or the
+  shallowest package_root) and names modules by dotted name; 'flat' emits '{stem}.py' per file,
+  prefixing the parent directory name on stem collisions, naming __init__.py '{parent}__init__',
+  emitting __init__.py only when emit_init (defaults to layout == 'mirror'), applying module_mapper
+  by dotted name then stem; builds dotted_to_output and reexport tables for skipped __init__.py
+  files. generate(): makedirs(target_dir) then, inside cd(target_dir), transform every parsed module
+  (rewrite_imports + custom Rewriter); loop after_transform + finalize until no module changes, at
+  most max_iterations=8 rounds; write each output: stamp (idempotent header), validate (unless
+  disabled), write, optional formatter, record stats {output, module, in_lines, out_lines, notes};
+  drop_empty_modules skips empty-bodied modules not in used_modules. format() runs [which(cmd[0]),
+  *rest, path] with capture_output, text=True, timeout=180, accepting returncode 0 or 1; problems
+  and missing binaries become notes, never errors. report() returns the summary dict with keys
+  target_dir, layout, mode (generator class name), files_in, files_out, files_dropped, lines_in,
+  lines_out, saved, per_file, dropped, notes. format_report() prints '{mode} -> {target_dir}
+  (layout={layout})', 'files: {in} traced, {out} written[, {dropped} dropped]   lines: {a} -> {b}
+  ({-saved:+d} lines)' and per file '  {name:<22} {in:>4} -> {out:>4} lines   -> {relative output}'
+  plus optional '   merged: ...' / '   removed: ...' suffixes.
+- FileLevelCodeGenerator rejects class_merge_level with ValueError('File level code slim does not
+  support class merging.'). SegmentCodeGenerator defaults drop_empty_modules to True; when
+  merge_level is set it plans a ClassMerging for every mergeable class (per file, notes propagated);
+  transform applies each plan's ClassMergeTransformer then InLine.inline when inline_level;
+  after_transform rescans reports and computes externally_imported (names other generated modules
+  import from a file, star imports expanding to public_names) and used_modules; removal_for(file)
+  builds the UnusedRemoval; finalize runs it and records per-file stats removed/kept/merged/inlined
+  ('merged' entries render '{leaf}<=<{ancestors joined by <-}'). AutoSlim.generate(): when entries
+  is not already an Entry build it with entry_type.build; construct Parser (endpoints from the
+  fluent setup); merge the collected options with module_mapper/custom_rewriter/class_merge_level;
+  filter kwargs against inspect.signature of the chosen generator's __init__ (generators without
+  **kwargs get unsupported options dropped with the stderr warning); run generate() and store
+  summary. report() renders format_report plus, with notes=True, a 'notes:' section of '  - {note}'
+  lines, or 'AutoSlim has not run yet -- call .generate() first.' before generate().
+
+DEMO PACKAGE AND SELFTEST
+- DEMO_PACKAGE: six indented sources (dedented when written) under demo_pkg/: __init__.py re-exports
+  ResNet, make_resnet, get_logger (__all__ listed); utils.py defines PI=3.14159, UNUSED_LIMIT=0.5,
+  get_logger(name='demo') returning '[{name}]', to_tuple, scale_by (via math.sqrt(PI)),
+  never_used_util, Config (with describe), UnusedConfig; base.py defines KIND='base' and BaseModel
+  (kind attr, __init__(depth), forward, summary, dead_helper, name property 'base-model'); mid.py
+  defines MidModel(BaseModel) (stage attr, __init__(depth, factor=2.0), forward scaling
+  super().forward(x) via scale_by, describe); models.py defines ResNet(MidModel) (__init__(depth=4,
+  factor=1.0), forward adding self.blocks, never_called), VGG(MidModel), make_resnet(depth=4,
+  factor=3.0), dead_helper; run.py main() prints model.forward(10), summary(), name, describe(),
+  Config(3).describe(), ResNet(2).forward(5) under a SystemExit(main()) guard.
+- run_demo: mkdtemp(prefix='autoslim-demo-') workdir; write the package under {workdir}/src; capture
+  expected output from '-m demo_pkg.run'; slim twice with '=' * 78 banners --
+  mode(FileLevel).layout('flat') into out_filelevel, then
+  mode(SegmentLevel).merge_class(Eliminate).prune_methods(True).layout('flat') into out_segment --
+  printing each report with notes and the generated files indented by '  | '; after each slim run
+  'run.py' in the output dir and assert identical output; end with 'segment level slimming: {in} ->
+  {out} lines ({pct}% smaller), behaviour unchanged' (pct = 100*(in-out)//max(in,1)) and 'everything
+  is in: {workdir}'; return {'workdir', 'expected', 'file_level', 'segment', 'ok': True}.
+- Selftest: (1) run_demo; (2) inline -- app.py ('from mathx import area' + print(area(2, 3))) and
+  mathx.py (area(w, h) = w * h * math.pi); SegmentCodeGenerator(inline_level=InLine.Always) must
+  emit out/app.py without 'area(' and with identical runtime output; (3) segment --
+  ClassEntry.from_file on the demo models.py selecting 'ResNet' +
+  SegmentCodeGenerator(class_merge_level=Eliminate, prune_methods=True) must emit 'class ResNet:'
+  and '_slim_BaseModel___init__'; (4) removal -- on a module with USED=1, DEAD=2, keep(), drop() and
+  an unused os import, UnusedRemoval(externally_used=['keep']) drops 'def drop', 'DEAD', 'import os'
+  and keeps 'def keep', 'USED = 1'.
+
+EDGE CASES & ERROR HANDLING
+- Unparseable sources raise SyntaxError; output failing re-validation raises RuntimeError
+  (validate_module). Missing entry files: FileNotFoundError from FileEntry, SystemExit('no such
+  entry file(s): ...') at CLI level; bad --map values and --merge/--inline without mode segment exit
+  via SystemExit messages (printed to stderr, exit status 1). generate_init refuses an existing
+  __init__.py (RuntimeError '__init__.py exists!'); copy_file without force refuses an existing
+  target (RuntimeError '{source} exists!'). Roots absent from snippets/segments raise KeyError;
+  class names absent from a file raise KeyError; a class-free file raises ValueError.
+- Never pruned: star imports, '__future__' imports, imports under Try, names re-exported by
+  __init__.py, dunder assignments, decorated defs (unless -P), entry files and __init__.py modules
+  (unless -r); stdlib roots in SIDE_EFFECT_MODULES survive import pruning. Ambiguous one-liners
+  (same name in several traced files), calls with starred or unknown arguments and candidates with
+  unresolved dependencies are never inlined; every skipped case adds a note.
+- _scandir_glob: NotImplementedError('Non-relative patterns are unsupported') for patterns starting
+  with '/', ValueError('Unacceptable pattern: {pattern!r}') for an empty non-recursive pattern,
+  ValueError("Invalid pattern: '**' can only be an entire path component") otherwise; OSError during
+  walks is swallowed; '**' does not descend into symlinked directories; dotfiles are matched.
+- Formatters and subprocesses: a missing formatter binary, an exit status other than 0/1, or an
+  OSError only produce notes; timeouts are 180s (formatter), 120s (demo/selftest python runs), 300s
+  default per verify command (-T to change). Tempdirs created by StringEntry/SegmentEntry/ClassEntry
+  are removed on __del__ with ignore_errors unless keep=True; cleanup tolerates
+  partially-initialized objects (getattr defaults). mirror_package degrades from symlinks to copies
+  when symlinks are unavailable.
+
+NON-FUNCTIONAL
+- Preservation: all rewrites are libcst transformations, so comments, blank lines and formatting
+  carry over; every generated module is re-parsed before writing when validate=True (default).
+- Determinism: discovery order is kept in OrderedDicts; directory scans are sorted; notes are
+  deduplicated with OrderedDict.fromkeys.
+- Output: files written utf-8 with parent directories created as needed; dry-run deletes what it
+  wrote; reports go to stdout, diagnostics to stderr.
+- Exit codes: 0 on success; 1 on verify mismatch or selftest failure; argparse handles usage errors;
+  the __main__ guard raises SystemExit(main()).
+- Performance: the whole traced graph is held in memory as CST modules; metadata wrappers only where
+  parent/position data is required; no concurrency; fixpoint loops capped (UnusedRemoval 4 rounds,
+  CodeGenerator 8). Portability: Termux shebang; os.sep path joining; formatter found via
+  shutil.which; no GNU-specific tooling."""
+
 from __future__ import annotations
 from abc import ABCMeta, abstractmethod
 import argparse

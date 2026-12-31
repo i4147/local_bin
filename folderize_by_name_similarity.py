@@ -5,6 +5,7 @@ Every visible file is staged, empty directories are removed bottom-up, and
 new group folders are created. Hidden entries (names starting with '.') are
 never touched, so a directory that still holds one (for example .git) stays.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -80,8 +81,7 @@ def build_clusters(files: list[Path], threshold: float, workers: int):
                     clusters.extend(result)
             return clusters
         except (OSError, ImportError, NotImplementedError) as exc:
-            print(f"multiprocessing unavailable ({exc}); running sequentially",
-                  file=sys.stderr)
+            print(f"multiprocessing unavailable ({exc}); running sequentially", file=sys.stderr)
             clusters = []
     for task in tasks:
         clusters.extend(cluster_bucket(task))
@@ -195,16 +195,23 @@ def parse_args(argv=None) -> argparse.Namespace:
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("root", nargs="?", default=".",
-                        help="directory to process (default: .)")
-    parser.add_argument("-t", "--threshold", type=float, default=0.8,
-                        help="similarity from 0 to 1 needed to share a folder (default: 0.8)")
-    parser.add_argument("-w", "--workers", type=int, default=os.cpu_count() or 1,
-                        help="worker processes for clustering (default: CPU count)")
-    parser.add_argument("-n", "--dry-run", action="store_true",
-                        help="show the plan and change nothing")
-    parser.add_argument("-y", "--yes", action="store_true",
-                        help="skip the confirmation prompt")
+    parser.add_argument("root", nargs="?", default=".", help="directory to process (default: .)")
+    parser.add_argument(
+        "-t",
+        "--threshold",
+        type=float,
+        default=0.8,
+        help="similarity from 0 to 1 needed to share a folder (default: 0.8)",
+    )
+    parser.add_argument(
+        "-w",
+        "--workers",
+        type=int,
+        default=os.cpu_count() or 1,
+        help="worker processes for clustering (default: CPU count)",
+    )
+    parser.add_argument("-n", "--dry-run", action="store_true", help="show the plan and change nothing")
+    parser.add_argument("-y", "--yes", action="store_true", help="skip the confirmation prompt")
     args = parser.parse_args(argv)
     if not 0 < args.threshold <= 1:
         parser.error("--threshold must be in the range (0, 1]")

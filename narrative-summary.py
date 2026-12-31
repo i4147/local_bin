@@ -1,14 +1,214 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Turn configuration files or JSON responses into deterministic, sourced
-summaries.
+r"""PROMPT: narrative-summary.py (prog "narrate"), a CLI that turns
+configuration files (Kubernetes manifests, Docker Compose files, TOML/JSON/YAML app configs) and
+JSON blobs into deterministic, source-cited narrative summaries, with an optional LLM polishing
+pass and a two-file diff mode.
 
-Python 3.11+.
-YAML support requires PyYAML: python -m pip install PyYAML Optional
-OpenAI-compatible polishing requires NARRATE_OPENAI_API_KEY.
+PURPOSE & SCOPE
+- Single-file CLI, argparse description "Turn a config or JSON blob into a sourced, deterministic
+  summary.", prog "narrate". Python 3.11+; Termux env-python shebang first line.
+- Stdlib only except optional PyYAML: "import yaml" in a module-level try/except (yaml = None on
+  ImportError); tomllib imported lazily inside parse_file.
+- Deterministic core (no network) plus an optional --polish call to an OpenAI-compatible
+  chat-completions endpoint guarded by a lexical grounding check.
 
-"""
+FUNCTIONAL REQUIREMENTS - CLI
+- Positional inputs (nargs="*", default ["."]): config file(s) or directories to scan, or OLD NEW
+  with --change.
+- -d/--domain: choices k8s, compose, app, auto; default auto.
+- -c/--change: compare two input files (requires exactly two inputs, else parser.error("--change
+  requires exactly OLD and NEW files")).
+- -s/--shape: summarize JSON structure (forces the json extractor).
+- -p/--polish: polish extracted facts with an LLM.
+- -f/--format: choices md, text, json; default text. ("md" behaves exactly like "text".)
+- Exit codes: 0 on success; 2 on any reported error (no input files, unreadable/unparseable
+  input, missing PyYAML, Helm template detection, failed polish); argparse usage errors behave
+  as usual. Errors print "narrate: {message}" to stderr; missing paths during expansion print
+  "narrate: warning: path not found: {raw}".
+- Multiple input files: a blank line between entries (except before the first) and a header line
+  "# --- {filename} ---" before each.
+- --change mode: parse both files, diff them, and print render_diff(changes) - or
+  json.dumps(changes, indent=2, ensure_ascii=False) with -f json - then return 0.
+- Normal mode: for each file, parse; domain = "json" when --shape else the -d value, with "auto"
+  resolved by detect_domain(raw, data); facts = sorted_facts(extract(data, domain)). With -f
+  json print the list of fact dicts (json.dumps([fact.as_dict() ...], indent=2,
+  ensure_ascii=False)) and move on; otherwise render text (and optionally polish) and print.
+  Per-file ValueError failures print to stderr and set the exit code to 2 but do not stop the
+  loop.
+
+FUNCTIONAL REQUIREMENTS - INPUT HANDLING
+- collect_inputs: for each argument, a directory expands to every *.json, *.yaml, *.yml, *.toml
+  file beneath it (per-extension sorted recursive glob), a file is taken as-is, anything else
+  warns and is skipped; results are de-duplicated by resolved path and returned in discovery
+  order. Empty result prints "narrate: no input files found" to stderr and exits 2.
+- parse_file(filename) -> (raw_text, data): read utf-8 (ValueError "Cannot read {filename}:
+  {exc}" on OSError); text containing "{{" or "}}" raises "{filename} appears to contain Helm
+  templates; run 'helm template' first."; .toml parsed with tomllib.loads; .json with
+  json.loads; .yaml/.yml (or text starting with "---" or "%YAML") with yaml.safe_load_all
+  dropping None documents (single document unwrapped, otherwise a list); any other extension is
+  tried as JSON then YAML. Error messages: "Invalid TOML/JSON/YAML in {filename}: {exc}",
+  "Could not parse {filename}: {exc}", "YAML support requires PyYAML: python -m pip install
+  PyYAML", "Could not parse input as JSON. YAML support requires PyYAML.".
+- detect_domain(raw, data): k8s when any document (List-kind documents expanded) has both
+  apiVersion and kind; compose when data is a dict with a dict at "services"; json when the raw
+  text starts with "{" or "["; else app.
+
+FUNCTIONAL REQUIREMENTS - FACT MODEL AND REDACTION
+- Fact is a frozen dataclass with fields path: str, kind: str, value: Any, sentence: str,
+  section: str = "enabled", severity: str = "info", and an as_dict() method returning
+  dataclasses.asdict(self).
+- is_secret_key(key): case-insensitive regex password|passwd|token|secret|private.?key|credential.
+- looks_high_entropy(value): a string of length >= 24 with no whitespace and characters from at
+  least 3 of the 4 classes [a-z], [A-Z], digits, non-alphanumerics.
+- safe_value(value, key=""): secret-looking keys map to "[present]" (when the value is not
+  None/""/[]/{}) else "[not set]"; dicts and lists recurse (dict keys stringified); high-entropy
+  strings map to "[redacted]"; everything else passes through. add(facts, path, kind, value,
+  sentence, section="enabled", severity="info") stores safe_value(value) in the Fact.
+- scalar(value): booleans render "true"/"false", None renders "null", dicts/lists render
+  json.dumps(sort_keys=True, ensure_ascii=False), anything else str(value).
+- walk(obj, path="") yields (path, key, value) triples: dict entries as "{path}.{key}" (or bare
+  key at the root) with the key stringified, list entries as "{path}[{i}]" with str(i) as key,
+  recursing into containers.
+
+FUNCTIONAL REQUIREMENTS - EXTRACTORS
+- extract(data, domain): "auto" re-detects via detect_domain("", data); then dispatches to
+  extract_k8s / extract_compose / extract_json_shape / extract_app.
+- Kubernetes (extract_k8s): per document (path prefix "documents[{i}]." only when the top-level
+  data is a list): an identity fact "This is a Kubernetes {kind} named {name}." (section
+  what_this_is; name defaults "unnamed"). Workload kinds (deployment, statefulset, replicaset,
+  daemonset, job, cronjob): "Runs {n} replicas."; per container: image facts - a mutable
+  'latest' tag (risk) "Container {c} uses the mutable 'latest' image tag." else "Container {c}
+  runs image {image}."; ports "Container {c} listens on port {n} ({protocol})." (protocol
+  defaults TCP); resource requests/limits sorted by resource name "{c} has a {resource}
+  {request|limit} of {amount}."; missing limits (risk) "No resource limits are set for container
+  {c}."; equal memory request and limit (risk) "{c} has equal memory request and limit
+  ({amount}), leaving no configured burst headroom."; probes "{c} has a {liveness|readiness|
+  startup} probe[ on {httpGet.path}]."; securityContext: privileged (risk) "Container {c} is
+  configured as privileged.", runAsUser 0 (risk) "Container {c} is configured to run as user
+  0.", otherwise non-root configuration (notable) "Container {c} is configured to run as
+  non-root[ (runAsUser {n})].", read-only root filesystem (notable) "Container {c} has a
+  read-only root filesystem."; hostPath volumes (risk) "A hostPath volume mounts {path} from the
+  node."; podAntiAffinity present (notable) "Pod anti-affinity rules are configured." or, for
+  deployments/statefulsets with replicas > 1, (risk) "No pod anti-affinity is set; replicas may
+  be scheduled on the same node.". Service kind: "The Service is internal-only (ClusterIP)." or
+  "The Service is configured as {type}." (type defaults ClusterIP) plus "The Service exposes
+  port {n}." per port. HorizontalPodAutoscaler: "Auto-scales between {min} and {max} replicas[ at
+  {cpu}% CPU]." (notable; minReplicas defaults 1). Cross-document: deployments/statefulsets
+  without any PodDisruptionBudget add (risk) "No PodDisruptionBudget is present; node drains may
+  disrupt all replicas.".
+- Docker Compose (extract_compose): services iterated sorted by name; "This is a Docker Compose
+  service named {name}."; image/build "Service {n} uses {key} {value}."; ports - dict form
+  "Service {n} publishes port {published} to port {target}." / "Service {n} exposes internal
+  port {target}."; string form with a colon "Service {n} publishes host port {h} to container
+  port {c}." else "Service {n} declares port {value}."; volumes - docker.sock (risk) "Service
+  {n} mounts the Docker socket." else "Service {n} has a volume configured."; restart "Service
+  {n} restart policy is {value}."; healthcheck present "Service {n} has a healthcheck
+  configured." else (risk) "No healthcheck is set for service {n}.".
+- App config (extract_app): walk every node; secret-looking keys yield (notable) "A
+  secret-looking setting is {present|empty} at {path}." and skip further checks for that node;
+  keys in APP_KEYS (environment, debug, log_level, timeout, replicas, workers, feature_flags)
+  produce templated sentences with their fixed sections ("Configuration environment is {v}.",
+  "Debug mode is {v}.", "Log level is {v}.", "Timeout is {v}.", "Configured replicas: {v}.",
+  "Configured workers: {v}.", "Feature flags are configured: {v}."); list-valued
+  allowed_hosts/allowlist/allowed_origins produce "{key} contains {n} entries."; boolean keys
+  starting with enable_ or feature_ produce (notable) "{key} is {enabled|disabled}.".
+- JSON shape (extract_json_shape): root shape fact at path "$" ("The response is an array with
+  {n} items." / "The response is an object with {n} top-level keys." / "The response is a
+  {typename} value.", section what_this_is); for the object population, a sorted key census at
+  "$.keys" ("Object keys include: {first 20 keys}." with a trailing chr(0x2026) when more than
+  20); per key a coverage fact {"present", "total", "nulls"} "Key {k} is present in {p} of {t}
+  objects; {z} values are null." and, when numeric values exist, a numeric_range fact "Numeric
+  values for {k} range from {min} to {max}."; every array encountered via walk yields "Array at
+  {path} contains {n} items.".
+
+FUNCTIONAL REQUIREMENTS - RENDERING
+- Sections in fixed order (what_this_is, enabled, notable, risks) with titles "WHAT THIS IS",
+  "WHAT'S ENABLED", "NOTABLE", "RISKS"; facts sorted by (section index, path, kind); duplicate
+  sentences suppressed per section; normal bullets are "  - " and risk-severity bullets are two
+  spaces + chr(0x26A0) + one space before the sentence. When any facts exist the output ends
+  with a blank line and "SOURCES: " followed by the sorted unique fact paths joined by space +
+  chr(0x00B7) + space. With no lines at all the text is "No notable facts were extracted.".
+- Diff mode: flatten(old) / flatten(new) produce path -> safe scalar maps ("{a}.{b}" for dicts,
+  "{a}[{i}]" for lists, "$" for a scalar root); diff_data walks the sorted key union emitting
+  {"path", "change" ("added"|"removed"|"changed"), "old", "new"} records. render_diff prints
+  "WHAT CHANGED" then "  - {path} added: {new}." / "  - {path} removed (was {old})." /
+  "  - {path}: {old} {chr(0x2192)} {new}." and a SOURCES line of the change paths (same join
+  separator); no changes yields "No configuration changes.".
+
+FUNCTIONAL REQUIREMENTS - LLM POLISHING
+- polish(facts) requires $NARRATE_OPENAI_API_KEY (ValueError "--polish requires
+  NARRATE_OPENAI_API_KEY"); model from $NARRATE_MODEL (default "gpt-4o-mini"), endpoint from
+  $NARRATE_API_URL (default "https://api.openai.com/v1/chat/completions"). POSTS a JSON payload
+  with temperature 0, a system message "Rewrite the supplied fact objects as concise stakeholder
+  prose. Use only claims directly supported by those facts. Do not add recommendations or
+  assumptions. Return prose only." and the sorted fact dicts as user content, with an
+  Authorization Bearer header and Content-Type application/json, urllib timeout 30 s; network or
+  JSON failures raise ValueError "Polish request failed: {exc}". The response text is split into
+  sentences on (?<=[.!?])\s+ and only sentences passing polish_is_grounded are kept, joined with
+  single spaces (None when none survive).
+- polish_is_grounded(sentence, facts): builds a lowercase JSON corpus of all fact dicts; every
+  number (\b\d+(?:\.\d+)?\b) in the sentence must appear in the corpus, and every word token
+  ([a-zA-Z][a-zA-Z0-9_-]*) must appear in the corpus or in STOP_WORDS.
+- STOP_WORDS is a fixed lowercase stop-list: a, an, and, are, as, at, be, between, by,
+  configured, does, for, from, has, have, in, is, it, may, no, of, on, or, the, this, to, with,
+  what, which, will, not, there, set, present, object, array, response, key, keys, value,
+  values, item, items, includes, include, contains, range, numeric, runs, uses, service,
+  container, replicas, enabled, disabled, secret-looking, setting, settings, resource, limits,
+  requests, policy, internal-only.
+- In --polish runs the tool first prints "Polish: {model} via {NARRATE_API_URL or
+  'OpenAI-compatible endpoint'}; only extracted facts were sent." then, when polishing
+  succeeded, prints the polished prose followed by a blank line and the SOURCES block taken
+  from the deterministic rendering; when no sentence survived it prints "Polish output failed
+  the grounding check; using deterministic narration." and the deterministic text.
+
+PUBLIC INTERFACE
+- Fact (frozen dataclass) with as_dict(); module-level constants APP_KEYS (dict of lower-case
+  key -> (label, sentence template, section)), SECTION_ORDER, SECTION_TITLES, STOP_WORDS.
+- Top-level functions (exact signatures):
+  - _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]
+  - is_secret_key(key: str) -> bool; looks_high_entropy(value: Any) -> bool
+  - safe_value(value: Any, key: str = "") -> Any; scalar(value: Any) -> str
+  - get_path(obj: Any, *parts: str, default: Any = None) -> Any
+  - walk(obj: Any, path: str = "") -> Iterator[str]
+  - add(facts: list[Fact], path: str, kind: str, value: Any, sentence: str, section: str =
+    "enabled", severity: str = "info") -> None
+  - parse_file(filename: str) -> tuple[str, Any]; as_documents(data: Any) -> list[dict[str, Any]]
+  - detect_domain(raw: str, data: Any) -> str
+  - extract_k8s(data: Any) -> list[Fact]; extract_compose(data: Any) -> list[Fact];
+    extract_app(data: Any) -> list[Fact]; extract_json_shape(data: Any) -> list[Fact]
+  - extract(data: Any, domain: str) -> list[Fact]; sorted_facts(facts: list[Fact]) -> list[Fact]
+  - render_text(facts: list[Fact]) -> str
+  - flatten(data: Any, prefix: str = "") -> dict[str, Any]
+  - diff_data(old: Any, new: Any) -> list[dict[str, Any]]; render_diff(changes: list[dict[str,
+    Any]]) -> str
+  - polish_is_grounded(sentence: str, facts: list[Fact]) -> bool; polish(facts: list[Fact]) ->
+    str | None
+  - collect_inputs(paths: list[str]) -> list[str]; main(argv: list[str] | None = None) -> int
+- __main__ guard: raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- All fatal errors are ValueError-based and reported per file; the loop continues to the next
+  input; the exit code is 2 when any file failed.
+- Helm-templated YAML is rejected outright rather than mis-parsed.
+- Secret-looking and high-entropy values are redacted before they can reach output, JSON facts,
+  or the LLM payload.
+- K8s List documents are flattened before domain detection and extraction; non-dict YAML
+  documents are ignored; multi-document YAML becomes a list.
+- Empty extraction renders "No notable facts were extracted."; an empty diff renders "No
+  configuration changes.".
+- LLM polishing degrades safely: missing key, network failure, or a failed grounding check all
+  fall back to the deterministic narrative without crashing the run (the polish failure message
+  is only for the grounding case; endpoint/key errors are per-file errors with exit code 2).
+
+NON-FUNCTIONAL
+- Determinism: no timestamps, sorted iteration everywhere (services, resource keys, key census,
+  sources), fixed section order, temperature 0 for the LLM call.
+- No state on disk; all output goes to stdout/stderr.
+- Secret hygiene: only redacted values ever leave the process (fact values are safe_value'd at
+  creation; the polish payload contains only Fact dicts).
+- Performance: linear passes over the parsed data; directory expansion uses a scandir-based
+  glob helper (_scandir_glob, a drop-in for Path.glob/rglob semantics without symlink descent)."""
 
 from __future__ import annotations
 import argparse

@@ -1,9 +1,159 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Nano-like terminal Python editor and debugger.
+r"""PROMPT: py_nano.py, a curses-based nano-like terminal editor for
+Python files with line numbers, undo/redo, search/replace, a script runner, and a live
+step-debugger pane showing local variables.
 
-"""
+PURPOSE & SCOPE
+- Implement "Nano-Python": a single-file full-screen curses editor (GNU nano style) that edits
+  one file given as sys.argv[1] (optional), runs the buffer as a Python subprocess (F5), and
+  step-debugs it in a background thread using a bdb.Bdb subclass whose stops are surfaced in a
+  right-hand "LIVE PYTHON VARIABLES" pane (F6/F7/F8).
+- Stdlib only: ast, bdb, contextlib, curses (guarded: ImportError -> raise SystemExit("This
+  script requires curses.")), dataclasses, json, os, pathlib, subprocess (lazy), sys, threading,
+  time, typing.Any. Python 3.11+. Entry: main() reads sys.argv[1], builds NanoPythonEditor,
+  wraps editor.event_loop in curses.wrapper; __main__ guard raises SystemExit(main()).
+
+PUBLIC INTERFACE (exact signatures)
+- DEFAULT_NANORC: str - a raw-string default ~/.nanorc written on first run. Content lines (in
+  order): a commented-out '#set backup' line; 'set saveonexit'; 'set positionlog'; 'set
+  linenumbers'; 'set tabsize 4'; 'set autoindent'; 'set historylog'; a blank line; then bind
+  directives 'bind ^X exit all', 'bind ^S writeout all', 'bind ^Z undo all', 'bind ^Y redo
+  all', 'bind ^K cut all', 'unbind ^J all', 'bind ^V paste all', 'bind ^A mark all', 'bind ^F
+  whereis all', 'bind ^R replace all', 'bind ^I insert all', 'bind M-W writeout all', 'bind
+  M-J justify all', 'bind ^L refresh all', 'bind M-H help all', 'bind ^D findnext main', 'bind
+  ^T gotoline main'. The file is written but never parsed: behavior is hardcoded.
+- @dataclass GapBuffer: left: list[str]; right: list[str] - character lists around the gap.
+  classmethod from_text(cls, text: str) -> GapBuffer; to_text(self) -> str (join left+right);
+  pos(self) -> int (len(left)); set_pos(self, pos: int) -> None (clamp to 0..total, rebuild).
+- class TextBuffer: __init__(self, text: str = "") -> None; text(self) -> str; pos(self) -> int;
+  set_pos(self, pos: int) -> None; insert(self, text: str, record: bool = True) -> None;
+  delete(self, count: int, record: bool = True) -> str; backspace(self, record: bool = True)
+  -> str; undo(self) -> bool; redo(self) -> bool. Undo entries are tuples (old_pos, deleted,
+  inserted); insert records ("", text), delete/backspace record (deleted, ""); recording clears
+  the redo stack. delete clamps count to len(right) and deletes forward from the cursor.
+  undo: set_pos(old_pos), remove len(inserted) chars before cursor (only when they fit),
+  re-insert deleted chars at cursor, push to redo. redo mirrors it.
+- @dataclass PythonStop: filename: str; lineno: int; event: str; frame_values: dict[str, str];
+  locals_before: dict[str, str]; locals_after: dict[str, str].
+- class PythonDebugger(bdb.Bdb): __init__(self) -> None; staticmethod safe_repr(value: object)
+  -> str (repr, "<repr failed>" on exception, truncate to 500 chars as text[:497] + "...");
+  snapshot(self, frame: Any) -> dict[str, str] (sorted frame.f_locals minus dunder names, each
+  safe_repr'd; exceptions swallowed); emit_stop(self, frame: Any, event: str) -> None;
+  user_line/user_call/user_return/user_exception(self, frame, ...) overrides;
+  run_script(self, filename: str) -> None. State: stop_queue: list[PythonStop], threading
+  Events paused, continue_requested, done, previous_locals: dict[str, str], filename: str.
+- class NanoPythonEditor: __init__(self, filename: str | None = None) -> None plus the exact
+  method set: read_options, save_history, save_position, restore_position, save, run_python,
+  start_debug, debugger_step, debugger_continue, line_col, pos_from_line_col, insert_char,
+  lines, current_line_text, properties tabsize (always 4) and autoindent (always True),
+  move_vertical, move_left, move_right, move_up, move_down, move_word_left, move_word_right,
+  delete_line, prompt, prompt_curses, find, replace, goto_line, mark_text, yank_selection,
+  cut_selection, paste_selection, help_lines, render, event_loop (signatures as listed in the
+  source: e.g. find(self, stdscr: Any, direction: int = 1) -> None).
+- def main() -> None.
+
+FUNCTIONAL REQUIREMENTS - EDITING MODEL
+- The buffer is a character-level gap buffer; the cursor is a byte-independent character index.
+  line_col() -> (line, col) counted from "\n" boundaries; pos_from_line_col clamps col to the
+  line length and out-of-range lines to EOF.
+- insert_char("\n") with autoindent (always on) and col > 0 also inserts the current line's
+  leading spaces after the newline. Ctrl-I inserts exactly tabsize (4) spaces. Printable keys
+  (ord >= 32) are inserted as characters; every mutation sets modified = True and status
+  "Modified".
+- delete_line cuts the current line including its trailing newline (unless it is the last
+  line). Word motion skips whitespace then non-whitespace in the movement direction.
+- Mark/selection: Ctrl-A toggles mark_anchor (statuses "Mark set"/"Mark cleared");
+  yank_selection returns text between anchor and cursor (or ""); cut_selection deletes the
+  selection (rebuilding the buffer, leaving the cursor at the cut start, status "Cut N chars")
+  or, with no mark, deletes the line; Ctrl-K sets the clipboard to the selection (or the
+  current line text when unmarked) then cuts; Ctrl-V pastes the clipboard.
+- prompt(self, label, initial="") is a stub returning initial unchanged; prompt_curses(self,
+  stdscr, label, initial="") implements the real minibuffer prompt on row h-2: renders
+  "label: text", reads get_wch in a loop, Enter/\r returns the text, ESC (\x1b) returns "",
+  BACKSPACE/\b/\x7f deletes before cursor, KEY_LEFT/KEY_RIGHT move within the input, printable
+  characters (ord >= 32) insert; the cursor is drawn at column len(label)+2+pos.
+- find (Ctrl-F and Ctrl-D): prompt "Find"; empty answer aborts; forward search uses
+  haystack.find(text, pos + 1), backward (direction < 0) haystack.rfind(text, 0, pos); hit ->
+  cursor moves there, status "Found: {text}"; miss -> "Not found".
+- replace (Ctrl-R): prompt "Replace" then "With"; replaces every occurrence by rebuilding the
+  whole TextBuffer per occurrence (text[:pos] + replacement + text[pos+len(needle):]), leaving
+  the cursor after the last replacement; status "Replace complete".
+- goto_line (Ctrl-T): prompt "Go to line"; parses int, moves to pos_from_line_col(n - 1, 0),
+  status "Line {n}"; ValueError -> "Invalid line number".
+- help_lines() returns the static help text list (header "Nano-Python Python Editor", then the
+  Ctrl/M/F5-F9 binding list, ending with "This editor includes live local-variable
+  reporting.").
+
+FUNCTIONAL REQUIREMENTS - RUN AND DEBUG
+- run_python (F5): saves first; runs [sys.executable, filename] with cwd = the file's resolved
+  parent, text=True, stdout PIPE, stderr redirected to STDOUT, timeout 30; debug_output keeps
+  the last 500 stdout lines; status "Program exited with code {rc}"; TimeoutExpired ->
+  debug_output ["Execution timed out."], status "Timeout".
+- start_debug (F6): saves, then ast.parse checks syntax (SyntaxError -> status "Syntax error:
+  line {lineno}: {msg}" and debug_output ["{lineno}: {msg}"]); otherwise spawns a daemon
+  thread running PythonDebugger.run_script on the resolved path, status "Debugger running".
+- PythonDebugger protocol: user_line/user_call -> emit_stop; user_return adds key "<return>"
+  (safe_repr of the return value) to the snapshot; user_exception adds "<exception>" as
+  "{TypeName}: {value}". Each stop is a PythonStop appended to stop_queue with
+  locals_before/locals_after diffs, then paused.set(), then the thread blocks on
+  continue_requested.wait() before clearing both events (the editor steps the traced program
+  through these two events).
+- run_script: compile the file text, exec with globals {"__name__": "__main__", "__file__":
+  filename, "__builtins__": __builtins__} under sys.settrace(self.trace_dispatch); any
+  exception appends a synthetic PythonStop (event "exception", frame_values {"<exception>":
+  "{Type}: {exc}"}, lineno from the traceback or 0); finally sys.settrace(None) and done.set().
+- debugger_step (F7): no debugger yet -> start_debug; done -> status "Debugger finished";
+  otherwise pop stop_queue[0] into current_stop; if paused, set continue_requested, sleep
+  0.02 s, then pop any newly queued stop. debugger_continue (F8/F9): set continue_requested
+  when paused (starting the debugger when absent).
+- The event loop's 100 ms input timeout drains the debugger: on curses.error (no key), if the
+  stop_queue is non-empty, pop its head into current_stop and re-render.
+
+FUNCTIONAL REQUIREMENTS - PERSISTENCE
+- Paths: ~/.nanorc (created with DEFAULT_NANORC when missing), ~/.nano_history (search
+  history, capped at the last 500 lines, written on exit), ~/.nano_positionlog (JSON mapping
+  resolved filename -> {"cursor": int, "top_line": int}; saved on save and on exit; restored at
+  loop start; OSError/JSONDecodeError silently ignored).
+- Startup content: filename given -> load the file (missing file -> buffer empty, modified
+  True); else when environment variable NANO_PY_START_CONTENT is set -> its value as initial
+  text; else an empty new buffer.
+- save(): no filename -> prompt "File Name to Write" (the stub prompt returns "", so an
+  unnamed buffer cannot be saved and Ctrl-X on it stays in the loop; preserve this exact
+  behavior); writes utf-8 text via Path.write_text, clears modified, status "Written",
+  saves position; OSError -> status "Save failed: {exc}", return False.
+- Exit (Ctrl-X): if modified, save() must succeed first, then save_position, save_history,
+  break. Ctrl-S saves in place. Ctrl-Z/Ctrl-Y undo/redo via TextBuffer and set modified True.
+  Ctrl-L -> status "Screen refreshed". ESC alone is ignored.
+
+FUNCTIONAL REQUIREMENTS - RENDERING
+- curses setup: use_default_colors(), curs_set(1), stdscr.keypad(True), stdscr.timeout(100).
+- Layout: editor area height h-3 (min 1). Each visible line shows a 6-column prefix
+  f"{lineno + 1:>5} " (reverse-video when it is the cursor line) then the line content with
+  tabs expanded to tabsize columns, clipped to the pane width. Vertical scrolling keeps the
+  cursor line within [top_line, top_line + editor_h).
+- When a debugger stop is current and the screen is at least 100 columns wide, a right pane of
+  width min(42, w // 3) is separated by an ACS_VLINE column, titled " LIVE PYTHON VARIABLES ",
+  showing f"Line {stop.lineno} [{stop.event}]" then rows "name = value" for frame_values, bold
+  when locals_before[name] differs from locals_after[name], clipped to the editor height.
+- Status bar on row h-3: f"[{status}]".ljust(w) when w >= 40, else status[:w]. Bottom bar:
+  left " {basename or 'New Buffer'}" plus " Modified" when modified, right-aligned
+  f"Ln {line + 1},Col {col + 1} ". Footer: " ^G Help  ^X Exit  F5 Run  F6 Debug  F7 Step
+  F8 Continue ". The physical cursor is placed at (line - top_line, 6 + col), clamped.
+
+EDGE CASES & ERROR HANDLING
+- KEY_HOME moves to the line start (pos - col); KEY_END to the next newline or EOF; KEY_DC
+  forward-deletes one character; BACKSPACE and \x08 call backspace().
+- Cursor motions clamp at buffer boundaries; set_pos always clamps.
+- safe_repr and snapshot must never raise (repr failures -> "<repr failed>"); debugger thread
+  is a daemon so the editor can exit regardless of the debugged program.
+- Save/position/history failures are swallowed or shown in the status bar, never fatal.
+
+NON-FUNCTIONAL
+- Deterministic, single-threaded UI; the only background thread is the traced program.
+- Interactive latencies: 100 ms poll timeout, 0.02 s step settle delay.
+- Runs on Linux and Termux/Android terminals (shebang: env python) requiring a curses-capable
+  terminal; utf-8 everywhere."""
 
 from __future__ import annotations
 import ast

@@ -1,11 +1,98 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Recursive file watcher: copy changed/created files to ~/tmp/tgz while
-preserving relative directory structure.
+"""PROMPT: watch_here.py, a CLI that watches a
+directory recursively and copies created or modified files into a
+destination tree (default ~/tmp/tgz), using watchfiles when available with
+watchdog as fallback.
 
-Uses watchfiles if available, otherwise falls back to watchdog.
+PURPOSE & SCOPE
+- Termux/Linux script with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python'. Long-running watcher; two optional backends probed at import in
+  order watchfiles, watchdog. When neither imports, print to stderr exactly:
+  Error: neither 'watchfiles' nor 'watchdog' is installed.
+  followed by two indented lines '  pip install watchfiles          #
+  preferred' and '  pip install watchdog            # fallback', then
+  sys.exit(1) at import time.
 
-"""
+FUNCTIONAL REQUIREMENTS
+- CLI (argparse, description 'Watch a directory recursively and copy changed
+  files, preserving relative directory structure.',
+  formatter_class=argparse.ArgumentDefaultsHelpFormatter): '-p/--path'
+  (default '.', help 'Directory to watch'); '-d/--dest' (default '~/tmp/tgz',
+  help 'Destination directory for copies'); '--flatten' (store_true, help
+  'Copy only the basename (no directory structure)'); '--ignore'
+  (action='append', default=[], metavar='PATTERN', help 'Extra ignore
+  patterns (can be repeated)'); '--debounce' (type=int, default=300,
+  metavar='MS', help 'Debounce window in milliseconds'); '--dry-run'
+  (store_true, help 'Only log what would be copied'); '-v/--verbose'
+  (store_true, help 'Debug logging'); '--prefer-watchdog' (store_true, help
+  'Force watchdog even if watchfiles is available').
+- Logging: logging.basicConfig(level=DEBUG when verbose else INFO,
+  format='%(asctime)s  %(levelname)-7s  %(message)s', datefmt='%H:%M:%S').
+- The watch path is resolved; if not a directory, log
+  'Watch path is not a directory: <p>' and exit 1. The destination is
+  Path.expanduser().resolve() and mkdir(parents=True, exist_ok=True).
+- Built-in ignore list: '.git', '.git/*', '__pycache__', '*.pyc', '*.pyo',
+  '.DS_Store', '*.swp', '*.swo', '*~', '.idea', '.vscode', 'node_modules',
+  '.mypy_cache', '.ruff_cache', '.pytest_cache', '*.tmp', '*.temp'; user
+  '--ignore' patterns are appended.
+- Startup logs: 'Watching : <path>', 'Copying to: <dest>', 'Structure :
+  flattened|preserved', plus 'Dry-run mode' when active.
+- Signal handlers on SIGINT and SIGTERM (when present): log 'Stopping' plus
+  chr(0x2026) (ellipsis) and sys.exit(0).
+- Backend choice: watchfiles unless '--prefer-watchdog' or unavailable;
+  watchdog required but missing -> log 'watchdog is not installed', exit 1.
+- Copy semantics (copy_file): non-files ignored; target = dest/basename with
+  '--flatten', else dest/<path relative to the watch root> (basename when the
+  path is outside the root); target.parent.mkdir(parents=True, exist_ok=True);
+  dry-run only logs '[dry-run] would copy <src> <chr(0x2192)> <target>'
+  (arrow), otherwise shutil.copy2 with 'copied <src> <chr(0x2192)> <target>';
+  OSError is logged as 'failed to copy <src>: <e>'.
+- watchfiles backend: watch(watch_path, recursive=True, debounce=debounce_ms,
+  step=50, raise_interrupt=False); per batch keep only Change.added and
+  Change.modified, skip ignored paths, dedupe by str(path) within the batch.
+- watchdog backend: CopyHandler with on_created/on_modified both calling
+  _handle: skip directory events; skip ignored; per-path debounce with
+  time.monotonic() (skip when now - last < debounce seconds); sleep 0.05 to
+  let the writer finish; then copy_file. Observer scheduled recursively on
+  the watch path; serve loop sleeps 1 s until KeyboardInterrupt, then
+  observer.stop() and observer.join().
+
+PUBLIC INTERFACE
+- HAS_WATCHFILES: bool and HAS_WATCHDOG: bool, set by the import probes.
+- expand_dest(path: str) -> Path: Path(path).expanduser().resolve().
+- should_ignore(path: Path, ignore_patterns: Iterable[str], dest: Path) ->
+  bool: paths resolving inside dest are always ignored (OSError/ValueError
+  tolerated); otherwise ignored when Path.match(pat) hits or name == pat for
+  any pattern.
+- copy_file(src: Path, watch_root: Path, dest_root: Path, flatten: bool,
+  dry_run: bool) -> None.
+- run_watchfiles(watch_path: Path, dest: Path, ignore: list[str], flatten:
+  bool, dry_run: bool, debounce_ms: int) -> None.
+- run_watchdog(watch_path: Path, dest: Path, ignore: list[str], flatten:
+  bool, dry_run: bool, debounce_ms: int) -> None.
+- class CopyHandler(FileSystemEventHandler): __init__(self, watch_root: Path,
+  dest: Path, ignore: list[str], flatten: bool, dry_run: bool, debounce:
+  float) -> None keeps a per-path last-seen dict; _handle(self, event:
+  FileSystemEvent) -> None; on_created/on_modified delegate to _handle.
+- parse_args() -> argparse.Namespace; main() -> None; __main__ guard:
+  raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Two interchangeable backends behind the same six-parameter signature;
+  watchfiles debounces natively (debounce ms, step 50 ms), watchdog emulates
+  it with a per-path timestamp map; both funnel into copy_file.
+- All diagnostics go through the stdlib logging module.
+
+EDGE CASES & ERROR HANDLING
+- A destination inside the watched tree never causes recursive copying
+  (should_ignore resolves against dest).
+- Copy failures are logged and never crash the watcher; directory events are
+  ignored; files outside the watch root fall back to basename targets.
+- SIGINT/SIGTERM exit cleanly with code 0; missing backends abort at import.
+
+NON-FUNCTIONAL
+- Metadata-preserving copies (shutil.copy2); dry-run performs no writes;
+  in-batch and per-path dedupe keep repeated saves cheap."""
 
 from __future__ import annotations
 import argparse

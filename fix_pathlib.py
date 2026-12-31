@@ -1,13 +1,117 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Relocate `from pathlib import Path` to module top level.
+r"""PROMPT: fix_pathlib.py, a LibCST-based codemod CLI that relocates
+"from pathlib import Path" imports from nested scopes to the top level of Python files.
 
-Usage:
-    python fix_path_imports.py # report + colored diff only python
-    fix_path_imports.py -a # apply changes
+PURPOSE & SCOPE
+- Single-file Termux/Linux CLI (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env) that rewrites Python sources so every
+  `from pathlib import Path` statement inside a function body, class body, or
+  `if TYPE_CHECKING:` block is removed and replaced by one top-level import.
+- Default mode is a dry run printing a colorized unified diff per changed file;
+  -w/--write applies the fixes to disk.
+- Hard dependency: libcst. loguru and multiprocessing are imported lazily inside
+  iter_python_files() and main(), so importing the module works without loguru.
 
-"""
+SHARED GLOB HELPER
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/Path.rglob() that walks the tree with os.scandir
+  (entries classified from directory data, no extra stat() calls); pathlib pattern
+  semantics: *, ?, [...] and whole-component ** wildcards; dotfiles are matched; **
+  never descends into symlinked directories; recursive=True prepends a ** component
+  (rglob behavior); raises NotImplementedError if the pattern starts with "/", ValueError
+  for an empty non-recursive pattern or for ** embedded in a larger component; ".." parts
+  are traversed literally, never pattern-matched; yields nothing when root is not a
+  directory; de-duplicates (keeping first occurrence) when two ** components occur.
+
+PUBLIC INTERFACE
+- Constants: SKIP_DIRS: set[str] = {".git", ".venv", "venv", ".tox", "__pycache__",
+  "site-packages"}; WORKERS: int = 4; ANSI escapes GREEN="\033[32m", RED="\033[31m",
+  CYAN="\033[36m", BOLD="\033[1m", RESET="\033[0m".
+- @dataclass(frozen=True) Result with fields path: Path, new_code: str | None = None,
+  diff: str | None = None, error: str | None = None.
+- _is_path_import(node: cst.CSTNode) -> bool: True only for the exact non-relative
+  statement `from pathlib import Path` (module is Name "pathlib", exactly one alias
+  named Path, no asname).
+- _is_type_checking(test: cst.BaseExpression) -> bool: True for Name "TYPE_CHECKING"
+  or an Attribute whose attr is Name "TYPE_CHECKING".
+- _filter_line(line: cst.SimpleStatementLine) -> cst.SimpleStatementLine | None: return
+  the line with Path imports dropped from its body; None when nothing remains; the same
+  object when unchanged.
+- _is_docstring(stmt: cst.BaseStatement) -> bool: SimpleStatementLine whose first
+  statement is an Expr of SimpleString or ConcatenatedString.
+- _has_top_level_path_import(body: Sequence[cst.BaseStatement]) -> bool: any direct
+  statement line of body contains a Path import.
+- class PathImportFixer(cst.CSTTransformer): __init__ sets depth=0, removed=0,
+  added=False. staticmethod _ensure_body(node) keeps a def/class valid when import
+  removal emptied its IndentedBlock body by substituting a single `pass` line.
+  visit_FunctionDef/visit_ClassDef increment depth; the matching leave_ methods
+  decrement it and return _ensure_body(updated). leave_SimpleStatementLine passes
+  depth==0 lines through untouched; at depth>0 it filters via _filter_line, increments
+  removed, and returns cst.RemoveFromParent() when the line emptied. leave_If rewrites
+  any `if TYPE_CHECKING:` block (test matches _is_type_checking, body is IndentedBlock)
+  by filtering Path imports from its direct statement lines, dropping emptied lines;
+  increment removed when anything changed; when the block empties return
+  RemoveFromParent if orelse is None, else a body holding one `pass` line. leave_Module
+  runs last: if removed > 0 and no top-level Path import exists, insert a
+  `from pathlib import Path` line after the last top-level import statement line, else
+  at index 1 when the first statement is a docstring, else at index 0; set added=True.
+- _validate(code: str, path: Path) -> str | None: ast.parse(code, filename=str(path));
+  on SyntaxError return f"syntax check failed: {exc}"; collect every ast.ImportFrom with
+  module "pathlib", exactly one alias Path, no asname (all scopes, via ast.walk); return
+  "top-level 'from pathlib import Path' missing" when none is in tree.body, or
+  "'from pathlib import Path' still present in a nested scope" when any is nested;
+  else None.
+- process(path: Path) -> Result: read_text(encoding="utf-8") -> on OSError or
+  UnicodeDecodeError return Result(path, error=f"read failed: {exc}"); cst.parse_module
+  -> on cst.ParserSyntaxError return Result(path, error=f"libcst parse failed: {exc}");
+  apply PathImportFixer and take .code; when fixer.removed == 0 or the code equals the
+  source, return an unchanged Result (diff None); run _validate -> on problem return
+  Result(path, error=f"validation rejected: {problem}"); else compute
+  difflib.unified_diff over splitlines(keepends=True) with fromfile=f"a/{path}",
+  tofile=f"b/{path}" and return Result(path, new_code=new_code, diff=diff).
+- colorize(diff: str) -> str: per line apply BOLD to ---/+++ headers, CYAN to @@ hunks,
+  GREEN to lines starting with +, RED to lines starting with -, nothing otherwise; join
+  with "\n".
+- iter_python_files(root: Path) -> Iterator[Path]: yield root itself when it is a file;
+  when root does not exist, emit loguru warning "Path does not exist: {}" and yield
+  nothing; otherwise yield _scandir_glob(root, "*.py", recursive=True) results whose
+  parts do not intersect SKIP_DIRS.
+- main() -> int: argparse(description="Move 'from pathlib import Path' to module top
+  level.") with positional paths (nargs="*", type=Path, default=[Path()], help="files or
+  directories to process (default: current directory, recursive)") and -w/--write
+  (store_true, help="write fixes to disk"). Build the file list as
+  sorted(dict.fromkeys(...)) over all roots; logger.info("Scanning {} file(s) with {}
+  workers (apply={})", len(files), WORKERS, args.write). Run process over a
+  multiprocessing.Pool(processes=WORKERS) with imap_unordered; per Result: on error
+  count failed and logger.error("{}: {}", res.path, res.error); on a diff print the
+  BOLD-wrapped path then the colorized diff, count changed, and when --write also
+  write_text(new_code, encoding="utf-8") and logger.success("Updated {}", res.path).
+  Then logger.info("{} file(s) need fixes, {} error(s)", changed, failed); when changes
+  exist without --write, logger.warning("Dry run only. Re-run with -a/--apply to write
+  changes."). Return 1 when any file failed else 0.
+
+ARCHITECTURE & ALGORITHMS
+- Pure LibCST transformation: only the offending import lines and the single inserted
+  top-level import change; everything else round-trips byte-exact.
+- Insertion invariant: the new import lands after the last top-level import line when
+  one exists, after the module docstring otherwise, else as the very first statement.
+- process() is a module-level function so it is picklable as a pool target; results are
+  consumed unordered while files are discovered in sorted, de-duplicated order.
+
+EDGE CASES & ERROR HANDLING
+- Read failures, LibCST parse failures, and post-transform validation failures never
+  abort the run: they are logged per file, counted, and force exit code 1; nothing is
+  written for a file whose validation failed.
+- Removing the only statement of a nested def/class body inserts `pass`; emptying an
+  `if TYPE_CHECKING:` body that has an else/elif keeps the block with a `pass` body.
+- A file that already has a top-level Path import never gets a second one.
+- Multi-statement lines (e.g. `import os; from pathlib import Path`) keep their other
+  statements; lines that become empty are removed entirely.
+
+NON-FUNCTIONAL
+- Deterministic diffs (a/<path> and b/<path> headers); dry run by default; writes only
+  under -w/--write; colored output on stdout, loguru logs on stderr; fixed pool size 4."""
 
 from __future__ import annotations
 import argparse

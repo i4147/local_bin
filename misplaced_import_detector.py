@@ -1,4 +1,131 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""PROMPT: misplaced_import_detector.py, a LibCST-based CLI that finds
+imports nested inside functions or classes, optionally hoists them to the module head, and
+writes a JSON report.
+
+PURPOSE & SCOPE
+- Implement "inspect_imports": recursively scan the CURRENT WORKING DIRECTORY for *.py
+  files (no path arguments exist), detect imports that live inside function or class
+  bodies, show them, optionally display a colored diff, optionally rewrite the file with
+  those imports hoisted to the top (after the module docstring and any __future__
+  imports), optionally keep .bak backups, and always produce a JSON report (file or
+  stdout).
+- Dependencies: libcst (hard), rich (Console, Progress widgets, Text; hard). Stdlib:
+  argparse, ast, datetime (datetime, timezone), difflib, fnmatch.translate, json, os, re,
+  shutil, sys, time, pathlib.Path, typing (TYPE_CHECKING, Any).
+- Start with `from __future__ import annotations`; collections.abc Iterator import under
+  `if TYPE_CHECKING:`. Shebang (first line above the docstring): the Termux env path
+  /data/data/com.termux/files/usr/bin/env followed by "python".
+
+PUBLIC INTERFACE (exact)
+- console = Console(): module-level rich console.
+- _SCOPE_NODES = (cst.FunctionDef, cst.ClassDef): module constant naming the scope nodes.
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  fast os.scandir-based drop-in for Path.glob()/rglob() with identical pattern semantics
+  (*, ?, [...]; dotfiles matched; whole-component **; ** never enters symlinked
+  directories). Absolute patterns raise NotImplementedError("Non-relative patterns are
+  unsupported"); split on "/" dropping empty/"." parts; trailing "/" appends an empty
+  part; recursive prepends "**"; non-recursive empty pattern raises
+  ValueError(f"Unacceptable pattern: {pattern!r}"); "**" only as a whole component (else
+  ValueError "Invalid pattern: '**' can only be an entire path component"); other parts
+  are matched with re.compile(fnmatch.translate(part)).match; depth-first walk; nothing
+  yields when root is not a directory.
+- class NestedImportDetector(cst.CSTVisitor): attribute found (bool, init False) and a
+  scope-depth counter incremented in visit_FunctionDef/visit_ClassDef and decremented in
+  the matching leave_ hooks; visit_Import and visit_ImportFrom set found = True when the
+  depth is positive.
+- class ImportRelocator(cst.CSTTransformer): __init__ sets collected_imports:
+  list[cst.BaseSmallStatement] and a scope-depth counter (visit_/leave_FunctionDef and
+  visit_/leave_ClassDef). leave_Import / leave_ImportFrom return the node unchanged at
+  depth 0; otherwise the (updated) import is appended to collected_imports and
+  cst.RemoveFromParent() is returned. leave_Module inserts the collected imports as fresh
+  cst.SimpleStatementLine entries at the module head: position 0, or 1 when the first
+  statement is a docstring (single-statement line whose expression value is a
+  SimpleString or ConcatenatedString), then advanced past every consecutive __future__
+  from-import (single-statement ImportFrom whose module is the Name "__future__"); no-op
+  when nothing was collected. _is_docstring and _is_future_import are @staticmethod
+  helpers implementing those two predicates.
+- class EnsureNonEmptyBlocks(cst.CSTTransformer): leave_IndentedBlock replaces an empty
+  body with [cst.SimpleStatementLine(body=[cst.Pass()])]; leave_SimpleStatementSuite
+  replaces an empty body with [cst.Pass()] - keeps the output parseable after import
+  removal.
+- def process_file(file_path: Path) -> tuple[Path, bool, str | None, str | None,
+  str | None]: returns (path, found, original_code, modified_code, error). Read UTF-8 and
+  cst.parse_module; on OSError, UnicodeDecodeError or cst.ParserSyntaxError return
+  (path, False, None, None, f"{type(e).__name__}: {e}"). Visit with
+  NestedImportDetector; when nothing is found return (path, False, None, None, None).
+  Otherwise apply source_tree.visit(ImportRelocator()).visit(EnsureNonEmptyBlocks()),
+  take .code, and sanity-check with ast.parse; any exception returns
+  (path, False, None, None, f"{type(e).__name__}: {e}"); success returns
+  (path, True, original_code, modified_code, None).
+- def write_json_report(report: dict[str, Any], report_path: Path) -> bool: mkdir the
+  parent, write json.dumps(report, indent=2, ensure_ascii=False) as UTF-8, return True;
+  on OSError print f"[red]Failed to write JSON report to {report_path}:[/red] {e}" via
+  the console and return False.
+- def main() -> None: CLI driver; __main__ guard calls main() directly.
+
+CLI SURFACE
+- argparse.ArgumentParser(description="Inspect and fix nested imports in Python files.",
+  epilog=..., formatter_class=argparse.RawDescriptionHelpFormatter). The epilog is the
+  exact multi-line string "Examples:" then three two-space-indented example lines
+  invoking "python inspect_imports.py" with: "--dry-run --diff";
+  "--write --backup --report reports/run.json"; "--check --report -", and a trailing
+  newline.
+- Flags (all store_true): --dry-run ("Show what would be done without modifying files");
+  --check ("Exit with non-zero status if nested imports are found"); --write ("Move
+  nested imports to the top of the file"); --diff ("Show colored diff of changes");
+  --backup ("Create a .py.bak copy of files before writing"). --report (metavar "PATH",
+  default "import_report.json", help "Path for the JSON report (default:
+  import_report.json). Use '-' to print it to stdout instead").
+- main() flow: record started_at = datetime.now(timezone.utc) and a perf_counter start;
+  files = list(_scandir_glob(Path(), "*.py", recursive=True)); run a rich Progress
+  (SpinnerColumn, TextColumn "[progress.description]{task.description}", BarColumn,
+  TaskProgressColumn, on the shared console) with task description
+  "[cyan]Inspecting files..." and total len(files). Inside, a ProcessPoolExecutor
+  submits process_file for every file; futures are consumed IN SUBMISSION ORDER via
+  future.result(), advancing the progress bar by one each time.
+- Per result, build record {"file": str(path), "nested_imports_found": found, "status":
+  "clean", "backup": None, "error": error}. An error prints "[red]Error processing:[/red]
+  {path} ({error})" and sets status "error". When found: set found_any, status "found",
+  print "[yellow]Found nested imports in:[/yellow] {path}"; with --diff (and both codes
+  present) print difflib.unified_diff(original.splitlines(),
+  modified.splitlines(), fromfile="original", tofile="modified", lineterm="") with "+"
+  lines (excluding "+++") in green Text, "-" lines (excluding "---") in red, others
+  plain; with --write and NOT --dry-run: when --backup, shutil.copy to
+  file_path.with_name(file_path.name + ".bak") and record it as record["backup"], then
+  write the modified code back UTF-8, set status "fixed", print "[green]Fixed:[/green]
+  {path}". Append every record.
+- Report (always produced): {"tool": "inspect_imports", "started_at": started_at
+  .isoformat(), "duration_seconds": round(elapsed, 3), "working_directory":
+  str(Path.cwd()), "options": {dry_run, check, write, diff, backup}, "summary":
+  {"files_scanned", "files_with_nested_imports" (count of nested_imports_found),
+  "files_fixed" (status == "fixed"), "files_with_errors" (status == "error")}, "files":
+  records}. With --report "-": print json.dumps(report, indent=2, ensure_ascii=False) to
+  stdout; otherwise write_json_report and, on success, print "[cyan]JSON report saved
+  to:[/cyan] {report_path}".
+- Exit code: sys.exit(1 if args.check and found_any else 0). Write failures of the report
+  file do not change the exit code.
+
+TRANSFORMATION INVARIANTS
+- Only imports with a positive function/class scope depth move; module-level imports stay
+  exactly where they are.
+- Hoisted imports keep their original node text; they are inserted one per line, before
+  any other module-level statement but after the docstring and __future__ imports.
+- Any function/class body (or same-line suite) left empty by removal gets a `pass`
+  statement so the file stays valid Python; the result is additionally verified with
+  ast.parse before being used.
+- --dry-run suppresses writes even when --write is given; --check only influences the
+  exit status.
+
+EDGE CASES & NON-FUNCTIONAL
+- Unreadable, non-UTF-8, or unparseable files are reported with status "error" and an
+  error string "{ExceptionTypeName}: {message}"; processing never aborts.
+- The scan always targets the current directory recursively; hidden files are matched by
+  the glob semantics (dotfiles included).
+- Parallelism: ProcessPoolExecutor with default worker count; results consumed in input
+  order so output is deterministic.
+- The JSON report uses ensure_ascii=False and indent=2; timestamps are UTC ISO format."""
+
 from __future__ import annotations
 import argparse
 import ast

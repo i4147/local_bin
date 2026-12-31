@@ -1,9 +1,355 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-OCR CLI
+r"""PROMPT: pyocr.py -- "OCR CLI" v0.8.5, a single-file OCR front end
+that embeds the pyocr library (Tesseract via shell, Tesseract via the ctypes C-API, and
+Cuneiform via shell) behind an argparse CLI with subcommands tools/langs/orientation/ocr.
 
-"""
+PURPOSE & SCOPE
+- Implement one standalone Python module, Python 3.11+, shebang
+  /data/data/com.termux/files/usr/bin/env python (Termux), starting with
+  "from __future__ import annotations" and a module docstring of exactly "OCR CLI".
+- Stdlib imports: argparse, contextlib, ctypes, locale, os, re, shutil, sys,
+  fnmatch.translate, html.parser.HTMLParser, io.BytesIO, pathlib.Path,
+  types.SimpleNamespace, typing (TYPE_CHECKING, Any, TextIO; Iterable/Iterator/Sequence
+  imported from collections.abc only under TYPE_CHECKING). Third-party: loguru (logger),
+  used at import time. Pillow is imported lazily inside _load_image via
+  "from PIL import Image". subprocess and tempfile are imported inside the functions
+  that use them.
+- At import time configure loguru: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>"). The LOGURU_LEVEL environment
+  variable controls verbosity.
+- The module is both a library (pyocr API: exceptions, Box/LineBox, builders, three tool
+  backends) and a CLI.
+
+CLI CONTRACT (exact surface of _build_parser() -> argparse.ArgumentParser)
+- Parser: argparse.ArgumentParser(description="OCR CLI") (a literal, not the docstring).
+- -v/--version: action="version", version="pyocr " + __version__ (i.e. "pyocr 0.8.5"),
+  help "show program's version number and exit".
+- Subparsers via add_subparsers(dest="command") (not required): "tools" (help "list OCR
+  tools", func=_cmd_tools), "langs" (help "list available languages", func=_cmd_langs),
+  "orientation" (help "detect image orientation", func=_cmd_orientation), "ocr" (help
+  "run OCR on image file(s)", func=_cmd_ocr).
+- langs/orientation/ocr all take -t/--tool with choices=list(_TOOLS_BY_NAME)
+  (tesseract, libtesseract, cuneiform), default "tesseract".
+- orientation and ocr take paths: nargs="*", metavar="PATH", help "image files or
+  directories (default: current directory, recursive)", plus -l/--lang default None.
+- ocr additionally takes -b/--builder with choices=list(_BUILDERS) (text, digit, word,
+  line, digit_line, char), default "text", help "output builder: text, digit, word,
+  line, digit_line, char".
+- main(argv: list[str] | None = None) -> int: parse; with no subcommand print help and
+  return 1; run args.func(args); a PyocrException prints "error: {ex}" to stderr and
+  returns 2; otherwise return 0.
+- Guard: if __name__ == "__main__": raise SystemExit(main()).
+
+FUNCTIONAL REQUIREMENTS (subcommands)
+- tools: iterate TOOLS in the fixed order (tesseract, libtesseract, cuneiform
+  namespaces); status = "available" if tool.is_available() else "unavailable"; version =
+  tool.get_version() or None when it raises; print one line per tool:
+  "{name}\t{status}\t{version}" where the version is "."-joined from its parts or "-"
+  when unavailable (tab-separated fields).
+- langs: resolve _TOOLS_BY_NAME[args.tool]; if not is_available() raise
+  SystemExit(f"tool {args.tool} is not available"); print one language per line.
+- orientation: availability check as above; additionally, if not
+  tool.can_detect_orientation() raise SystemExit(f"tool {args.tool} cannot detect
+  orientation"); images = _collect_images(args.paths or ["."]); for each image print the
+  per-file protocol (below), load via _load_image, call
+  tool.detect_orientation(image, lang=args.lang), then print "angle: {angle}" and
+  "confidence: {confidence}".
+- ocr: availability check as above; builder = _BUILDERS[args.builder]() -- a single
+  instance created once and reused for every image (its accumulated state carries over
+  between images; preserve this); images = _collect_images(args.paths or ["."]); for each
+  image print the per-file protocol, load, call tool.image_to_string(image,
+  lang=args.lang, builder=builder), then _print_result(result): strings go to stdout with
+  a trailing newline added if missing; anything else prints one str(item) + newline per
+  element.
+- Per-file protocol for multiple images: a blank line before every image after the first
+  and a header line "# --- {path} ---" before every image (only when len(images) > 1).
+- _collect_images(paths: list[str]) -> list[Path]: for each path, a directory is walked
+  recursively with _scandir_glob(path, "*", recursive=True) keeping files whose
+  lowercased suffix is in _IMAGE_EXTS; a plain file passes through as-is; a nonexistent
+  path prints "warning: path not found: {raw}" to stderr and is skipped; results are
+  deduplicated by str(Path.resolve()) preserving first-seen order.
+- _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".jpe", ".bmp", ".gif", ".tif", ".tiff",
+  ".webp", ".pnm", ".ppm", ".pgm", ".pbm"}.
+- _scandir_glob(root, pattern, *, recursive=False) -> Iterator[Path]: a drop-in
+  replacement for Path.glob()/Path.rglob() with identical pattern semantics (*, ?, [...]
+  and whole-component **; dotfiles matched; ** does not follow symlinked dirs), driven by
+  os.scandir; recursive=True prepends a "**" component (rglob behaviour); reject
+  absolute patterns with NotImplementedError and misplaced "**" with ValueError.
+- _load_image(path): lazy "from PIL import Image" then Image.open(path).
+
+LIBRARY API -- EXCEPTIONS AND DATA TYPES
+- PyocrException(Exception); TesseractError(PyocrException) and CuneiformError(
+  PyocrException) each with __init__(self, status: Any, message: str) storing .status,
+  .message and .args = (status, message).
+- digits_only(string) -> int: re.match(r"\D*(?P<digits>\d+)") -> int(digits) else 0.
+- Box(content: str, position, confidence: int = 0) where position is ((x1, y1), (x2,
+  y2)): __str__ -> "{content} {x1} {y1} {x2} {y2}"; get_xml_tag(parent_doc) builds a
+  minidom span (class "ocrx_word", title "bbox %d %d %d %d; x_wconf %d" from the corner
+  coordinates and confidence, text child with the content); ordering compares
+  (y1, y2, x1, x2) pairwise (objects without a position compare less); all six rich
+  comparison operators delegate to that comparator; __hash__ = ((x1 & 0xFF) << 0) +
+  ((y1 & 0xFF) << 8) + ((x2 & 0xFF) << 16) + ((y2 & 0xFF) << 24) XOR hash(content) XOR
+  hash(content) (the two XOR terms cancel; keep the exact formula).
+- LineBox(word_boxes, position): property content joins the word box contents with
+  single spaces and strips; __str__ renders "[\n" then "  {word} {x1} {y1} {x2} {y2}\n"
+  per word box then "] {x1} {y1} {x2} {y2}"; __repr__ = f"LineBox({self!s})";
+  __contains__(text) -> text in self.content; get_xml_tag builds a span (class
+  "ocr_line", title "bbox %d %d %d %d") nesting each word box tag separated by space
+  text nodes; same comparison protocol as Box; __hash__ = position hash (same shift
+  formula) XOR hash(content) (single XOR here).
+
+LIBRARY API -- BUILDERS (output strategies; BaseBuilder(file_extensions,
+tesseract_flags, tesseract_configs, cuneiform_args) stores them and sets
+tesseract_layout = 3; its read_file/write_file/start_line/add_word(word, box,
+confidence=0)/end_line/get_output all raise NotImplementedError("Implement in
+subclasses"))
+- TextBuilder(tesseract_layout=3, cuneiform_dotmatrix=False, cuneiform_fax=False,
+  cuneiform_singlecolumn=False): tesseract_flags = [psm_parameter(),
+  str(tesseract_layout)]; file_extensions ["txt"]; cuneiform_args ["-f", "text"] plus
+  "--dotmatrix"/"--fax"/"--singlecolumn" for the true flags; start_line appends an empty
+  line to built_text; add_word space-joins into the last line; get_output =
+  "\n".join(built_text); static read_file returns fd.read().strip(); static write_file
+  writes the text; __str__ "Raw text".
+- DigitBuilder(TextBuilder)(tesseract_layout=3): appends "digits" to
+  tesseract_configs; __str__ "Digits raw text".
+- WordBoxBuilder(tesseract_layout=1): file_extensions ["html", "hocr"],
+  tesseract_configs ["hocr"], cuneiform_args ["-f", "hocr"]; add_word appends
+  Box(word, box, confidence) to word_boxes; get_output returns word_boxes; read_file
+  feeds the HTML to _WordHTMLParser then _LineHTMLParser and returns the first parser's
+  boxes when non-empty (dropping a trailing box whose content is ""); static write_file
+  writes _XHTML_HEADER then "<body>\n", one "<p>" + box.get_xml_tag(doc).toxml() +
+  "</p>\n" per box, then "</body>\n</html>\n"; __str__ "Word boxes".
+- LineBoxBuilder(tesseract_layout=1): same extensions/configs as WordBoxBuilder;
+  start_line(box) appends LineBox([], box) unless the last line's content is empty;
+  add_word appends Box(word, box, confidence) to the last line's word_boxes; read_file
+  prefers _WordHTMLParser.lines, falling back to
+  [LineBox([box], box.position) for box in _LineHTMLParser.boxes] (same first-non-empty
+  rule); write_file identical to WordBoxBuilder's; __str__ "Line boxes".
+- DigitLineBoxBuilder(LineBoxBuilder)(tesseract_layout=1): appends "digits" to
+  tesseract_configs; __str__ "Digit line boxes".
+- CharBoxBuilder(): file_extensions ["box"], tesseract_flags [],
+  tesseract_configs ["batch.nochop", "makebox"], cuneiform_args [],
+  tesseract_layout = 1; static read_file parses hocr "box" files line by line (skip
+  blank lines and lines with fewer than 6 space-separated elements; Box(elements[0],
+  ((e1, e2), (e3, e4)))); static write_file writes str(box) + " 0\n" per box; __str__
+  "Character boxes".
+- _XHTML_HEADER: the XHTML 1.1 DOCTYPE line, an html tag with xmlns
+  "http://www.w3.org/1999/xhtml", a head containing a tab (chr(9))-indented meta
+  content-type "text/html; charset=utf-8" and the title "OCR output", each line
+  newline-separated.
+- _WordHTMLParser(HTMLParser): tracks span tags whose class is in WORD_TAG_TYPES
+  {"ocr_word", "ocrx_word"} or LINE_TAG_TYPES {"ocr_header", "ocr_footer",
+  "ocr_line"}; the title attribute supplies the position via "bbox x1 y1 x2 y2"
+  (anything else raises Exception("Invalid hocr position: {title}")) and the confidence
+  via an "x_wconf N" piece (missing -> debug log "OCR confidence measure not found.
+  Assuming 0." and 0); word spans accumulate their text data and close into Box(content,
+  position, confidence) appended to both .boxes and the current line; line spans close
+  into LineBox(current_line_content, line_position) appended to .lines; a tag stack
+  handles nesting; malformed word titles push an "ignore" tag type.
+- _LineHTMLParser(HTMLParser): span class "ocr_line" starts a line (TAG_TYPE_CONTENT =
+  0); span class "ocr_cinfo" (TAG_TYPE_POSITIONS = 1) supplies per-character positions
+  from its title split on spaces (first element dropped, trailing empty dropped, every
+  "-1" removed); on the closing line tag the accumulated line text is split on spaces
+  and each non-empty word consumes 4 positions to build Box(word, ((min left, min top),
+  (max right, max bottom))).
+
+LIBRARY API -- TESSERACT SHELL BACKEND (namespace "tesseract")
+- TESSERACT_CMD = "tesseract.exe" if os.name == "nt" else "tesseract";
+  TESSDATA_EXTENSION = ".traineddata"; module globals g_subprocess_startup_info = None,
+  g_creation_flags = 0, g_version = None.
+- _set_environment(): on Windows set a hidden-window STARTUPINFO (SW_HIDE,
+  STARTF_USESHOWWINDOW) and creation flags 0x08000000; when running frozen
+  (sys.frozen with _MEIPASS, i.e. PyInstaller) and TESSDATA_PREFIX is not already set,
+  prepend {_MEIPASS}/tesseract to PATH (warning when missing), and set TESSDATA_PREFIX
+  to {_MEIPASS}/data, or {_MEIPASS}/data/tessdata when the detected tesseract major
+  version is > 3 (info/warning loguru messages throughout).
+- psm_parameter() -> str: "--psm" when tess_get_version()[0] > 3 else "-psm"; on any
+  exception log a warning (with the exception) "psm_parameter(): failed to get Tesseract
+  version. Assuming Tesseract >= 4 --> using option '--psm'" and return "--psm".
+- tess_run_tesseract(input_filename, output_filename_base, cwd=None, lang=None,
+  flags=None, configs=None) -> (returncode, combined stdout bytes): command
+  [TESSERACT_CMD, input, output_base] + ["-l", lang] + flags + configs, run with
+  stdout=PIPE and stderr=STDOUT.
+- tess_cleanup(filename): os.remove with OSError suppressed.
+- ReOpenableTempfile(suffix): NamedTemporaryFile(prefix="tess_", suffix=suffix,
+  delete=False); context manager whose close() removes the file and resets .name.
+- tess_image_to_string(image, lang=None, builder=None) -> builder output (default
+  TextBuilder): convert the image to RGB, save as input.bmp in a temp dir, run
+  tesseract there with the builder's flags/configs (non-zero status raises
+  TesseractError(status, errors)), then try "{tmpdir}/output.{ext}" for each
+  builder.file_extensions opened with encoding="utf-8", errors="replace" and return
+  builder.read_file (FileNotFoundError falls through to the next extension, the file is
+  cleaned up in a finally); when all extensions are exhausted raise TesseractError(-1,
+  "Unable to find output file (tested [...])").
+- tess_is_available(): _set_environment() then shutil.which(TESSERACT_CMD) is not None.
+- tess_get_available_languages() -> list: run [TESSERACT_CMD, "--list-langs"]; non-zero
+  exit raises TesseractError(ret, "unable to get languages"); keep lines that are
+  non-empty and do not end with ":".
+- tess_get_version(set_env=True) -> (major, minor, upd): result cached in g_version;
+  run [TESSERACT_CMD, "-v"] (return codes 0 and 1 are both accepted); take the second
+  whitespace-separated field, split on "." and digits_only each part (missing update
+  part -> 0); (0, 0, 0) raises TesseractError "Unable to parse Tesseract version (not a
+  number): [{s}]"; an IndexError raises TesseractError "Unable to parse Tesseract
+  version (spliting failed): [{s}]" (keep the "spliting" spelling).
+- tess_can_detect_orientation(): (major > 3 or (major == 3 and minor >= 3)) and "osd"
+  in tess_get_available_languages().
+- tess_detect_orientation(image, lang=None) -> {"angle": int, "confidence": float}: in
+  a temp dir run [TESSERACT_CMD, "input.bmp", "stdout", psm_parameter(), "0"] plus
+  ["-l", lang] for tesseract < 4 or ["-l", "osd"] for >= 4, after saving the
+  RGB-converted image as input.bmp (cwd=tempdir); output containing "Could not
+  initialize tesseract" raises TesseractError(-1, "Error initializing tesseract:
+  {output}"); otherwise split "Key: value" lines into a dict, angle =
+  int(dict.get("Rotate", dict["Orientation in degrees"])) then (360 - angle) % 360,
+  confidence = float(dict["Orientation confidence"]); any parse failure raises
+  TesseractError(-1, "No script found in image ({ex} - {output})").
+- tess_get_name() "Tesseract (sh)"; tess_get_available_builders() = [LineBoxBuilder,
+  TextBuilder, WordBoxBuilder, CharBoxBuilder, DigitBuilder, DigitLineBoxBuilder].
+
+LIBRARY API -- LIBTESSERACT C-API BACKEND (namespace "libtesseract")
+- Library discovery at import time: when frozen, try _MEIPASS libtesseract-4.dll and
+  libtesseract-3.dll; on Windows try a list of DLL names/paths including
+  libtesseract305/304/303/302/400.dll, libtesseract.dll and the Tesseract-OCR program
+  directories; otherwise try libtesseract.so.5/.4/.3 and libtesseract.5/.4.dylib; the
+  first ctypes.cdll.LoadLibrary success wins, failures are collected in lib_load_errors
+  as (name, message) pairs; g_libtesseract stays None on total failure. TESSDATA_PREFIX
+  starts as os.getenv("TESSDATA_PREFIX", None) (DPI_DEFAULT = 70) and is pointed at the
+  frozen tessdata directory when packaged.
+- Plain constant classes: PageSegMode (OSD_ONLY=0, AUTO_OSD=1, AUTO_ONLY=2, AUTO=3,
+  SINGLE_COLUMN=4, SINGLE_BLOCK_VERT_TEXT=5, SINGLE_BLOCK=6, SINGLE_LINE=7,
+  SINGLE_WORD=8, CIRCLE_WORD=9, SINGLE_CHAR=10, SPARSE_TEXT=11, SPARSE_TEXT_OSD=12,
+  PSM_RAW_LINE=13, COUNT=14); Orientation (PAGE_UP=0, PAGE_RIGHT=1, PAGE_DOWN=2,
+  PAGE_LEFT=3); PageIteratorLevel (BLOCK=0, PARA=1, TEXTLINE=2, WORD=3, SYMBOL=4);
+  PolyBlockType (UNKNOWN=0 ... NOISE=12, COUNT=13).
+- OSResults(ctypes.Structure) with fields: orientations c_float * 4; scripts_na
+  c_float * 4 * (116 + 1 + 2 + 1); unicharset c_void_p; best_orientation_id c_int;
+  best_script_id c_int; best_sconfidence c_float; best_oconfidence c_float; padding
+  c_char * 512.
+- When a library loaded, configure argtypes/restype for the full TessBaseAPI,
+  TessPageIterator, TessResultIterator, TessPDFRenderer and TessDeleteText surface
+  (c_void_p handles, c_char_p strings, c_int/c_bool/c_float scalars, pointer-to-pointer
+  out-parameters); orientation detection binds TessBaseAPIDetectOrientationScript when
+  the symbol exists, otherwise TessBaseAPIDetectOS with a pointer to OSResults.
+- raw_* thin wrappers (every one asserts g_libtesseract is not None): raw_init(lang)
+  creates the API handle, calls TessBaseAPIInit3 with the fsencoded TESSDATA_PREFIX and
+  language, sets the variable tessedit_zero_rejection to "F" (and forces the C locale
+  with locale.setlocale(locale.LC_ALL, "C") when TessVersion is "4.0.0"), deleting the
+  handle and re-raising on failure; raw_cleanup, raw_is_available, raw_get_version
+  (decoded TessVersion), raw_get_available_languages (walks the c_char_p vector),
+  raw_set_is_numeric (tessedit_char_whitelist b"0123456789." or b""),
+  raw_set_debug_file, raw_set_page_seg_mode, raw_init_for_analyse_page, raw_set_image
+  (convert to RGB, image.tobytes("raw", "RGB"), SetImage with width, height, 3,
+  width * 3, then SetSourceResolution with the dpi from
+  image.info.get("dpi", [DPI_DEFAULT])[0]), raw_recognize, raw_analyse_layout,
+  raw_get_utf8_text (cast, decode, TessDeleteText), raw_page_iterator_delete/next/
+  is_at_beginning_of/is_at_final_element/block_type, raw_page_iterator_bounding_box
+  ((True, (l, t, r, b)) or (False, (0, 0, 0, 0))), raw_page_iterator_orientation
+  (dict with orientation, writing_direction, textline_order, deskew_angle),
+  raw_get_iterator, raw_result_iterator_get_page_iterator,
+  raw_result_iterator_get_utf8_text (None for a null pointer, else decode +
+  TessDeleteText), raw_result_iterator_get_confidence, raw_detect_os (script variant ->
+  {"orientation": round(degrees / 90), "confidence": float}; OSResults variant ->
+  best_orientation_id / best_oconfidence; failures raise TesseractError(
+  "detect_orientation failed", "TessBaseAPIDetectOrientationScript() failed") or
+  "TessBaseAPIDetectOS() failed"), raw_set_input_name, raw_init_pdf_renderer (uses
+  TessBaseAPIGetDatapath), raw_begin_document, raw_add_renderer_image,
+  raw_end_document.
+- libtess_can_detect_orientation(): "osd" in libtess_get_available_languages().
+- libtess_detect_orientation(image, lang=None): raw_init(lang="osd"), PageSegMode
+  OSD_ONLY, set the image, detect; confidence <= 0 raises TesseractError("no script",
+  "no script detected"); map the orientation enum to an angle {PAGE_UP: 0, PAGE_RIGHT:
+  90, PAGE_DOWN: 180, PAGE_LEFT: 270} and return {"angle", "confidence"};
+  raw_cleanup in a finally block.
+- libtess_get_name() "Tesseract (C-API)"; libtess_get_available_builders() =
+  [TextBuilder, WordBoxBuilder, DigitBuilder, LineBoxBuilder, DigitLineBoxBuilder]
+  (no CharBoxBuilder).
+- _tess_box_to_pyocr_box(box) -> ((box[0], box[1]), (box[2], box[3])).
+- libtess_image_to_string(image, lang=None, builder=None) (default TextBuilder):
+  raw_init(lang); validate every "+"-separated item of lang or "eng" against the
+  available languages, raising TesseractError("no lang", "language {x} is not
+  available"); set the page seg mode from builder.tesseract_layout, the debug file to
+  os.devnull and the image; numeric whitelist when "digits" is in
+  builder.tesseract_configs; recognize (a null iterator raises TesseractError("no
+  script", "no script detected")); iterate at PageIteratorLevel.WORD: at the beginning
+  of each TEXTLINE call builder.start_line with the converted line box (bounding-box
+  success asserted), fetch the word text and confidence, call builder.add_word for
+  non-empty words and builder.end_line after the final word of a line, advance with
+  raw_page_iterator_next until it returns false; raw_cleanup in a finally; return
+  builder.get_output().
+- libtess_image_to_pdf(image, output_file: Path, lang=None, input_file="stdin",
+  textonly=False): delegate to LibtesseractPdfBuilder().set_lang(lang).
+  set_output_file(output_file).set_text_only(textonly).add_image(image).build().
+- LibtesseractPdfBuilder: fluent chainable set_lang/set_output_file/set_text_only/
+  add_image (each returns self); __validate raises ValueError("At least one image is
+  required to build the pdf!") / ValueError("An output-file is required to build the
+  pdf!"); build() initialises the API, sets PageSegMode.AUTO_OSD, creates the PDF
+  renderer with the API's datapath, begins a document with an empty name, feeds every
+  image (set_image + recognize + add_renderer_image), ends the document, and cleans up
+  both the handle and the renderer in a finally block.
+- libtess_is_available(): the library loaded and the version is at least (3, 4),
+  otherwise log "Unsupported version [{x.y.z}]" and return False.
+- libtess_get_version() -> (major, minor, upd): the TessVersion string, first
+  whitespace field, "dev" suffix stripped, split on "." with digits_only per part.
+
+LIBRARY API -- CUNEIFORM BACKEND (namespace "cuneiform")
+- CUNEIFORM_CMD = "cuneiform"; LANGUAGES_LINE_PREFIX = "Supported languages: ";
+  LANGUAGES_SPLIT_RE = re.compile("[^a-z]"); VERSION_LINE_RE =
+  re.compile(r"Cuneiform for \w+ (\d+).(\d+).(\d+)").
+- cun_can_detect_orientation() always False; cun_get_name() "Cuneiform (sh)";
+  cun_get_available_builders() = [TextBuilder, WordBoxBuilder, LineBoxBuilder].
+- _cun_temp_file(suffix): NamedTemporaryFile(prefix="cuneiform_", suffix=suffix).
+- cun_image_to_string(image, lang=None, builder=None) (default TextBuilder): raise
+  NotImplementedError("Numerical only : This option is not available with Cuneiform")
+  when "digits" is in builder.tesseract_configs; create a temp file with the builder's
+  first extension, run [CUNEIFORM_CMD] + (["-l", lang] when given) +
+  builder.cuneiform_args + ["-o", {tempfile}] + ["-"], writing the RGB-converted image
+  as BMP bytes to stdin; a non-zero exit raises CuneiformError(retcode, output); read
+  the output file with encoding="utf-8", errors="replace" through builder.read_file.
+- cun_is_available(): shutil.which(CUNEIFORM_CMD) is not None.
+- cun_get_available_languages(): run [CUNEIFORM_CMD, "-l"], take the text after
+  LANGUAGES_LINE_PREFIX on matching lines, split on [^a-z] and keep non-empty pieces.
+- cun_get_version() -> (int, int, int) | None: run bare [CUNEIFORM_CMD] and match
+  VERSION_LINE_RE on each output line; None when no line matches.
+
+TOOL REGISTRY
+- Three SimpleNamespace objects expose the uniform tool API: can_detect_orientation,
+  get_available_builders, get_available_languages, get_name, get_version,
+  image_to_string, is_available, plus detect_orientation (tesseract and libtesseract
+  only), image_to_pdf (libtesseract only) and the backend's exception class
+  (TesseractError or CuneiformError).
+- TOOLS = [tesseract_ns, libtesseract_ns, cuneiform_ns];
+  get_available_tools() -> [tool for tool in TOOLS if tool.is_available()].
+- _TOOLS_BY_NAME = {"tesseract": tesseract_ns, "libtesseract": libtesseract_ns,
+  "cuneiform": cuneiform_ns}; _BUILDERS = {"text": TextBuilder, "digit": DigitBuilder,
+  "word": WordBoxBuilder, "line": LineBoxBuilder, "digit_line": DigitLineBoxBuilder,
+  "char": CharBoxBuilder}.
+- VERSION = (0, 8, 5); __version__ = "0.8.5".
+
+EDGE CASES & ERROR HANDLING
+- No subcommand: help text on stdout, exit code 1. PyocrException from any command:
+  "error: {ex}" on stderr, exit code 2. Availability/orientation guards raise
+  SystemExit with a plain message (argparse prints it, exit code 1).
+- Images are always converted to "RGB" before being handed to any backend; the shell
+  backends round-trip through BMP files or streams; the C-API backend passes raw RGB
+  bytes plus the image dpi (default 70).
+- hOCR parsing tolerates malformed word tags (pushed as "ignore"), missing confidences
+  (0 with a debug log) and trailing empty boxes (dropped); a missing bbox raises.
+- Tesseract version strings are parsed defensively through digits_only; both exit codes
+  0 and 1 from "tesseract -v" are accepted.
+- Missing input paths are warnings, not errors; the run continues with the remaining
+  images.
+- Windows: tesseract.exe command name, hidden subprocess windows, DLL search list,
+  OSResults layout; PyInstaller frozen builds: _MEIPASS library and tessdata discovery.
+
+NON-FUNCTIONAL
+- Exit codes: 0 success, 1 usage/help or guard failure, 2 OCR engine error.
+- All engine interaction is via subprocess or ctypes; no network access; temporary
+  files are removed by context managers or explicit cleanup helpers.
+- Logging goes through loguru to stderr only; OCR results go to stdout so they can be
+  piped; the per-image headers use the "# ---" comment convention for greppability.
+- Builder state intentionally accumulates across images within one "ocr" invocation
+  (single builder instance); do not reset it between images."""
 
 from __future__ import annotations
 import argparse

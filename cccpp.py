@@ -1,4 +1,134 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: ccccp.py, a tree-sitter powered CLI that strips
+comments from C and C++ source files in place, either in batch or interactively.
+
+PURPOSE & SCOPE
+- Single-file Termux/Linux CLI (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env). It discovers .c/.h/.cc/.cpp/... files,
+  parses each with tree-sitter to locate comment nodes, and rewrites the files with the
+  comment byte-ranges spliced out.
+- Batch mode (default) processes files in a multiprocessing pool; -i/--interactive shows
+  each comment with context and asks y/n/q per comment.
+- Third-party deps: loguru (stderr logger, reconfigured at import time), tree_sitter,
+  tree_sitter_c, tree_sitter_cpp, and the helper module tspack providing
+  tspack.get_language(name) -> tree_sitter Language. Language resolution prefers
+  tspack.get_language("c"/"cpp") and falls back to the binding modules' language()
+  functions when that raises ImportError or LookupError.
+- Module-level side effect on import: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green>
+  | <level>{level: <8}</level> | <level>{message}</level>").
+- Note: the source annotates several byte-oriented parameters as str; keep the
+  signatures exactly as given but implement the byte semantics described below.
+
+SHARED GLOB HELPER
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/Path.rglob() that walks the tree with os.scandir
+  (entries classified from directory data, no extra stat() calls); pathlib pattern
+  semantics: *, ?, [...] and whole-component ** wildcards; dotfiles are matched; **
+  never descends into symlinked directories; recursive=True prepends a ** component
+  (rglob behavior); raises NotImplementedError if the pattern starts with "/", ValueError
+  for an empty non-recursive pattern or for ** embedded in a larger component; ".." parts
+  are traversed literally, never pattern-matched; yields nothing when root is not a
+  directory; de-duplicates (keeping first occurrence) when two ** components occur.
+
+PUBLIC INTERFACE
+- Constants: CPP_EXTS = frozenset({".cc", ".cpp", ".cxx", ".c++", ".hpp", ".hh", ".hxx",
+  ".h++", ".inl"}); C_EXTS = frozenset({".c", ".h"}); ALL_EXTS = C_EXTS | CPP_EXTS;
+  WORKERS: int = 8; _PARSERS: dict[str, Any] = {} (per-extension parser cache).
+- get_parser(ext: str): lazily import tree_sitter (Language, Parser), tree_sitter_c and
+  tree_sitter_cpp; cache per ext in _PARSERS; raise ValueError with message
+  f"Unsupported extension: {ext}" for extensions outside ALL_EXTS; build the Language
+  via tspack.get_language("cpp" if ext in CPP_EXTS else "c"), falling back on
+  (ImportError, LookupError) to Language(tree_sitter_cpp.language() when CPP else
+  tree_sitter_c.language()); create Parser() and assign parser.language = lang; return
+  the cached parser.
+- collect_comment_ranges(root: Path) -> list: iterative depth-first traversal with an
+  explicit stack (children pushed reversed so they pop in source order); every node of
+  type "comment" contributes a (start_byte, end_byte) tuple; non-comment nodes recurse
+  into children.
+- get_comment_info(content: str, ext: str) -> list[dict]: *content is bytes*; parse with
+  get_parser(ext); ranges sorted by start; for each range compute start_line and
+  end_line as 1-based line numbers via content[:offset].count(b"\n") + 1; comment text
+  is content[start:end].decode("utf-8", errors="replace"); context is the comment's own
+  line(s) expanded twice: each expansion moves the start boundary to just after the
+  previous newline (when one exists) and the end boundary past the next newline
+  (including it, when one exists), yielding up to two lines above and below; append
+  dicts with keys "start", "end", "start_line", "end_line", "text", "context".
+- strip_comments(content: str, ext: str, selected_ranges: None | None = None): returns
+  a tuple (new_bytes, removed_count); when selected_ranges is None the ranges come from
+  parsing *content* (bytes) fresh, else the given (start, end) pairs are used; no ranges
+  -> (content unchanged, 0); otherwise sort ranges by start and splice them out of the
+  byte string (everything between ranges preserved exactly), returning (bytes(out),
+  len(ranges)).
+- process_file_interactive(path: Path, base: Path) -> tuple[str, int, str]: resolves
+  path and base, reads bytes, computes ext as path.suffix.lower() and comment info;
+  rel = str(path.relative_to(base)); no comments -> (rel, 0, ""); otherwise print a
+  banner of "=" * 40, f"File: {rel}", f"Found {n} comment(s)", then "=" * 40; per
+  comment (1-based i): print f"\nComment {i}/{n}", f"Lines: {start_line}-{end_line}",
+  "Context:", "-" * 40, the context text, "-" * 40; then loop on
+  input("Remove ? [y/n/q]: ").lower().strip(): "y"/"yes" selects the range and prints
+  chr(0x2713) + " Will remove"; "n"/"no" prints chr(0x2717) + " Will keep"; "q"/"quit"
+  prints "\nQuitting interactive mode for this file..." and stops the file (applying
+  already-selected ranges first, writing only when the bytes changed); anything else
+  logs logger.warning("Invalid input. Please enter 'y', 'n', or 'q'.") and re-prompts;
+  after all comments, apply selected ranges (write only when changed) and return
+  (rel, count, ""); any Exception returns (str(path), 0, str(exc)).
+- process_file(path: Path, base: Path) -> tuple[str, int, str]: read bytes, strip all
+  comments, write back with write_bytes only when the bytes changed; rel is
+  str(path.relative_to(base)) or str(path) on ValueError; return (rel, count, "");
+  any Exception returns (str(path), 0, str(exc)).
+- iter_cc_files(paths: list[Path]) -> Iterator[Path]: yield explicit files whose
+  suffix.lower() is in ALL_EXTS; for directories yield sorted(_scandir_glob(p, "*",
+  recursive=True)) entries that are files with a matching suffix; de-duplicate by
+  resolved path.
+- _run_batch(files: list[Path], base: Path) -> tuple[int, int, int]: lazily import
+  multiprocessing.Pool; fan out process_file via apply_async (one task per file,
+  WORKERS processes); consume results in submission order: errors increment the error
+  count and log logger.error(f"{rel}: ERROR: {err}"); otherwise accumulate the removed
+  counts, count changed files (count > 0), and print f"{rel}: {count} comment(s)
+  removed"; returns (total_comments, files_changed, errors).
+- _run_interactive(files: list[Path], base: Path) -> tuple[int, int, int]: prints
+  f"Interactive mode: processing {len(files)} file(s)" then processes files serially
+  with process_file_interactive; errors log logger.error(f"\n{rel}: ERROR: {err}");
+  otherwise print f"\n{rel}: {count} comment(s) removed" or f"\n{rel}: no comments
+  removed"; same return triple.
+- main() -> int: argparse(description="Remove comments from C/C++ files in place
+  (tree-sitter powered).") with positional paths (nargs="*", type=Path, help "Files or
+  directories. Defaults to current directory recursively.") and -i/--interactive
+  (store_true, help "Interactive mode: show each comment and ask for confirmation
+  before removal."); default input is [Path()]; when no files match, logger.error("No
+  C/C++ files to process.") and return 1; base = Path.cwd(); run interactive or batch;
+  print f"\nSummary: {files_changed}/{len(files)} file(s) changed, {total_comments}
+  comment(s) removed, {errors} error(s)."; return 1 when errors else 0.
+
+ENTRY POINT
+- Standard guard: if __name__ == "__main__": raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Comment removal is byte-exact splicing: tree-sitter supplies (start_byte, end_byte)
+  ranges and the original bytes outside those ranges are copied verbatim, so file
+  encoding is preserved (comment text is decoded only for display, with
+  errors="replace").
+- Parser construction is cached per extension in the module-global _PARSERS dict.
+- Batch mode uses multiprocessing.Pool(processes=WORKERS) with one apply_async task per
+  file; interactive mode is single-threaded so prompts stay ordered.
+
+EDGE CASES & ERROR HANDLING
+- Every per-file failure is captured as a (path, 0, error) triple -- never crashes the
+  run; failures are logged and reflected in the summary and the exit code.
+- Files are only rewritten when stripping actually changed the bytes.
+- In interactive mode "q" quits only the current file (applying selections made so
+  far); later files still run.
+- Interactive prompts accept y/yes, n/no, q/quit case-insensitively and re-prompt on
+  anything else.
+- Extension matching is case-insensitive (suffix lowered); directories are walked
+  recursively with sorted, de-duplicated results.
+
+NON-FUNCTIONAL
+- Worker pool fixed at 8; output lines exactly as specified above; logs (loguru) on
+  stderr with level from the LOGURU_LEVEL env var; byte-level operation keeps the tool
+  encoding-agnostic."""
+
 from __future__ import annotations
 import argparse
 from fnmatch import translate

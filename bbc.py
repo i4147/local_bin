@@ -1,4 +1,77 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: bbc.py, a CLI that recursively deletes
+Python build artifacts under the given paths: build/dist/target
+directories, *egg-info directories, PKG-INFO files, and setup.cfg files
+whose content is the generated three-line [egg_info] block.
+
+PURPOSE & SCOPE
+- Single-file argparse cleanup script (Linux/Termux, Python 3.11+),
+  stdlib only; no main() function, the driver lives directly under the
+  if __name__ == '__main__': guard.
+
+FUNCTIONAL REQUIREMENTS
+- CLI: description "Remove Python build artifacts: build/dist/target dirs,
+  *.egg-info dirs, PKG-INFO files and generated setup.cfg files.";
+  positional 'paths' nargs='*' default ["."] help "files or directories to
+  clean, searched recursively (default: current directory)"; hidden no-op
+  '-r/--recursive' (store_true, help=argparse.SUPPRESS, kept for
+  compatibility; directories are always searched recursively).
+- Candidate collection: a directory argument expands to every entry
+  strictly below it via _scandir_glob(base, "*", recursive=True); a file
+  argument is a candidate itself; a missing path prints "warning: path not
+  found: {base}" to stderr and is skipped; candidates dedupe by resolved
+  path.
+- Removal pass over candidates in collection order, four independent
+  checks: directory named "build", "dist" or "target" -> shutil.rmtree,
+  print "{name} removed."; directory whose name ends with "egg-info" ->
+  shutil.rmtree, print "{name} removed."; file named "PKG-INFO" -> unlink,
+  print "{name} removed."; file named "setup.cfg" passing is_setupcfg ->
+  unlink, print "{name} removed.". Printed names are basenames.
+- A directory argument itself is never a removal candidate (only entries
+  below it); a file argument is. Exit 0 after the pass; removal errors
+  propagate uncaught.
+
+PUBLIC INTERFACE
+- L1 = "[egg_info]"; L2 = "tag_build = " (with one trailing space); L3 =
+  "tag_date = 0"; SETUPCFG = "[egg_info]\ntag_build =\ntag_date = 0\n".
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob/Path.rglob
+  (Iterator imported from collections.abc under TYPE_CHECKING).
+- parse_args() -> argparse.Namespace: the parser above.
+- is_setupcfg(fn: Path) -> bool: read fn (encoding "utf8"); True when
+  content equals SETUPCFG, or when its first three lines (splitlines,
+  keepends=False) equal L1, L2, L3 exactly; a setup.cfg shorter than three
+  lines that does not equal SETUPCFG raises IndexError.
+
+ARCHITECTURE & ALGORITHMS
+- _scandir_glob must reproduce Path.glob/rglob semantics: '*', '?',
+  '[...]' classes, whole-component '**'; dotfiles matched; '**' never
+  descends into symlinked directories; recursive=True mirrors
+  root.rglob(pattern), else root.glob(pattern). Reject '/'-absolute
+  patterns (NotImplementedError "Non-relative patterns are unsupported"),
+  '**' inside a larger component (ValueError), empty non-recursive
+  patterns (ValueError). Split on '/', dropping empty and '.' parts; a
+  trailing '/' appends an empty part; recursive prepends '**'; match each
+  unique literal part via re.compile(fnmatch.translate(part)).match ('',
+  '**', '..' special; '..' literal). '**' yields the start directory then
+  all descendants, depth-first (pending stack, children pushed reversed,
+  is_dir(follow_symlinks=False)), deduped by set when another '**'
+  follows; only directory entries descend when components remain; snapshot
+  each scandir listing before recursing; swallow OSError per directory
+  and entry; a non-directory root yields nothing.
+- Stdlib: argparse, os, re, shutil, sys, fnmatch.translate, pathlib,
+  typing.
+
+EDGE CASES & ERROR HANDLING
+- Missing path arguments: stderr warning, remaining paths still cleaned.
+- setup.cfg files with any other content are left in place; the egg-info
+  test is suffix-based (any directory ending in "egg-info" is removed).
+
+NON-FUNCTIONAL
+- Removals are immediate: no dry-run, no confirmation; progress prints to
+  stdout, warnings to stderr.
+- Shebang '#!/data/data/com.termux/files/usr/bin/env python'."""
+
 from __future__ import annotations
 import argparse
 from fnmatch import translate

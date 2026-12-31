@@ -1,12 +1,264 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-db-query: run named SQL shortcuts or ad-hoc SQL with bound parameters.
+r"""PROMPT: db-query.py, a CLI ("db-query") that runs
+named SQL shortcuts (*.sql files with comment-based metadata) or ad-hoc SQL
+against sqlite/duckdb/SQLAlchemy server databases with typed bound
+parameters, a sqlglot-backed write guard, row caps and table/json/csv/
+markdown rendering.
 
-Core dependency: sqlglot Optional: duckdb for file queries; SQLAlchemy
-plus a driver for server databases.
+PURPOSE & SCOPE
+- Query files live in a directory (default ./queries, configurable via
+  db-query.toml [queries] directory); each *.sql file may carry metadata in
+  SQL comments: "-- name: X", "-- desc: ...", "-- param: NAME TYPE =
+  DEFAULT", "-- col: NAME | label: ... | fmt: ...".
+- Hard top-level dependency: sqlalchemy (create_engine, text). Optional:
+  sqlglot (write guard + LIMIT injection; module degrades to sqlglot=None).
+  duckdb is imported inside the database context manager and is required at
+  that point (default engine is in-memory DuckDB).
+- Shebang '#!/data/data/com.termux/files/usr/bin/env python'; Python 3.11+.
 
-"""
+CLI SURFACE (argparse, prog="db-query", description "Run named SQL
+shortcuts or ad-hoc SQL.")
+- Positional: command (nargs="?", help "query name, SQL, or
+  list/run/explain/init"); arguments (nargs="*", help "NAME=VALUE
+  parameters; run accepts a file path").
+- -c/--config (default "db-query.toml"); -u/--url ("Database URL
+  (overrides config)"); -d/--dialect ("SQL dialect for parsing, e.g.
+  postgres, mysql, sqlite, duckdb"); -f/--format (choices table|json|csv|
+  markdown, default table); -o/--out ("Write output to a file");
+  -s/--set (dest="sets", repeatable, metavar NAME=VALUE); -l/--limit
+  (int, default 1000, help "Maximum rows to display; 0 disables the cap");
+  -w/--write ("Allow parsed write statements"); -F/--force ("Acknowledge
+  that parse failures skip SQL checks"); -t/--timeout (float, "Query
+  timeout in seconds"); -T/--tz ("Display timezone: UTC or an offset such
+  as +02:00"); -S/--show-url ("Print the configured URL with its password
+  masked").
+- Exit codes: 0 success; 2 usage/config errors (ValueError,
+  FileNotFoundError, FileExistsError, RuntimeError) printed as
+  "db-query: error: <exc>" on stderr; 1 any other failure printed as
+  "db-query: query failed: <exc>"; no command -> print_help and 2.
+
+FUNCTIONAL REQUIREMENTS
+- command "init": create queries/ directory, db-query.toml containing
+  '[queries]\ndirectory = "queries"\n\n' plus three comment lines
+  ("# Set a server URL using an environment variable, for example:",
+  "# [database]", '# url = "${DATABASE_URL}"'), and
+  queries/monthly-churn.sql with this exact sample content:
+  -- name: monthly-churn
+  -- desc: Monthly churn by plan
+  -- param: start_date date = date_trunc('month', current_date - interval
+  '1 month')
+  -- param: plan string = '%'
+  -- col: month | label: Month
+  -- col: customers | fmt: integer
+  select date_trunc('month', cancelled_at) as month,
+         count(distinct customer_id) as customers
+  from cancellations
+  where cancelled_at >= :start_date and plan like :plan
+  group by 1 order by 1;
+  Refuse with FileExistsError "db-query.toml or
+  queries/monthly-churn.sql already exists." when either exists; on
+  success print "Created db-query.toml and queries/monthly-churn.sql".
+- Config: db-query.toml parsed with tomllib (missing -> {}); query
+  directory defaults to "queries", resolved relative to the config file's
+  parent when not absolute; database URL from [database] url, overridden
+  by -u; ${NAME} placeholders expanded from the environment (unset var ->
+  ValueError "Environment variable <name> is not set"). No URL means
+  in-memory DuckDB.
+- -S/--show-url prints mask_url(url), or "(default: in-memory DuckDB)"
+  when no URL, and exits 0 if no command was given.
+- command "list": one line per query: "<name><desc><params>" where desc is
+  " <emdash> <description>" (emdash = chr(8212), only when a description
+  exists) and params is " (name:type[=default], ...)" when any.
+- command "run"/"explain": first argument is a SQL file path (when it is
+  an existing file) or a query name; remaining arguments plus -s are
+  NAME=VALUE parameters; missing target -> ValueError "Query or SQL file
+  not found: <target>"; empty arguments -> ValueError "<mode> requires a
+  query name or SQL file path".
+- Any other non-empty command that is not a known query name is treated as
+  ad-hoc SQL (QuerySpec named "adhoc"); a known query name runs that
+  query.
+- Dialect: -d wins; else postgres/mysql/sqlite by URL scheme prefix,
+  default duckdb.
+- explain mode: print "SQL:", the guarded SQL, a blank line,
+  "Parameters:" and json.dumps({name: str(value)}, indent=2); then open
+  the database and run "EXPLAIN " + guarded SQL (trailing ";" stripped)
+  with max_rows=100, printing each row's values space-joined via
+  display_value; return 0.
+- Normal mode: when a row cap applies (limit > 0, SQL parsed, no LIMIT in
+  the query), first run "SELECT COUNT(*) FROM (<sql without trailing ;>)
+  AS _db_query_count" (failure -> stderr warning "Warning: could not
+  count total rows: <exc>", total stays None), then fetch limit + 1 rows
+  to detect truncation and trim to limit. Output via render_result to
+  stdout, or to -o path (output plus trailing newline when non-empty).
+  Footer when capped: "Showing <n> of <total> rows (use --limit 0 for no
+  cap)." or, when the count failed but truncation was detected, "Showing
+  at least <n> rows (use --limit 0 for no cap)."
+
+PUBLIC INTERFACE
+- @dataclass ParamSpec: name: str, type: str = "string", default:
+  str | None = None.
+- @dataclass QuerySpec: name: str, sql: str, path: Path | None = None,
+  description: str = "", params: dict[str, ParamSpec] = field(
+  default_factory=dict), columns: dict[str, dict[str, str]] = field(
+  default_factory=dict).
+- @dataclass GuardResult: sql: str, parsed: bool, has_limit: bool.
+- PARAM_RE = re.compile(r"^\s*--\s*param:\s*([A-Za-z_]\w*)\s+([A-Za-z_]
+  \w*)(?:\s*=\s*(.*?))?\s*$", re.IGNORECASE); COL_RE = re.compile(
+  r"^\s*--\s*col:\s*([A-Za-z_]\w*)(.*)$", re.IGNORECASE).
+- WRITE_NODE_NAMES = {"Insert","Update","Delete","Drop","Create","Alter",
+  "TruncateTable","Grant","Revoke","Merge","Command"}.
+- parse_query_file(path) -> QuerySpec: name defaults to file stem; scans
+  lines starting with "--" for the metadata comments; -- col: metadata is
+  the remainder split on "|", each "key: value" pair stored with the key
+  lowercased and both sides stripped.
+- discover_queries(directory) -> dict[name, QuerySpec]: sorted recursive
+  *.sql discovery; duplicate names -> ValueError "Duplicate query name
+  <name!r>: <path>"; missing directory -> {}.
+- coerce_value(value: str, type_name: str) -> Any: str/string/text ->
+  passthrough; int/integer -> int; float/real/double -> float;
+  decimal/numeric -> decimal.Decimal; bool/boolean -> true/1/yes/on and
+  false/0/no/off (else ValueError "Expected a boolean, got <value!r>");
+  date -> dt.date.fromisoformat; datetime/timestamp ->
+  dt.datetime.fromisoformat then normalize_datetime; unknown types
+  passthrough.
+- normalize_datetime(value) -> datetime: naive values get UTC attached,
+  then converted to UTC.
+- evaluate_default(default: str, type_name: str) -> Any: quoted literals
+  ('...' or "...") are unquoted (doubled quotes unescaped) and coerced;
+  "true"/"false" coerced; "null" -> None; the expression
+  date_trunc('month', current_date - interval 'N month[s]?') with a date
+  type evaluates to the first day of the month N months back; anything
+  else is coerced, and failure raises ValueError "Unsupported default
+  <default!r> for type <type!r>; use a literal or provide the parameter
+  explicitly."
+- parse_assignments(items) -> dict[str, str]: NAME=VALUE split on first
+  "="; missing "=" -> ValueError "Expected NAME=VALUE, got <item!r>";
+  name not matching [A-Za-z_]\w* -> ValueError "Invalid parameter name
+  <name!r>".
+- resolve_params(query, assignments, sql) -> dict[str, Any]: binds are the
+  :names actually used in the SQL; assignments naming neither a declared
+  param nor a used bind -> ValueError "Unknown parameter(s): <sorted,
+  comma-joined>"; each used bind takes its assignment (coerced by the
+  declared type, default type "string"), else its evaluated default, else
+  ValueError "Missing required parameter: <name>".
+- named_parameters(sql) -> set[str]: single-pass state machine that finds
+  :name binds while skipping single/double/backtick-quoted strings (with
+  backslash escapes and doubled quotes), [bracket] identifiers, -- and #
+  line comments, /* */ block comments, and $tag$ dollar-quoted strings
+  (tag regex \$[A-Za-z_0-9]*\$); "::" casts are not binds; identifier
+  regex [A-Za-z_]\w*.
+- translate_named_binds(sql, prefix="$") -> str: same scanner, rewrites
+  each :name bind outside quoted/commented text to prefix + name and
+  leaves every other byte of the SQL verbatim.
+- guard_sql(sql, dialect, write, force, limit) -> GuardResult: requires
+  sqlglot (RuntimeError "sqlglot is required. Install it with: pip
+  install sqlglot"); sqlglot.parse(read=dialect or None) must yield
+  exactly one statement (ValueError "A query file must contain exactly
+  one SQL statement."); parse failure prints a stderr warning ("Warning:
+  SQL could not be parsed; safety checks and limit injection were skipped
+  (<exc>). Use --force to explicitly acknowledge this.") and returns
+  GuardResult(sql, False, False); the force flag is accepted but does not
+  change the outcome. Without --write, walking the tree and finding a node
+  whose type name is in WRITE_NODE_NAMES raises ValueError "Refusing
+  <Node> statement without --write.". has_limit is true when the root is a
+  sqlglot Select with a "limit" arg; when limit > 0, the root is a Select
+  and it has no LIMIT, return the SQL with trailing ";" stripped and
+  "\nLIMIT <n>" appended (parsed True, has_limit False), preserving all
+  original formatting.
+- sqlite_path(url): "sqlite://" and "sqlite:///:memory:" -> ":memory:";
+  "sqlite:////rest" -> "/rest"; "sqlite:///rest" -> "rest"; else
+  ValueError "Expected a sqlite:///... URL". duckdb_path analogous for
+  duckdb:// (ValueError "Expected a duckdb:///... URL").
+- class Database: __init__(url: str | None, timeout: float | None = None)
+  sets kind = "duckdb" when url is None else the scheme prefix before ":"
+  lowercased; __enter__ imports duckdb, then: sqlite ->
+  sqlite3.connect(path, timeout=timeout or 5) and, when timeout is set, a
+  progress handler (checked every 1000 vm steps) that returns 1 once
+  time.monotonic() passes the deadline; duckdb -> duckdb.connect(path or
+  ":memory:") and, when timeout is set, a daemon threading.Timer that
+  calls connection.interrupt; anything else -> SQLAlchemy
+  create_engine(url, pool_pre_ping=True), a connection with
+  execution_options(stream_results=True), an explicit begun transaction,
+  and for postgres* URLs with a timeout "SET LOCAL statement_timeout =
+  '<int(timeout*1000)>ms'" via exec_driver_sql. __exit__ commits the
+  transaction on success, rolls back on exception, cancels the timer,
+  closes the connection and disposes the engine. run(sql, params,
+  max_rows=0) -> (columns, list[tuple]): only parameters that are binds in
+  the SQL are passed; sqlite executes the SQL directly; duckdb executes
+  translate_named_binds(sql, "$"); servers execute sqlalchemy text(sql);
+  rows fetched with fetchmany(max_rows) when max_rows else fetchall.
+- display_value(value, tz=None) -> str: None -> chr(8709) (empty-set
+  symbol); datetime -> normalized to UTC (then converted to tz when
+  given), isoformat with "+00:00" replaced by "Z"; date/time ->
+  isoformat; Decimal/int (non-bool)/float -> thousands-separated
+  f"{value:,}"; bytes -> UTF-8 decode with replacement; else str().
+- json_value(value, tz=None) -> Any: same datetime/date/time rules;
+  Decimal -> str; bytes -> decoded string; other values unchanged (None
+  stays None).
+- char_width(text) -> int: 0 for combining characters (unicodedata.
+  combining), 2 for east_asian_width in {W, F}, else 1.
+- render_table(columns, rows, spec, tz=None) -> str: labels from
+  spec.columns[col]["label"] or the column name; column widths are the
+  max char_width over label and rendered cells; header joined with
+  " | ", separator row of dashes joined with "-+-"; a column is
+  right-aligned when its "fmt" metadata is integer/number/numeric/decimal
+  or any non-bool int/float/Decimal value appears in it; None cells are
+  wrapped in ANSI dim codes chr(27)+"[2m" ... chr(27)+"[0m" only when
+  sys.stdout.isatty().
+- render_result(output_format, columns, rows, spec, tz=None) -> str:
+  json -> json.dumps list of {column: json_value} dicts (indent 2,
+  ensure_ascii=False); csv -> csv.writer output with header row and
+  display_value cells (None -> ""), trailing newline stripped; markdown
+  -> label header, "---" separator row, cells with "|" escaped as "\|";
+  anything else -> render_table.
+- init_project() -> None; load_config(path) -> dict; expand_env(value) ->
+  str; mask_url(url) -> str (password replaced with "***", URL otherwise
+  reconstructed; unchanged when no password); parse_timezone(value) -> dt.
+  timezone.utc for "UTC"/"Z" (case-insensitive), None for empty, fixed
+  offsets matching ([+-])HH:?MM, else ValueError "Timezone must be UTC or
+  an offset such as +02:00"; make_parser() -> ArgumentParser;
+  main(argv=None) -> int.
+
+ARCHITECTURE & ALGORITHMS
+- stdlib: argparse, csv, dataclasses, datetime as dt, decimal,
+  fnmatch.translate (for the _scandir_glob helper), io.StringIO, json, os,
+  pathlib, re, sqlite3, sys, threading, time, unicodedata, tomllib
+  (inside load_config).
+- _scandir_glob(root, pattern, *, recursive=False) -> Iterator[Path]:
+  os.scandir-based drop-in for Path.glob/rglob with identical semantics
+  (*, ?, [...], whole-component **, dotfiles matched, ** never descends
+  into symlinked directories); absolute patterns raise
+  NotImplementedError("Non-relative patterns are unsupported"); used only
+  for recursive *.sql discovery.
+- The SQL scanner (named_parameters / translate_named_binds) is the
+  security-relevant core: identical state machines, one collecting bind
+  names, one rewriting; both must treat quoted strings, comments and
+  dollar-quoted bodies as opaque.
+- Row-cap flow: count query wraps the user SQL (original, un-LIMITed) as a
+  subquery aliased _db_query_count; the guarded SQL is fetched with cap+1
+  to detect truncation without a second count.
+
+EDGE CASES & ERROR HANDLING
+- Missing config file -> empty config; missing query directory -> no
+  queries; unparseable SQL -> warning + raw SQL (checks and LIMIT
+  injection skipped); write statements without --write -> refusal; wrong
+  number of statements in a file -> error; unknown/missing/unknown-type
+  parameters -> errors listed above.
+- --force exists as an explicit acknowledgment flag for parse failures and
+  does not alter guard behavior.
+- All user-facing errors funnel through the two except clauses in main
+  (exit 2 or 1).
+
+NON-FUNCTIONAL
+- Deterministic output ordering (sorted discovery); original query file
+  never rewritten (LIMIT is injected into an in-memory copy only).
+- Streaming server results (stream_results=True) and fetchmany-based caps
+  keep memory bounded.
+- Timeouts: sqlite via progress handler, duckdb via interrupt timer,
+  postgres via SET LOCAL statement_timeout.
+- UTF-8 output; json uses ensure_ascii=False; display of NULL uses an
+  empty-set glyph and ANSI dimming only on TTYs."""
 
 from __future__ import annotations
 import argparse

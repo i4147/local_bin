@@ -1,9 +1,172 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Compare the structure and contents of two tar, zip, or directory
-inputs.
+"""PROMPT: archdiff.py (CLI "archdiff") compares two archives or directories.
 
-"""
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI that loads two inputs (each a tar archive of any
+  compression, a zip archive, or a directory tree), normalizes their entry paths, and reports
+  which entries are identical, changed, or unique to one side, optionally also comparing
+  permission modes, mtimes, and uid/gid; output as fixed-format text or JSON.
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux).
+- Stdlib only: argparse, dataclasses (asdict, dataclass), datetime (datetime, timezone),
+  fnmatch, hashlib, json, os, pathlib (Path, PurePosixPath), stat, sys, tarfile, typing
+  BinaryIO, zipfile; subprocess imported lazily inside main.
+
+PUBLIC INTERFACE (exact)
+- BUFFER_SIZE: int = 1024 * 1024 (1 MiB read chunks).
+- DEFAULT_IGNORES: list[str] = ["*.pyc", "**/*.pyc", ".DS_Store", "**/.DS_Store",
+  "__pycache__", "**/__pycache__/**", "*.dist-info/RECORD", "**/*.dist-info/RECORD"].
+- class ArchdiffError(Exception): raised for unreadable or unsupported inputs.
+- @dataclass Entry: name: str; kind: str; size: int; digest: str | None = None;
+  mode: int | None = None; mtime: float | None = None; uid: int | None = None;
+  gid: int | None = None.
+- def hash_stream(stream: BinaryIO) -> tuple[int, str]: read in BUFFER_SIZE chunks,
+  accumulate blake2b, return (total bytes, hexdigest).
+- def normalize_name(name: str) -> str: replace backslashes with "/", strip repeated
+  leading "./", return str(PurePosixPath(...)).
+- def matches_pattern(name: str, pattern: str) -> bool: fnmatch.fnmatchcase the name or any
+  ancestor path prefix (so a directory pattern also matches descendants).
+- def included(name: str, only: list[str], ignore: list[str]) -> bool: False when only is
+  non-empty and no pattern matches; False when any ignore pattern matches; else True.
+- def set_entry(entries: dict[str, Entry], duplicates: list[str], entry: Entry) -> None:
+  append entry.name to duplicates when already present; final occurrence wins.
+- def tar_description(path: Path) -> str: read the first 6 bytes; leading bytes 0x1f 0x8b ->
+  "tar.gz (gzip)"; "BZh" -> "tar.bz2 (bzip2)"; bytes fd 37 7a 58 5a 00 -> "tar.xz (xz)";
+  else "tar". Unreadable file counts as plain "tar".
+- def zip_kind(info: zipfile.ZipInfo) -> str: mode = (info.external_attr >> 16) & 0xFFFF;
+  "symlink" when stat.S_ISLNK(mode) else "file".
+- def read_zip_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> Entry: normalize
+  name; encrypted entries (info.flag_bits & 0x1) raise ArchdiffError("encrypted zip entry
+  is not supported: {name}"); mode = stat.S_IMODE(mode bits) or None when zero; mtime =
+  datetime(*info.date_time, tzinfo=timezone.utc).timestamp(); hash the opened entry
+  (RuntimeError/OSError/zipfile.BadZipFile raise ArchdiffError("could not read zip entry
+  {name!r}: {exc}")). Returns Entry(name, kind, size, digest, mode, mtime).
+- def collect_zip(path: Path, only: list[str], ignore: list[str]) -> tuple[dict[str, Entry],
+  list[str], str]: open zipfile.ZipFile; skip info.is_dir() and excluded names; keep the
+  LAST info per normalized name, recording earlier ones in duplicates; hash only the final
+  occurrence per name; OSError/zipfile.BadZipFile/zipfile.LargeZipFile raise
+  ArchdiffError("cannot read zip archive {path}: {exc}"); returns (entries, duplicates,
+  "zip").
+- def collect_tar(path: Path, only: list[str], ignore: list[str]) -> tuple[dict[str, Entry],
+  list[str], str]: tarfile.open(path, mode="r:*"); skip member.isdir() and excluded names;
+  last member per name wins (duplicates recorded); per kept member: symlink -> Entry(name,
+  "symlink", len(target_bytes), blake2b(target_bytes).hexdigest(), member.mode,
+  member.mtime, member.uid, member.gid) with target_bytes = member.linkname.encode("utf-8",
+  errors="surrogateescape"); regular file -> archive.extractfile (None raises
+  ArchdiffError("could not read tar entry {name!r}")) hashed via hash_stream; anything else
+  (hardlinks, devices) -> Entry(name, "other", member.size, None, member.mode,
+  member.mtime, member.uid, member.gid). OSError/tarfile.TarError/EOFError raise
+  ArchdiffError("cannot read tar archive {path}: {exc}"). Returns (entries, duplicates,
+  tar_description(path)).
+- def collect_directory(path: Path, only: list[str], ignore: list[str]) -> tuple[
+  dict[str, Entry], list[str], str]: os.walk(path, followlinks=False); symlinked child
+  directories are recorded as entries (when included) and pruned from the walk; regular
+  files included per filters; OSError raises ArchdiffError("cannot read directory {path}:
+  {exc}"); returns (entries, [], "directory") (no duplicate tracking).
+- def read_directory_entry(path: Path, name: str) -> Entry: lstat; mode = stat.S_IMODE,
+  mtime = st_mtime, uid/gid via getattr(info, "st_uid"/"st_gid", None); symlink -> digest
+  of os.readlink(path).encode("utf-8", errors="surrogateescape") with size = its byte
+  length; regular file -> hashed content; other -> Entry(name, "other", info.st_size,
+  None, ...). OSError raises ArchdiffError("cannot read entry {path}: {exc}").
+- def common_prefix(entries: dict[str, Entry]) -> str | None: the single shared top-level
+  directory when every name has at least two path components and all share the same first
+  component; else None (empty input also None).
+- def strip_prefix(entries: dict[str, Entry], prefix: str) -> dict[str, Entry]: rebuild
+  each Entry with name minus "{prefix}/".
+- def display_time(value: float | None) -> str | None: None passes through; else
+  datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC").
+- def compare(a, b, *, size_only: bool, no_hash: bool, modes: bool, times: bool,
+  owners: bool, zip_tolerance: bool) -> dict: see semantics below.
+- def short_list(names: list[str], limit: int = 10) -> str: first `limit` names joined by
+  ", "; when longer, append ", {chr(0x2026)} (+{n - limit} more)".
+- def text_report(result: dict, label_a: str, label_b: str, fmt_a: str, fmt_b: str,
+  dup_a: list[str], dup_b: list[str], normalized: dict[str, str], size_only: bool,
+  no_hash: bool) -> None: prints the text report (labels accepted but not printed).
+- def parse_args() -> argparse.Namespace and def collect(path: Path, only: list[str],
+  ignore: list[str]) and def main() -> int: see below.
+
+FUNCTIONAL REQUIREMENTS
+- collect(path, only, ignore): directories -> collect_directory; missing paths raise
+  ArchdiffError("input does not exist or is not a regular file/directory: {path}");
+  zipfile.is_zipfile -> collect_zip; then tarfile.is_tarfile -> collect_tar (OSError/
+  TarError while testing falls through); otherwise ArchdiffError("unsupported input
+  format: {path} (supported: tar, zip, directory)").
+- Comparison semantics (compare): iterate sorted common names. differences list: "type"
+  when kinds differ; for equal kinds "file"/"symlink": "size" when sizes differ; elif
+  no_hash -> count same_size_unverified; elif not size_only and digests differ ->
+  "content"; elif size_only -> same_size_unverified; else identical. Kind "other" entries
+  get no content checks. Any differences append {"name", "differences", "a": asdict(left),
+  "b": asdict(right)} to changed. --modes adds {"name", "a": f"{mode:04o}", "b": ...} for
+  common entries where both modes are non-None and differ. --times adds {"name",
+  "a"/"b": display_time(...)} when both mtimes are non-None and abs delta exceeds the
+  tolerance (2.0 seconds when either side is zip, else 0.0). --owners adds {"name",
+  "a"/"b": {"uid", "gid"}} when both uids are non-None and (uid or gid differ). Result
+  dict keys: only_in_a, only_in_b (sorted), changed, mode_differences, time_differences,
+  owner_differences, identical, same_size_unverified.
+- Prefix normalization (unless --no-normalize-prefix): independently per side, when every
+  entry sits under one shared top-level directory, strip it and record it in a normalized
+  dict under "a"/"b" for reporting.
+- Text report format (exact prefixes): "FORMAT   {fmt_a} ({n_a} entries)  vs  {fmt_b}
+  ({n_b} entries)" where each count is only_in_X + identical + len(changed); optional
+  "NORMALIZE " + comma-joined "{key}: stripped {value!r}"; "IDENTICAL   {n} files
+  (byte-for-byte)"; "UNVERIFIED  {n} files ({label})" where label is "same size
+  (size-only)" with --size-only, "same size (hashing disabled)" with --no-hash, else
+  "same size (content not verified)"; "CHANGED     {n}" then up to 10 lines
+  "  {name}  ({a_size} B {arrow} {b_size} B; {differences joined by ', '})" (arrow is
+  chr(0x2192)); "ONLY IN A   {n}  {short_list}"; "ONLY IN B   {n}  {short_list}";
+  "MODE        {n}" / "TIME        {n}" / "OWNER        {n}" then up to 10 lines
+  "  {name}: {a} {arrow} {b}"; "DUPLICATES A {n}  {short_list(sorted)}" and the B
+  variant. Sections print only when non-empty.
+- JSON output: json.dumps(indent=2) of {"a": str(path_a), "b": str(path_b), "format_a",
+  "format_b", "normalized_prefixes", "options": {"size_only", "no_hash", "modes",
+  "times", "owners"}, all compare() keys, "duplicates_in_a": sorted, "duplicates_in_b":
+  sorted, "different": bool}.
+- different = any of: only_in_a, only_in_b, changed, mode/time/owner differences,
+  duplicates on either side, or same_size_unverified > 0. Note same_size_unverified
+  counts as different.
+- main(): parse args; ignores = DEFAULT_IGNORES + args.ignore; collect both inputs. On
+  ArchdiffError: with --external run ["diffoscope", args.a, args.b] (check=False) and
+  return its returncode; if diffoscope is missing print "archdiff: {exc}; diffoscope is
+  not installed" to stderr and return 2; without --external print "archdiff: {exc}. Use
+  --external to delegate to diffoscope." to stderr and return 2. Then normalize,
+  compare, print, and exit: --exit-zero forces 0; else 1 when different, else 0.
+  Entry guard: raise SystemExit(main()).
+
+CLI SURFACE (parse_args)
+- prog="archdiff", description="Compare files and selected metadata in two archives or
+  directories."
+- Positional "a" help "first tar, zip, or directory" and "b" help "second tar, zip, or
+  directory".
+- Mutually exclusive output group: --json (store_true, help "output JSON") and --format
+  (choices ("text", "json"), help "output format"). Effective format: "json" when
+  --json, else args.format or "text".
+- --size-only (help "compare sizes, not file hashes"); --no-hash (help "compare names,
+  types, and sizes only"); --modes (help "compare permission modes"); --times (help
+  "compare modification times"); --owners (help "compare uid/gid where available"); all
+  store_true.
+- --only and --ignore: action="append", default=[], metavar="GLOB", help "include
+  matching paths; may be repeated" / "ignore matching paths; may be repeated".
+- --no-normalize-prefix (help "do not strip a shared top-level directory"); --exit-zero
+  (help "return 0 for differences (input errors still return 2)"); --external (help
+  "delegate unsupported input formats to diffoscope"); all store_true.
+
+EDGE CASES & ERROR HANDLING
+- Encrypted zip entries are a hard error; corrupted archives map to ArchdiffError with
+  the messages above; tar test errors fall through to the unsupported-format error.
+- Duplicate names inside an archive: last occurrence wins for comparison; both sides'
+  duplicate name lists are reported and count as "different".
+- Symlinks compare by target bytes (blake2b), never by file content; hardlinks and other
+  special tar entries become kind "other" with digest None.
+- Zip mtime granularity: 2-second tolerance applied when either input is a zip.
+- Missing uid/gid (zip entries) skip owner comparison; mode 0 in zip means mode None.
+- Directory walk does not follow symlinked directories but records them as entries.
+
+NON-FUNCTIONAL
+- Streaming: all content hashing reads via 1 MiB chunks (BUFFER_SIZE); zip entries are
+  hashed by streaming archive.open(); tar via extractfile(). Memory use is O(entry
+  metadata), not O(payload).
+- Digests are blake2b (not sha256) for speed. Deterministic output: sorted iteration
+  everywhere; duplicate lists sorted in reports.
+- Exit codes: 0 identical (or --exit-zero), 1 differences, 2 input errors."""
 
 from __future__ import annotations
 import argparse

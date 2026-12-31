@@ -1,78 +1,194 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Shorten identifier names in a Python file, or across a whole package.
+"""PROMPT: shorten_names.py -- a LibCST-based refactoring CLI and API
+that shortens identifier names in a Python file or across a whole package with full scope
+awareness, cross-file import rewriting, __all__ preservation, and conservative freezing of
+anything it cannot statically prove safe to rename.
 
-This module extends the classic single-file name shortener to
-packages:
+PURPOSE & SCOPE
+- Single-file Python 3.10+ tool (Termux shebang) requiring libcst; also imports atomic_write
+  from the sibling helper module "dh" and configures a loguru stderr sink (level from
+  $LOGURU_LEVEL default "INFO", format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}
+  </level> | <level>{message}</level>").
+- Package mode: pass a directory; every *.py below it is discovered (skipping __pycache__,
+  hidden/dot folders, and *.bak files via pattern *.py only) and processed as one unit; a
+  single file still works alone.
+- Cross-file resolution: when a module-level name is shortened, every internal importer is
+  updated (from .models import foo -> from .models import a1) and all references rewritten
+  with scope awareness (a local variable shadowing an import keeps its own short name).
+  Relative and absolute internal imports resolve through a registry built from the package
+  layout; re-export chains are followed transitively; import cycles degrade gracefully (the
+  names involved are left untouched).
+- __all__ preservation: names in any module's __all__ are never renamed anywhere in the
+  package, and __all__ lists themselves are never rewritten, so re-exports through
+  __init__.py keep the public API identical.
+- What IS renamed: module-level names (functions, classes, constants) not exported via
+  __all__, plus function/lambda/comprehension-local names (parameters and variables),
+  subject to the safety rules. Short names go to the most-used names first.
+- Known limitations (documented, by design): reflection with raw strings (getattr(obj,
+  "name"), eval/exec, ctypes) is not tracked; external code importing names not in __all__
+  will break.
 
-* **Package mode** - pass a directory to :func:`shorten_names`.
-Every *.py file below it is discovered (__pycache__, hidden
-folders and *.bak files are skipped) and processed as one unit.
-Passing a single file still works exactly like before. * **Cross-file
-resolution** - when a module-level name is shortened, every internal
-importer is updated to match: from .models import foo becomes
-from .models import a1 and all references to it in the importing
-module are rewritten with full scope awareness, so a local variable
-that shadows an imported name keeps its own, separate short name.
-Relative and absolute internal imports are both resolved through a
-registry built from the package layout; re-export chains (a
-imports from b which imports from c) are followed
-transitively, and import cycles degrade gracefully (the names involved
-are left untouched instead of being broken). * **__all__
-preservation** - names listed in any module's __all__ are never
-renamed anywhere in the package, and __all__ lists themselves are
-never rewritten.
-Re-exports through __init__.py therefore keep the package's public
-API byte-for-byte identical from the outside.
+SAFETY RULES (never rename)
+- Anything appearing in any module's __all__ (module-level slots only).
+- Names accessed as attributes anywhere (obj.foo / mod.foo), frozen package-wide for
+  module-level slots; also match-class keyword captures (case Point(x=0)).
+- Names used as call-site keywords anywhere (f(x=1) freezes every parameter named x).
+- Names bound by external imports, module references (from . import mod, import pkg.mod),
+  and aliased imports (from x import y as z keeps z; the source side is still updated when
+  internal).
+- Names in modules with star imports, dynamic/unknown __all__, or bare globals()/vars()
+  calls (whole module frozen).
+- Names mentioned in string annotations (def f(x: "MyType")) and PEP 695 type parameters /
+  type aliases.
+- Names libcst cannot resolve unambiguously (match-pattern captures, walrus targets leaking
+  from comprehensions, conditional-import ambiguities, multi-qname references); a frozen
+  name is frozen everywhere it could interact.
+- Dunders, the conventional "_", Python keywords, and builtins (RESERVED = set(dir(
+  builtins)) | set(keyword.kwlist)).
 
-What is renamed --------------- Module-level names (functions,
-classes, constants) that are not exported via __all__, plus
-function/lambda/comprehension-local names (parameters and variables),
-subject to the safety rules below.
-Short names are handed out in order of descending usage frequency,
-just like the single-file version.
+PUBLIC INTERFACE
+- __all__: list[str] = ["shorten_names"].
+- def shorten_names(path: str | Path, backup: bool = True, *, dry_run: bool = False,
+  verbose: bool = False) -> bool: shorten names in path (a .py file or package directory);
+  returns True when at least one file was (or would be) changed; backup=True copies each
+  rewritten file to "<name>.py.bak" first (via dh.atomic_write with encoding="utf-8");
+  dry_run runs the full analysis and rewrite but writes nothing; package mode skips
+  unparseable files with a warning (importers keep old names), single-file mode raises
+  SyntaxError(f"Failed to parse {file}: {exc}"); FileNotFoundError(f"No such file or
+  directory: {target}") for missing paths; verbose prints per-file messages to stdout and
+  skip notices to stderr.
+- def build_parser() -> argparse.ArgumentParser; def _main(argv: list[str] | None = None)
+  -> int; guard "if __name__ == '__main__': raise SystemExit(_main())".
+- Everything else is private (leading underscore) but load-bearing; signatures below.
 
-What is deliberately kept (safety rules)
----------------------------------------- * anything in any __all__
-of the package (module-level slots only); * names accessed as
-attributes anywhere (obj.foo / mod.foo) - frozen package-wide
-for module-level slots, because attribute targets cannot be inferred
-statically; * names used as call-site keywords anywhere (f(**{"x":
-1}) style cannot be traced, so f(x=1) freezes every parameter
-slot named x); * names bound by external imports, module
-references (from . import mod, import pkg.mod) and aliased
-imports (from x import y as z keeps z but the source side is
-still updated if the source is internal); * names in modules with
-import *, dynamic/unknown __all__, or bare
-globals()/vars() calls; * names mentioned in string
-annotations (def f(x: "MyType")) and in PEP 695 type parameters /
-type aliases; * names that libcst cannot resolve unambiguously
-(match-pattern captures, walrus targets leaking out of comprehensions,
-conditional-import ambiguities, ...).
-Unresolvable means unrenamable - and the same name is frozen
-everywhere it could interact.
+CLI SURFACE (build_parser; description "Shorten identifier names in a Python file or
+package.")
+- Positional paths: nargs="*", default ["."], metavar PATH, help "a .py file or a package
+  directory (default: current directory, recursive)".
+- --no-backup (store_true): "do not write .bak files".
+- --dry-run (store_true): "analyze only, write nothing".
+- -q/--quiet (store_true): "suppress per-file output".
+- _main: processes each path via shorten_names(path, backup=not args.no_backup,
+  dry_run=args.dry_run, verbose=not args.quiet); SyntaxError/FileNotFoundError print
+  f"error: {exc}" to stderr and return 2; final line "done." (something changed) or
+  "nothing to change." unless quiet; returns 0 otherwise.
 
-Known limitations ----------------- Reflection that references names
-as raw strings (getattr(obj, "name"), eval/exec,
-ctypes) is not tracked; external code importing names that are not
-listed in __all__ will break (those names are considered internal
-- which is the point of the tool).
+INTERNAL ARCHITECTURE (exact responsibilities and signatures)
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/rglob() (same *, ?, [...], ** semantics; dotfiles
+  matched; ** does not descend symlinked directories) implemented over os.scandir so
+  entries are classified without extra stat() calls; raises NotImplementedError("Non-
+  relative patterns are unsupported") for patterns starting "/", ValueError(f"Unacceptable
+  pattern: {pattern!r}") for empty non-recursive patterns, ValueError("Invalid pattern:
+  '**' can only be an entire path component") for partial **; matchers are re.compile(
+  fnmatch.translate(part)).match; OSError-tolerant throughout.
+- _protected(name: str) -> bool: dunder or "_" only.
+- _short_names(taken: set[str]) -> Iterator[str]: for size = 1, 2, ... yields every
+  itertools.product(string.ascii_letters, repeat=size) candidate not currently in the live
+  set "taken" (checked at generation time).
+- _discover(root: Path) -> list[Path]: a file returns [root]; a directory returns sorted
+  _scandir_glob(root, "*.py", recursive=True) minus any path whose relative parts include a
+  dot-prefixed component or __pycache__.
+- _build_registry(files: list[Path], root: Path, root_is_package: bool) -> tuple[dict[str,
+  Path], dict[Path, str]]: maps dotted import names to files (registry) and files to
+  canonical module names (primary); __init__.py contributes its package name; when the root
+  is a package both "rootname.pkg.mod" and "pkg.mod" keys point at the file; ambiguous
+  layouts (mod.py next to mod/) keep the first file.
+- _resolve_target(module_name: str, is_package: bool, level: int, module_str: str | None)
+  -> str | None: dotted path a relative/absolute import refers to, None when it escapes
+  the root (level-1 drops base components; packages keep their own name, modules drop
+  their last component).
+- @dataclass _AliasRecord: node_id (id() of the Import/ImportFrom node), index, binding
+  (name bound locally), asname, source_name (source-side name), target (resolved internal
+  module primary name or None), module_ref (binds a module object), binding_qnames (set of
+  scope-qualified names).
+- @dataclass _ModuleFacts: path, name, is_package, source, ok, wrapper (
+  libcst.metadata.MetadataWrapper), and the analysis sets: identifiers, attrs, kwargs,
+  empty_names, keep_names, qname_counts (Counter), ambiguous_qnames, local_qnames,
+  bare_qnames, module_slot_names, aliases, bindings_by_name, import_qnames, all_names
+  (None = unknown), has_star_import, reflects.
+- _NameCollector(cst.CSTVisitor) with visit_Name / classmethod collect(node) -> list of
+  every cst.Name in a subtree.
+- _string_literal(node) -> str | None and _string_list_literals(node) -> list[str] | None:
+  literal string / list-tuple-set-of-strings extraction via ast.literal_eval.
+- _AllScanner(cst.CSTVisitor): statically collects module-level __all__ entries (Assign to
+  __all__ or tuple targets, AnnAssign with/without value, +=, __all__.append/extend/insert
+  with literal args); any other mention (del, non-literal mutation, use inside defs or
+  imports, unpacking) marks the module unknown; _extract_all(tree) -> set[str] | None
+  returns None when unknown or unhandled mentions remain.
+- _names_in_string_annotation(raw: str) -> set[str]: literal_eval + ast.parse(mode="eval")
+  collecting ast.Name ids; parse failures yield an empty set.
+- _Analyzer(cst.CSTVisitor, METADATA_DEPENDENCIES = (ScopeProvider,)): builds import
+  records (Import and ImportFrom; star imports set has_star_import; from x import y counts
+  as a module ref when x.y is in the registry; binding qnames via
+  scope.get_qualified_names_for), collects attrs (cst.Attribute outside imports;
+  MatchClass keywords), kwargs (Arg.keyword), bare globals()/vars() calls (reflects),
+  string annotations and PEP 695 type parameters/type aliases (keep_names), and classifies
+  every Name token via ScopeProvider: unresolvable -> empty_names (frozen); single qname ->
+  counted, ClassScope members never renamed, "<locals>"/"<comprehension>" qnames ->
+  local_qnames, dotless non-import qnames -> bare_qnames + module_slot_names; multiple
+  qnames -> ambiguous_qnames.
+- _analyze(path: Path, name: str, registry, primary) -> _ModuleFacts: read utf-8,
+  cst.parse_module, MetadataWrapper(tree, unsafe_skip_copy=True) (node identity must stay
+  stable so id() lookups match between analysis and rewrite), run _Analyzer, then
+  _extract_all (None => reflects = True).
+- _follow_binding(facts: _ModuleFacts, name: str) -> _AliasRecord | None: the single plain
+  internal "from X import name" binding (exactly one record, has target, not module_ref,
+  no asname).
+- class _Plan: package-wide rename decisions. __init__(self, facts: dict[str,
+  _ModuleFacts]) freezes union(all __all__ names, all attrs) as frozen_module and all
+  kwargs as frozen_kwargs, seeds global_taken = RESERVED | frozen_module | every module's
+  identifiers, creates the global short-name generator, and precomputes force_keep pairs
+  (module, name): sources of names bound by multiple imports, and sources whose imported
+  binding has ambiguous qnames. decide(module_name: str, name: str) -> str is a cached,
+  cycle-safe (visiting set -> keep current name) delegation to _decide_uncached, which
+  keeps the name when any safety rule fires, follows internal re-export chains
+  recursively, keeps external/aliased/module-ref bindings, requires module_slot_names
+  membership, and otherwise draws the next globally-unique short name.
+  allocate_module_names() -> None walks (module, qname) pairs by descending usage count
+  (ties: module name then qname), attributing internal-import binding counts to the
+  (target, source_name) pair. finalize_module(facts) -> tuple[dict[str, str], dict[
+  tuple[int, int], str]] returns decisions (qname-or-name -> new name; module slots first,
+  then import binding qnames mapped to the followed final name, then per-module locally
+  unique short names for local_qnames ordered by descending count, skipping frozen/
+  protected/keyword-arg names) and edits ((id(import node), alias index) -> new source
+  name) for internal non-module-ref imports whose source name changed.
+- class _Rewriter(cst.CSTTransformer, METADATA_DEPENDENCIES = (ScopeProvider,)):
+  __init__(self, decisions: dict[str, str], alias_edits: dict[tuple[int, int], str]);
+  skips Name tokens inside import statements; leave_Name rewrites tokens whose single
+  scope qname has a decision; leave_ImportFrom applies alias_edits by (id(original_node),
+  index) to ImportAlias.name values; leave_Global / leave_Nonlocal rewrite declaration
+  names via scope qnames, with plain module-slot lookup as the fallback for global.
+- shorten_names orchestration: discover -> registry -> analyze all files -> _Plan ->
+  allocate_module_names() -> per module (sorted by module name): finalize, skip when no
+  decisions and no edits, rewrite via wrapper.visit(_Rewriter(...)).code, skip when the
+  source is byte-identical, otherwise count as changed and (unless dry_run) write the
+  .bak backup then the new source, both through dh.atomic_write(..., encoding="utf-8").
 
-Usage ----- Programmatic::
+EDGE CASES & ERROR HANDLING
+- Missing path raises FileNotFoundError; empty discovery returns False; single-file parse
+  failure raises SyntaxError; package-mode parse failures skip the file with a warning
+  (importers keep old names, which is always safe) and a trailing "(N file(s) skipped)"
+  stderr line in verbose mode.
+- Import cycles resolve to "keep the name" (visiting-set guard in _Plan.decide).
+- Ambiguous module layouts keep the first file; from x import y where x.y is itself a
+  registered module is treated as a module reference, not a value import.
+- Unresolvable names freeze rather than break: empty_names, ambiguous_qnames, star
+  imports, and reflection set (bare globals/vars, unknown __all__) all force keeps.
+- Backups and rewrites are atomic (temp file + rename via dh.atomic_write); dry-run
+  performs the identical analysis and rewrite, only the write is skipped.
 
-from shorten_names import shorten_names
-
-shorten_names("path/to/package") # writes *.py.bak backups
-shorten_names("single_file.py", backup=True)
-
-Command line::
-
-python shorten_names.py <file-or-dir> [--no-backup] [--dry-run] [-q]
-
-Requires Python 3.10+ and libcst.
-
-"""
+NON-FUNCTIONAL
+- Deterministic: files processed in sorted order, names allocated by descending frequency
+  with stable tie-breaks, short names generated from ascii_letters in lexicographic
+  product order (a, b, ..., z, A, ..., aa, ...).
+- Global short names are unique across the whole package; local names are unique within a
+  module and never collide with the module's identifiers, its new module-level names, or
+  RESERVED.
+- Memory/performance: single parse per file (MetadataWrapper with unsafe_skip_copy), one
+  registry walk, cached decisions; _scandir_glob avoids per-entry stat calls.
+- The public API surface must stay exactly ["shorten_names"]."""
 
 from __future__ import annotations
 import argparse

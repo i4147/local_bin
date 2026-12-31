@@ -1,12 +1,293 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Check PyPI package name availability, squatting similarity, and get
-safe alternatives.
+r"""PROMPT: check_pypi_name.py -- an argparse CLI (prog name "pkgname")
+that checks PyPI package-name availability and typosquat similarity against a local piwheels
+pip.json snapshot plus the live PyPI JSON API, and recommends safe alternative names.
 
-argparse CLI version (no typer/rich dependency).
+PURPOSE & SCOPE
+- Single-file Python 3.11+ async CLI (Termux shebang "#!/data/data/com.termux/files/usr/bin/env
+  python"), no typer/rich; subcommands "check NAME" and "index".
+- Verdicts: AVAILABLE (exit 0), TAKEN (exit 1), REJECTED_SIMILAR (exit 2); 3 invalid input,
+  4 network/PyPI or index-load error, 5 internal error (message includes the issues URL).
+- The local index is a pip.json snapshot from piwheels (incomplete PyPI namespace): a hit means
+  taken; a miss is unknown and, except in --source local, is confirmed against live PyPI.
 
-"""
+CONFIGURATION CONSTANTS (exact values)
+- __version__ = "0.1.0"; SCHEMA_VERSION = 2; GITHUB_ISSUES_URL =
+  "https://github.com/i4147/pkgname/issues".
+- DEFAULT_INDEX_PATH = Path("/sdcard/data/pip.json"); DEFAULT_CACHE_DIR = Path.home() /
+  ".cache" / "check_pypi_name"; MAX_PROJECT_NAME_LENGTH = 214.
+- DEFAULT_SIMILARITY_AFFIXES = ("py-", "python-", "py", "-py", "-cli", "-tool", "-lib",
+  "-kit", "-utils", "-dev", "-core", "get-", "-next", "-ng", "-alt").
+- DEFAULT_RECOMMEND_AFFIXES = ("py", "py-", "-py", "-cli", "-tool", "-lib", "-kit",
+  "-utils", "-dev", "-core", "-next", "-ng", "-alt", "-lite", "-mini", "2", "3").
+- DEFAULT_SYNONYMS = {"fs": ("filesystem",), "walk": ("traverse", "scan", "iter"), "dir":
+  ("directory",), "pkg": ("package",), "cfg": ("config",), "util": ("utils",), "db":
+  ("database",)}.
+- WELL_KNOWN_SQUATTED_NAMES = frozenset({"requests", "urllib3", "numpy", "pandas", "scipy",
+  "django", "flask", "fastapi", "boto3", "botocore", "pip", "setuptools", "wheel", "pytest",
+  "attrs", "pydantic", "sqlalchemy", "celery", "redis", "pillow"}).
+- STRATEGY_PRIORITY = {"separator": 0, "suffix": 1, "prefix": 2, "synonym": 3,
+  "abbreviation": 4}.
+- PEP508_NAME_RE = re.compile(r"^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9._-]*[a-zA-Z0-9])$");
+  PEP503_SEP_RE = re.compile(r"[-_.]+").
+- Module-level index singleton state: _DEFAULT_INDEX: LocalIndex | None = None and
+  _DEFAULT_INDEX_LOADED: bool = False.
+- At import: logger.remove(); logger.add(sys.stderr, level="WARNING", format="{level}:
+  {message}") (loguru).
+
+PUBLIC INTERFACE - CLASSES (all dataclasses use slots=True)
+- @dataclass SimilarityConfig: max_edit_distance: int = 2; check_separators: bool = True;
+  check_affixes: bool = True; affixes: tuple[str, ...] = field(default_factory=lambda:
+  DEFAULT_SIMILARITY_AFFIXES).
+- class Status(str, Enum): AVAILABLE / TAKEN / REJECTED_SIMILAR with @property exit_code -> int
+  returning 0 / 1 / 2.
+- class SourceMode(str, Enum): AUTO = "auto", HYBRID = "hybrid", PYPI = "pypi", LOCAL =
+  "local" (uppercase member names, lowercase values).
+- PkgNameError(Exception) base; ValidationError(PkgNameError); IndexLoadError(PkgNameError);
+  PyPIClientError(PkgNameError).
+- @dataclass Match: name: str; normalized: str; reason: str; distance: int; origin: str;
+  summary: str | None = None; version: str | None = None.
+- @dataclass Recommendation: name: str; normalized: str; strategy: str; score: float;
+  verified_offline: bool = False.
+- @dataclass IndexStats: source_path: str; exists: bool; file_size_bytes: int; sha256: str;
+  entry_count: int; cache_path: str; cache_hit: bool; load_time_ms: float.
+- @dataclass CheckResult: query: str; normalized: str; status: Status; source: str;
+  used_local_index: bool; schema_version: int = SCHEMA_VERSION; warnings / matches /
+  recommendations / errors lists (default_factory list); to_dict() -> dict using
+  dataclasses.asdict for each Match/Recommendation; to_json() -> json.dumps(to_dict(),
+  sort_keys=True, indent=2).
+- @dataclass LocalIndex: source_path: Path; names_list: list[str]; names_set: set[str];
+  sha256: str; file_size_bytes: int; cache_path: Path; cache_hit: bool; load_time_ms: float;
+  __contains__(name) normalizes then checks names_set; stats() -> IndexStats (exists=True,
+  load_time_ms rounded to 2 decimals).
+- @dataclass _Candidate: name: str; normalized: str; strategy: str (internal).
+- class _RetryableStatusError(Exception): __init__(self, status_code: int); message
+  f"Retryable HTTP status {status_code}".
+- @dataclass PyPIProjectInfo: exists: bool; summary: str | None = None; version: str | None
+  = None.
+- class PyPIClient (async client, below).
+
+PUBLIC INTERFACE - FUNCTIONS (exact signatures)
+- normalize_name(name: str) -> str: PEP503_SEP_RE.sub("-", name).lower().
+- validate_name(name: str) -> list[str]: raises ValidationError ("Package name must not be
+  empty."; f"Package name exceeds maximum length of {MAX_PROJECT_NAME_LENGTH} characters (got
+  {len(name)})."; f"Invalid package name '{name}': must start and end with an ASCII letter or
+  digit and contain only ASCII letters, digits, '.', '_', or '-'.") and otherwise returns
+  warnings: f"'{name}' matches a well-known popular/squatted package name and is likely
+  unavailable." (WELL_KNOWN_SQUATTED_NAMES), f"'{name}' is a Python keyword, which may cause
+  import friction." (keyword.iskeyword or issoftkeyword), f"'{name}' collides with a Python
+  standard library module name." (sys.stdlib_module_names).
+- _compute_file_sha256(path: Path) -> str: sha256 over 1 MiB chunks.
+- _parse_line_entry(line: str) -> str | None: strip, drop one trailing comma, skip "[" / "]";
+  json.loads; return normalize_name(row[0]) when the row is a non-empty list whose first item
+  is a str, else None (JSONDecodeError propagates).
+- _stream_parse_pip_json(path: Path) -> list[str]: line-oriented parse with order-preserving
+  dedupe; on json.JSONDecodeError falls back to json.load of the whole file (must be a list,
+  else IndexLoadError f"Expected JSON list in '{path}'.") and the same row extraction.
+- resolve_index_path(index_path: Path | str | None = None) -> Path: explicit path, else
+  $PKGNAME_INDEX, else DEFAULT_INDEX_PATH.
+- _cache_file_path(source_path: Path, stat_result: os.stat_result, sha256: str, cache_dir:
+  Path = DEFAULT_CACHE_DIR) -> Path: fingerprint f"{source_path.resolve()}:
+  {stat_result.st_mtime_ns}:{stat_result.st_size}:{sha256}"; key = sha256 of it, hex [:24];
+  f"index-{key}.{'msgpack' if msgpack else 'txt'}".
+- _write_cache(cache_path: Path, names: list[str]) -> None: mkdir parents; write to a ".tmp"
+  sibling then os.replace; msgpack packb({"names": names}, use_bin_type=True) or plain text
+  "\n".join(names) (+ trailing newline when non-empty).
+- _read_cache(cache_path: Path) -> list[str] | None: None when missing; msgpack dict payload
+  or stripped text lines; any exception -> warning "Ignoring unreadable index cache '{}': {}"
+  and None.
+- load_local_index(index_path: Path | str | None = None, *, force_rebuild: bool = False,
+  strict: bool = False, cache_dir: Path = DEFAULT_CACHE_DIR) -> LocalIndex | None: missing
+  file -> strict raises IndexLoadError(f"Local index file not found at '{resolved}'.") else
+  warning + None; hashes the source, reuses the cache unless force_rebuild, otherwise parses
+  and writes the cache; unexpected exception -> strict raises IndexLoadError(f"Failed to load
+  local index '{resolved}': {exc}") else warning + None.
+- get_index(index_path: Path | str | None = None, *, force_rebuild: bool = False, strict:
+  bool = False) -> LocalIndex | None: singleton cached in module globals only when
+  index_path is None and not strict; reset via reset_index_singleton() -> None.
+- _matches_affix_rule(norm_query: str, norm_candidate: str, affixes: tuple[str, ...])
+  -> str | None: affixes ending "-" test prefix equivalence (either direction) -> f"prefix
+  variant `{affix}`"; affixes starting "-" test suffix equivalence -> f"suffix variant
+  `{affix}`"; bare affixes test prefix first, then suffix.
+- evaluate_candidate_similarity(query: str, candidate: str, config: SimilarityConfig, *,
+  origin: str = "local_index") -> Match | None: rapidfuzz Levenshtein; equal-normalized
+  different-case -> Match "separator variant" distance 0; separators-stripped equality (when
+  check_separators) -> "separator variant"; affix rule (when check_affixes); distance <=
+  max_edit_distance -> "edit distance 1" / f"edit distance {dist}"; else None.
+- scan_local_index_similarity(query: str, index: LocalIndex, config: SimilarityConfig, *,
+  limit: int = 50) -> list[Match]: exact-in-set Match "exact match" distance 0 origin
+  "local_index"; rapidfuzz process.extract (Levenshtein.distance, limit, score_cutoff =
+  max_edit_distance) hits re-filtered through evaluate_candidate_similarity; then a full
+  names_list pass adding separator/affix matches (with Levenshtein distance) not already
+  found; sorted by (distance, normalized).
+- generate_probe_variants(query: str, config: SimilarityConfig) -> list[str]: normalized
+  variants (all len >= 2, deduped, excluding the query): dash-removed; per-affix additions
+  and strippings (removeprefix/removesuffix); every single-character deletion; every
+  substitution over alphabet "abcdefghijklmnopqrstuvwxyz0123456789"; every insertion at every
+  position over the same alphabet.
+- classify_verdict(*, exact_exists_on_pypi: bool | None, matches: list[Match]) -> Status:
+  True -> TAKEN; any match with reason "exact match" -> TAKEN; any matches ->
+  REJECTED_SIMILAR; else AVAILABLE.
+- _abbreviate_conservative(token: str) -> str | None: None when len < 5; keep first char plus
+  non-vowels of the rest; return it only when 3 <= len(result) < len(token).
+- generate_candidates(query: str, *, affixes: tuple[str, ...] = DEFAULT_RECOMMEND_AFFIXES,
+  synonyms: dict[str, tuple[str, ...]] = DEFAULT_SYNONYMS, max_candidates: int = 250)
+  -> list[_Candidate]: in generation order (not re-sorted): dash-removed separator (or a
+  midpoint dash split when no dash and len >= 4); reversed segments when >= 2 parts; affix
+  additions (trailing-dash affix -> prefix; leading-dash -> suffix; bare -> f"{q}-{affix}"
+  as suffix and f"{affix}-{q}" as prefix); synonym replacement per segment (exact segment
+  match plus substring replacement); conservative per-segment abbreviation. Skip empty, len
+  < 2, and already-seen normalized names; stop appending at max_candidates.
+- _fails_phase_a_local(cand_norm: str, query_norm: str, local_index: LocalIndex, config:
+  SimilarityConfig) -> bool: taken when in names_set, or (Levenshtein distance <=
+  max_edit_distance and an affix-rule hit), or evaluate_candidate_similarity returns a Match.
+- _score_recommendation(query_norm: str, cand: _Candidate) -> float: round(max(1.0 -
+  min(dist * 0.12 + STRATEGY_PRIORITY.get(strategy, 5) * 0.05 + len(normalized) * 0.004,
+  0.85), 0.05), 4) with dist = Levenshtein.distance.
+- async recommend_alternatives(query: str, *, limit: int = 10, config: SimilarityConfig,
+  local_index: LocalIndex | None = None, offline_only: bool = False, pypi_exists_fn:
+  Callable[[str], Awaitable[bool]] | None = None) -> list[Recommendation]: [] when limit <=
+  0; iterate candidates in order, skipping phase-A local failures; offline_only accepts with
+  verified_offline=True; otherwise requires pypi_exists_fn (candidates are skipped entirely
+  when it is None) and accepts only names for which it returns False (verified_offline =
+  False); stops filling at limit; final sort by (-score, Levenshtein distance, strategy
+  priority, length, normalized) then truncate to limit.
+- _is_retryable(exc: BaseException) -> bool: isinstance of (_RetryableStatusError,
+  httpx.TimeoutException, httpx.TransportError).
+- async _run_check(name: str, *, source: SourceMode, index_path: Path | None, recommend:
+  bool | None, limit: int, distance: int, timeout: float, concurrency: int) -> CheckResult
+  (workflow below).
+- _render_human(result: CheckResult) -> None; _configure_logging(verbose: bool) -> None
+  (re-adds the loguru stderr sink at DEBUG or WARNING, format "{level}: {message}").
+- _cmd_check(args: argparse.Namespace) -> int; _cmd_index(args: argparse.Namespace) -> int.
+- _build_parser() -> argparse.ArgumentParser; main(argv: list[str] | None = None) -> int
+  (parse, then return args.func(args); subparsers are required, so no help fallback); guard
+  "if __name__ == '__main__': raise SystemExit(main())".
+
+PyPIClient
+- __init__(self, *, timeout: float = 10.0, concurrency: int = 10, max_attempts: int = 3,
+  cache_size: int = 1024, base_url: str = "https://pypi.org/pypi", transport:
+  httpx.AsyncBaseTransport | None = None) -> None: values clamped with max(1, ...); base_url
+  rstrip("/"); asyncio.Semaphore; OrderedDict LRU.
+- _cache_get(key: str) / _cache_put(key: str, value: PyPIProjectInfo): LRU with move_to_end
+  and popitem(last=False) beyond cache_size.
+- async _fetch_once(self, client: httpx.AsyncClient, norm_name: str) -> PyPIProjectInfo:
+  GET f"{base_url}/{norm_name}/json" under tenacity AsyncRetrying(stop_after_attempt(
+  max_attempts), wait_exponential(multiplier=0.1, min=0.1, max=2.0), retry_if_exception(
+  _is_retryable), reraise=True); 200 -> PyPIProjectInfo(exists=True, summary, version from
+  payload["info"]); 404 -> exists=False; 429 or 5xx -> _RetryableStatusError; other ->
+  PyPIClientError(f"Unexpected HTTP status {code} from PyPI for '{norm_name}'."); unreachable
+  tail raises PyPIClientError(f"Failed to query PyPI for '{norm_name}'.").
+- async lookup(self, name: str, client: httpx.AsyncClient | None = None) -> PyPIProjectInfo:
+  LRU check, then under the semaphore a double-checked cache read; uses the provided client
+  or opens its own httpx.AsyncClient(timeout=self.timeout, headers={"User-Agent":
+  f"pkgname/{__version__} (+https://pypi.org)"}, transport=self._transport); maps errors:
+  PyPIClientError re-raised; _RetryableStatusError -> f"PyPI rate limit or server error
+  ({status}) after retries for '{norm}'."; httpx.TimeoutException -> f"Timed out querying
+  PyPI for '{norm}'."; httpx.HTTPError -> f"Network error querying PyPI for '{norm}': {exc}";
+  result cached before returning.
+- async exists(self, name: str, client: httpx.AsyncClient | None = None) -> bool.
+
+CHECK WORKFLOW (_run_check)
+- normalized = normalize_name(name); warnings = validate_name(name); sim config from
+  --distance.
+- Local index loaded unless source is PYPI: LOCAL uses load_local_index(strict=True) (raises
+  IndexLoadError); auto/hybrid use get_index(strict=False), appending warning f"Local index
+  '{resolved}' unavailable; falling back to PyPI." when None. used_local_index = index is not
+  None.
+- A PyPIClient(timeout, concurrency) plus a plain httpx.AsyncClient (headers {"User-Agent":
+  f"pkgname/{__version__}"}) are used for live queries; probe variants are capped at the
+  first 30 and fetched with asyncio.gather; each existing variant becomes a Match via
+  evaluate_candidate_similarity(origin="pypi") enriched with summary/version.
+- LOCAL: exact = normalized in names_set; matches = scan_local_index_similarity; no exact and
+  no matches -> warning "offline check: not present in local piwheels snapshot; may exist on
+  PyPI".
+- AUTO: index hit -> exact True + local scan; else PyPI exact lookup (summary/version kept),
+  then local scan when the index exists, else the 30-variant probe.
+- HYBRID: PyPI exact lookup first, then local scan when the index exists.
+- PYPI: PyPI exact lookup plus the 30-variant probe.
+- When exact_exists is True, ensure a Match with normalized == the query sits first in
+  matches with reason "exact match", distance 0, origin "local_index" only for LOCAL else
+  "pypi", and the looked-up summary/version (an existing match with that normalized name is
+  mutated in place instead).
+- status = classify_verdict(...); recommendations run when --recommend/--no-recommend was
+  given, else only for TAKEN or REJECTED_SIMILAR; LOCAL runs recommend_alternatives with
+  offline_only=True; other modes pass a pypi_exists_fn built on client.exists with a shared
+  httpx client.
+- Returns CheckResult(query, normalized, status, source=source.value, used_local_index,
+  warnings, matches, recommendations).
+
+CLI SURFACE (_build_parser; prog "pkgname", description "Check PyPI package name
+availability, similarity, and alternative recommendations.")
+- -V/--version: action="version", version f"pkgname {__version__}", help "Print version and
+  exit."
+- subparsers dest="command", required=True.
+- check (help "Check whether NAME is available on PyPI and suggest alternatives if not."):
+  positional name; -s/--source {auto,hybrid,pypi,local} default "auto"; -i/--index PATH
+  (help "Path to pip.json (default: /sdcard/data/pip.json or $PKGNAME_INDEX)."); -j/--json
+  store_true; -r/--recommend store_true dest recommend default None ("Force
+  recommendations."); -n/--no-recommend store_false dest recommend; -l/--limit int default 10
+  choices range(1, 101) metavar N ("Max recommendations (1-100, default: 10)."); -d/
+  --distance int default 2 choices range(11) metavar N ("Levenshtein threshold (0-10,
+  default: 2)."); -t/--timeout float default 10.0 metavar SEC; -c/--concurrency int default
+  10 choices range(1, 101) metavar N; --verbose/-v store_true.
+- index (help "Inspect or rebuild the local piwheels index cache."): -I/--index PATH; -R/
+  --rebuild store_true ("Force cache rebuild (ignore mtime/sha)."); -J/--json store_true;
+  --verbose/-v store_true.
+
+OUTPUT FORMATS
+- check --json: print(result.to_json()) (schema_version, query, normalized, status, source,
+  used_local_index, warnings, matches, recommendations, errors; sort_keys, indent 2).
+- check human (_render_human): "STATUS: {status.value} ({normalized})"; "source: {desc}"
+  where desc maps auto -> "local index (piwheels) + PyPI API" (or "PyPI API only" without the
+  index), hybrid -> "local index (piwheels) + PyPI API (hybrid)", pypi -> "PyPI API only
+  (--source pypi)", local -> "offline only (--source local, piwheels snapshot)"; "Warning:
+  {w}" per warning; matches section header (blank line + "Conflicting / Similar Packages"),
+  column header f"{'Name':<32} {'Reason':<24} {'Dist':>4} {'Version':<12} Summary", a
+  "-" * len(header) rule, rows f"{name:<32} {reason:<24} {distance:>4} {(version or
+  '-'):<12} {summary or '-'}"; recommendations section (blank line + "Recommended
+  Alternatives"), header f"{'Name':<32} {'Strategy':<14} {'Score':>6} Verified", rule, rows
+  f"{name:<32} {strategy:<14} {score:>6.2f} {label}" with label "offline-only" or
+  "pypi-404"; when there are none and status is TAKEN/REJECTED_SIMILAR print "No alternative
+  names found. Try re-running with --distance 1 or a more descriptive name."
+- index --json: {"source_path", "file_size_bytes", "sha256", "entry_count", "cache_path",
+  "cache_hit", "load_time_ms"} sort_keys indent 2; human: "Source path:  {p}", "File size:
+  {n} bytes", "SHA-256:      {sha}", "Entry count:  {n}", "Cache path:   {p}", "Cache hit:
+  {bool}", "Load time:    {ms:.2f} ms" (labels padded to column 13).
+- Error paths (check): ValidationError -> exit 3, JSON {"schema_version", "error"} or stderr
+  f"Invalid input: {exc}"; PyPIClientError/IndexLoadError -> exit 4, "Error: {exc}";
+  unexpected -> exit 5 (re-raised with --verbose), "Internal error: {exc} (report issues at
+  {GITHUB_ISSUES_URL})". index: IndexLoadError -> stderr "Index error: {exc}", exit 4.
+
+ARCHITECTURE & DEPENDENCIES
+- Imports: argparse, collections.OrderedDict, dataclasses (asdict, dataclass, field),
+  enum.Enum, hashlib, json, keyword, os, pathlib.Path, re, sys, time, typing (TYPE_CHECKING,
+  Any), httpx, loguru; TYPE_CHECKING-only collections.abc Awaitable/Callable; optional
+  module-level msgpack (None on ImportError).
+- rapidfuzz and tenacity are imported lazily inside the functions that use them; asyncio is
+  imported lazily inside PyPIClient.__init__, _fetch_once callers, and commands.
+- Index cache is content-addressed by (resolved path, mtime_ns, size, sha256) so edits
+  invalidate it; writes are atomic (tmp + os.replace); cache reads never crash the run.
+- LocalIndex is a plain slots dataclass produced by load_local_index; the module singleton
+  only memoizes the default path.
+
+EDGE CASES & ERROR HANDLING
+- Invalid names raise before any I/O; validate_name doubles as the warning generator.
+- 404 means available (exists=False), cached like any result; 429/5xx retry with exponential
+  backoff (0.1..2.0 s) up to max_attempts; other statuses are hard PyPIClientErrors.
+- Corrupt index caches log a warning and are rebuilt; a missing index is fatal only with
+  --source local or the index subcommand (strict).
+- recommend_alternatives without pypi_exists_fn and not offline_only accepts nothing.
+- Offline (local) verdicts carry the "may exist on PyPI" warning.
+
+NON-FUNCTIONAL
+- Deterministic ordering: matches sorted by (distance, normalized); recommendations sorted
+  by the 5-tuple (-score, distance, priority, length, name); candidates in generation order.
+- Performance: streaming line parse with whole-file fallback; LRU caches (client lookups,
+  default index singleton); bounded async concurrency; probe list capped at 30 variants.
+- Portability: Android/Termux /sdcard default index path; cache under ~/.cache/
+  check_pypi_name; XDG not consulted (Path.home based)."""
 
 from __future__ import annotations
 import argparse

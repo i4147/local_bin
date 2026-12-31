@@ -1,18 +1,164 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-archive_tree.py - print the folder tree inside an archive without
-extracting it.
+r"""PROMPT: xinfo.py prints an archive's folder tree without extracting it.
 
-Supported: .tar, .zip, .whl, .7z (py7zr) .gz, .bz2, .xz, .zst, .lz4,
-.br, .sz (snappy, via cramjam) Compressed tars: .tar.gz/.tgz,
-.tar.bz2, .tar.xz, .tar.zst, .tar.lz4, .tar.br, .tar.sz (and any other
-name, detected by content)
+PURPOSE & SCOPE
+- Standalone CLI utility (single file, Python 3.11+, Termux-friendly shebang
+  "#!/data/data/com.termux/files/usr/bin/env python") that lists the
+  directory tree stored inside an archive without extracting it.
+- Containers: tar (plain, or compressed as .tar.gz/.tgz, .tar.bz2,
+  .tar.xz, .tar.zst, .tar.lz4, .tar.br, .tar.sz -- content-detected under
+  any name), zip (including .whl), and 7z (needs py7zr).
+- Single-file codecs: gzip, bz2, xz, zstd, lz4, brotli, snappy (framed).
+- Directory arguments are walked recursively for archives.
 
-Usage:
-    python3 archive_tree.py ARCHIVE [-s] [-L DEPTH]
+CLI SURFACE (argparse, description "Show the folder tree inside an archive.")
+- positional "archives": nargs="*", help "archive path(s); directories are
+  scanned recursively (default: current directory)".
+- "-s" / "--sizes": action="store_true", help "show file sizes".
+- "-L" / "--max-depth": type=int, default=None, help "limit tree depth".
+- Entry point: def main() -> int, guarded by
+  "if __name__ == '__main__': raise SystemExit(main())".
 
-"""
+FUNCTIONAL REQUIREMENTS
+- No path arguments means collect archives from "." .
+- When no archive files are found: print "error: no archive files found"
+  to stderr and return 1.
+- For each archive, in order: load entries; print
+  os.path.basename(archive) + "/" as the root line; print the tree; then
+  print a blank line plus "{dirs} directories, {files} files" (the blank
+  line comes from a leading "\n" inside that format string).
+- Exit 0 when all archives were listed, 1 when at least one failed.
+- Failure handling per archive: catch (ArchiveError, OSError,
+  zipfile.BadZipFile), print "error: {e}" to stderr, continue with the
+  remaining archives (zipfile is imported inside main()).
+- Tree rendering: children sorted directories-first, then files, each
+  group alphabetically by lowercased name. Last-item connector is
+  chr(0x2514) + chr(0x2500) * 2 + " "; other items use
+  chr(0x251C) + chr(0x2500) * 2 + " ". The child prefix is 4 spaces under
+  a last item, else chr(0x2502) + 3 spaces. Directories print with a
+  trailing "/". Files print with suffix "  ({size})" (2 spaces, parens)
+  only when --sizes is on and the recorded size is not None.
+
+PUBLIC INTERFACE (exact signatures; annotations as in source)
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False)
+  -> Iterator[Path] -- drop-in replacement for Path.glob()/Path.rglob()
+  with identical pattern semantics (fnmatch components, whole-component
+  "**", dotfiles matched, no descent into symlinked directories); walks
+  with os.scandir; raises NotImplementedError for patterns starting with
+  "/" and ValueError for an empty non-recursive pattern.
+- CODEC_EXT: dict[str, str] -- {".gz": "gzip", ".bz2": "bz2", ".xz": "xz",
+  ".zst": "zstd", ".zstd": "zstd", ".lz4": "lz4", ".br": "brotli",
+  ".sz": "snappy"}.
+- MAGIC: list[tuple[bytes, str]] -- ordered magic prefixes, given here as
+  hex/ascii: ("1f 8b", gzip), ("BZh", bz2), ("fd 37 7a 58 5a 00", xz),
+  ("28 b5 2f fd", zstd), ("04 22 4d 18", lz4),
+  ("ff 06 00 00" + b"sNaPpY", snappy).
+- SEVENZIP_MAGIC: bytes = hex 37 7a bc af 27 1c.
+- ZIP_MAGICS: tuple[bytes, bytes] = (hex 50 4b 03 04, hex 50 4b 05 06).
+- class ArchiveError(Exception) -- raised for every decode/parse failure.
+- def _need(module_name: str, pip_name: str) -- lazy importlib import; on
+  ImportError raise ArchiveError("missing module '{module_name}', install
+  with: pip install {pip_name}").
+- Decoder wrappers, all taking the raw bytes and returning the plain
+  bytes: _dec_gzip/_dec_bz2/_dec_xz (stdlib gzip/bz2/lzma .decompress);
+  _dec_zstd (try stdzstd.decompress from the sibling module imported as
+  "from compression import zstd as stdzstd"; on ImportError fall back to
+  the zstandard package via _need("zstandard", "zstandard") using
+  ZstdDecompressor().stream_reader(io.BytesIO(data)).read());
+  _dec_lz4 (_need("lz4.frame", "lz4"), lz4.frame.decompress);
+  _dec_brotli (_need("brotli", "brotli"), brotli.decompress);
+  _dec_snappy (_need("cramjam", "cramjam"); try framed
+  cramjam.snappy.decompress, and on any Exception fall back to
+  cramjam.snappy.decompress_raw; both wrapped in bytes(...)).
+- DECODERS: dict[str, Any] -- codec name to decoder function.
+- def decompress(codec: str, data: Any) -- dispatch through DECODERS;
+  ArchiveError propagates unchanged; any other exception is re-raised as
+  ArchiveError("failed to decompress {codec}: {e}").
+- def tar_entries(path: str | None = None, data: Any = None) -- open with
+  tarfile.open(path, "r:*") when path is given, else
+  tarfile.open(fileobj=io.BytesIO(data), mode="r:*"); return
+  [(m.name, m.isdir(), m.size) for m in tf.getmembers()]; tarfile.TarError
+  becomes ArchiveError("not a valid tar stream: {e}").
+- def zip_entries(path: str) -> list[tuple[bool,]] -- (annotation kept
+  verbatim for API parity) actually returns, per zipfile.ZipFile.infolist
+  entry, the triple (i.filename, i.is_dir(), i.file_size).
+- def sevenzip_entries(path: str) -- via _need("py7zr", "py7zr"); returns
+  (i.filename, bool(i.is_directory), i.uncompressed if that is an int
+  else None) for each SevenZipFile.list() entry.
+- def detect_codec(head: str, name: str) -- head is the first 512 bytes
+  of the file (bytes despite the annotation); return the codec whose
+  MAGIC prefix matches head, in list order; else CODEC_EXT.get(extension
+  of the lowercased name); else None.
+- def strip_codec_ext(name: str) -> str -- drop the final extension only
+  when it is a key of CODEC_EXT, else return name unchanged.
+- def load_entries(path: str) -> list of (path, is_dir, size_or_None):
+  read the first 512 bytes; zip when head[:4] is either ZIP magic or the
+  lowercased basename ends with ".zip" or ".whl"; 7z when head startswith
+  SEVENZIP_MAGIC or the name ends with ".7z"; else detect_codec -- None
+  means treat the file as a plain tar; otherwise read the whole file,
+  decompress, and try tar_entries(data=raw); if that raises ArchiveError
+  the payload is a single compressed file and the result is
+  [(strip_codec_ext(basename), False, len(raw))].
+- def build_tree(entries: list[Any]) -> dict -- nested dicts; split each
+  entry path on "/" after replacing "\\" with "/", dropping empty and
+  "." components (skip entries with no components left); intermediate
+  components become dicts (a non-dict child is replaced); a directory
+  leaf becomes {} unless a dict is already there; a file leaf stores its
+  size (possibly None) unless a dict is already there.
+- def count_nodes(node: dict[str, Any]) -> tuple[int, int] -- recursive
+  (directories, files) count: dict values are directories (counted and
+  descended into), every other value is a file; an empty tree is (0, 0).
+- def human(n: int) -> str | None -- sizes in B (format "{n:.0f}B"), then
+  KiB/MiB/GiB (format "{n:.1f}{unit}") dividing by 1024 while n >= 1024;
+  GiB always terminates.
+- def print_tree(node: dict[str, Any], prefix: str = "", sizes: bool =
+  False, max_depth: int | None = None, depth: int = 1) -> None -- render
+  as described in FUNCTIONAL REQUIREMENTS; recursion stops (returns)
+  when max_depth is not None and depth > max_depth.
+- ARCHIVE_EXTS: frozenset[str] -- {".tar", ".tgz", ".zip", ".whl", ".7z",
+  ".gz", ".bz2", ".xz", ".zst", ".zstd", ".lz4", ".br", ".sz"}.
+- def collect_archives(paths: list[str]) -> list[str] -- per path: a
+  directory yields files from _scandir_glob(path, "*", recursive=True)
+  whose suffix.lower() is in ARCHIVE_EXTS; a plain file passes through;
+  anything else prints "warning: path not found: {raw}" to stderr and is
+  skipped. Deduplicate by resolved path (first occurrence wins, original
+  strings kept, order preserved).
+- def main() -> int -- CLI wiring as described above.
+
+ARCHITECTURE & ALGORITHMS
+- Detection is magic-first (512-byte head), extension-second; a file with
+  neither a known magic nor a known codec extension is assumed to be an
+  uncompressed tar.
+- Compressed payloads are fully materialized in memory before the tar
+  attempt; container readers (tarfile/zipfile/py7zr) stream via their
+  libraries.
+- The tree is a plain nested dict; directories are dict nodes, files are
+  int-or-None size leaves.
+- Type checking imports (Iterator) live under "if TYPE_CHECKING:".
+
+EDGE CASES & ERROR HANDLING
+- Missing optional dependency: ArchiveError naming the module and the pip
+  package to install (message format above); it is reported per archive
+  like any other failure.
+- Corrupt compressed data: wrapped into ArchiveError("failed to
+  decompress {codec}: {e}").
+- Corrupt tar: ArchiveError("not a valid tar stream: {e}").
+- Backslash separators and "./" prefixes inside archive member names are
+  normalized by build_tree; entries whose normalized path is empty are
+  skipped.
+- Warnings (path not found) go to stderr and never change the exit code.
+- Deep trees recurse (print_tree/count_nodes); no recursion-limit
+  manipulation is performed.
+
+NON-FUNCTIONAL
+- Deterministic output: fixed sort order, no timestamps.
+- Read-only: nothing is extracted to disk and no files are written.
+- Output uses UTF-8 box-drawing characters (code points given above);
+  everything else in the output is ASCII.
+- Stdlib-only for gzip/bz2/xz/tar/zip; optional deps (zstandard, lz4,
+  brotli, cramjam, py7zr) and the sibling "compression" module are
+  demanded only when the corresponding format is actually decoded."""
 
 from __future__ import annotations
 import argparse

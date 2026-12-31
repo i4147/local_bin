@@ -1,33 +1,262 @@
 #!/data/data/com.termux/files/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-pinliner / consolidate.py — consolidate pure-Python packages into ONE
-.py file.
+r"""PROMPT: consolidate2.py - "pinliner", a CLI + library that
+consolidates a pure-Python package (directory tree or single .py) into ONE self-contained
+.py file (or .pyz zipapp / .whl wheel) whose embedded manifest, minified module sources and
+small import-system runtime make the single file a drop-in replacement for the original
+package, including lazy submodule imports, data-file resources, metadata, and traceback
+rewriting via an embedded source map.
 
-The generated file is a drop-in replacement for the original package:
-drop it in user site-packages (or any sys.path entry) and
-import behaves as before — submodules, __init__ exports,
-__all__, metadata, data-file resources all work.
-Internally the file carries a manifest of module sources (minified
-with **libcst**, optionally obfuscated or pre-compiled to bytecode)
-plus a small import-system runtime that materialises the modules
-lazily and rewrites tracebacks back to the original files/lines via an
-embedded **source map**.
+PURPOSE & SCOPE
+- Implement a standalone Python 3.11+ module (Termux shebang
+  #!/data/data/com.termux/files/usr/bin/env python) usable as "consolidate" CLI and as a
+  library (from consolidate import Config, Pinliner).
+- Hard dependency: libcst (import as _cst with libcst.metadata MetadataWrapper and
+  PositionProvider at module import time; ImportError exits with SystemExit("pinliner
+  requires libcst (pip install libcst)")). Optional: tomllib (stdlib) with the third-party
+  "toml" package as fallback for config parsing, py_compile (stdlib) for bytecode, zipfile,
+  tempfile, subprocess as needed.
+- Module identity: __version__ = "1.0.0"; __author__ = "pinliner contributors";
+  __all__ = ["Config", "ImportGraph", "ModuleInfo", "Pinliner", "SourceMap", "consolidate",
+  "main"].
+- The module docstring documents the tool (usage examples: "python consolidate.py
+  <package_dir> -o pkg.py", "--format zipapp", "--config pyproject.toml", "--watch";
+  programmatic Pinliner(Config(source="...")).run()); argparse uses its own fixed
+  description string, not the docstring.
 
-Usage::
+CLI SURFACE (argparse; prog "consolidate"; description "Consolidate pure-Python packages
+into a single-file module.")
+- positional source: nargs="*", metavar SOURCE, default None - package director(y/ies) or
+  .py file(s); defaults to ["."] when no source, --packages or --config is given; when
+  several are passed the first becomes the source and the rest are appended to --packages.
+- -o/--output TEXT: output file (default derived from package name + format extension).
+- --packages [NAMES...] (nargs="*", default []): extra package roots to inline.
+- --include / --exclude [PATTERNS...] (nargs="*", default ()): fnmatch patterns over dotted
+  module names.
+- --init-only flag: only include __init__.py files.
+- --format {py, zipapp, wheel} default "py"; --entry-point TEXT "module[:attr]";
+  --executable flag (shebang + chmod +x); --compression {none, deflate, bzip2, lzma}
+  default "none" (zipapp only).
+- Minification toggles: --no-strip-comments, --no-strip-docstrings, --no-compact,
+  --keep-license-headers (default True), --no-license-headers.
+- --obfuscate flag (XOR-obfuscate embedded sources); --obfuscate-key TEXT; --bytecode flag
+  (embed pre-compiled bytecode instead of source).
+- --include-resources / --exclude-resources [PATTERNS...] (fnmatch over relative file
+  paths); --embed-stubs flag (embed .pyi stub files).
+- --no-lazy (dest lazy_imports); --follow-imports; --no-sourcemap; --pad-lines (accepted
+  but currently inert); --debug-mode; --no-metadata (dest preserve_metadata);
+  --no-stdlib-shadow-warn (dest warn_stdlib_shadow).
+- --check-version X.Y: warn on syntax newer than X.Y. --dump-import-graph DOT: write the
+  import graph as DOT. --test-after CODE: python snippet to run to verify the build.
+- --watch flag: rebuild on source changes. --config FILE: load a .pinliner / pyproject.toml
+  [tool.pinliner] / JSON config. -q/--quiet; -v/--verbose; --version prints
+  "pinliner 1.0.0".
+- main(argv=None) -> int: parse; apply defaults and source/packages splitting; build a
+  Config (from --config file, then overlay CLI values); parser.error("source required
+  (positional or --config)") when nothing is configured; validation problems print
+  "error: {problem}" per line on stderr and return 2; a string check_version is converted
+  to a tuple of the first two integers found; --watch runs the watch loop; otherwise the
+  build runs and, unless quiet, prints "wrote {out} ({size} bytes)" on stderr; returns 0.
+- CLI overlay rule: each argparse value whose dest names a Config field is applied when not
+  None, EXCEPT the store_false-togglable booleans (strip_comments, strip_docstrings,
+  compact, lazy_imports, preserve_metadata, warn_stdlib_shadow, keep_license_headers) which
+  are only applied when True/truthy, so an untouched default never overrides a config file.
 
-python consolidate.py <package_dir> -o pkg.py python consolidate.py
-<package_dir> -o pkg.pyz --format zipapp python consolidate.py
---config pyproject.toml python consolidate.py <package_dir> --watch #
-rebuild on change
+PUBLIC INTERFACE
+- consolidate(source, **kwargs) -> Path: one-shot helper; when source is already a Config
+  it is used directly, else Config(source=source, **kwargs); returns Pinliner(cfg).run().
+- class Config (dataclass) - every knob, defaults shown: source "" (package dir or single
+  .py), packages (), include (), exclude (), init_only False, required_imports (),
+  output None, format "py", entry_point None, executable False, compression "none",
+  strip_comments True, strip_docstrings True, compact True, keep_license_headers True,
+  obfuscate False, obfuscate_key None, bytecode False, bytecode_target
+  (sys.version_info[0], sys.version_info[1]), include_resources (), exclude_resources (),
+  embed_stubs False, lazy_imports True, follow_imports False, sourcemap True, pad_lines
+  False, debug_mode False, preserve_metadata True, warn_stdlib_shadow True, check_version
+  None (e.g. (3, 9)), deterministic True, reload_support True, dump_import_graph None,
+  test_after None, watch False, config_file None, quiet False, verbose False,
+  package_name "" (set after discovery). Methods:
+  - Config.load(path): FileNotFoundError("config file not found: {p}") when missing;
+    .toml/pyproject.toml parse into data = raw["tool"]["pinliner"] or raw["pinliner"] or {}
+    (tomllib preferred, toml package fallback); a text starting with "{" is JSON; anything
+    else goes through _parse_ini; sets config_file.
+  - Config.from_dict(data): unknown keys (after "-"->"_" normalization) raise
+    ValueError("unknown pinliner option(s): {names}"); blank-string values for path-like
+    keys (source, output, dump_import_graph, test_after, obfuscate_key, config_file,
+    entry_point) are dropped; check_version / bytecode_target strings like "X.Y" become
+    int tuples; "src" is accepted as an alias for "source".
+  - resolved_output(): output when set, else (package_name or "consolidated") + ".py" /
+    ".pyz" / ".whl" by format.
+  - validate() -> list of problem strings: "no source given (use --source / --packages)",
+    "unknown format {format!r}", "unknown compression {compression!r}".
+- class ModuleInfo (dataclass): name, path, source="", is_init=False, is_namespace=False,
+  data_files=(), deps/external/stdlib/star_imports/optional_imports/maybe_submodules/
+  resource_packages (sets), all_names=None, has_main_guard=False,
+  uses_dynamic_discovery=False, license_header="", metadata dict.
+- class ImportGraph(root_name): .root, .modules dict; add(info); topological() (post-order
+  DFS over sorted internal deps, cycles broken by emitting a node on re-entry);
+  to_dot() (digraph, rankdir LR, box nodes, folder shape for __init__ modules, dashed grey
+  edges to external deps); report() -> "package {root!r}: {n} modules, {e} internal
+  edges\nexternal dependencies: {list or (none)}\n".
+- class SourceMap(name): add(gen_line, src_file, src_line); lookup(gen_line) returns the
+  exact or nearest-lower entry; to_json() emits a version-3 source map {"version": 3,
+  "file", "sources", "mappings"} with base64-VLQ mappings (";"-joined per generated line,
+  delta-encoded generated line, source index, source line); dump(path) writes JSON
+  indent=1.
+- class Pinliner(config): the engine (below); run() -> Path; discover() -> ImportGraph;
+  analyze() -> ImportGraph; transform_source(info) -> str; emit() -> Path; state_hash()
+  (sha256 over sorted module names + sources); watch() (0.5 s polling loop that rebuilds
+  and prints "rebuilt {out}" on stderr when the state hash changes); warnings list.
+- main(argv=None) -> int; build_arg_parser() -> argparse.ArgumentParser.
+- Helpers: _scandir_glob(root, pattern, *, recursive=False) - an os.scandir-based
+  drop-in for Path.glob/rglob (same wildcard semantics; raises
+  NotImplementedError("Non-relative patterns are unsupported") for absolute patterns,
+  ValueError("Unacceptable pattern: {pattern!r}") for an empty non-recursive pattern, and
+  ValueError("Invalid pattern: '**' can only be an entire path component")); _stdlib_names/
+  _is_stdlib (sys.stdlib_module_names root check); _b64; _match_any (fnmatch.fnmatchcase);
+  _to_bool; _parse_ini (tiny key=value parser: blanks/#/[section] lines skipped, bracket or
+  comma lists for include/exclude/packages/required_imports/include_resources/
+  exclude_resources/stubs, true/false booleans, quote stripping).
 
-Programmatic use::
+ARCHITECTURE & ALGORITHMS
+- Pipeline: Config -> Pinliner.discover (filesystem walk) -> analyze (per-module static
+  scan + reachability pruning) -> transform (libcst minification) -> emit (manifest +
+  embedded runtime) -> optional DOT dump / post-build test.
+- Discovery: source may be a single .py (treated as a one-module package named by its
+  stem or package_name) or a directory; os.walk keeps only non-hidden, non-__pycache__
+  subdirectories that contain __init__.py; each package dir contributes an __init__
+  ModuleInfo (a missing top-level __init__ yields a namespace-piece entry named after the
+  root); sibling .py files become submodules filtered by include/exclude/required_imports
+  and dedup; init_only drops non-init modules; missing directories raise
+  FileNotFoundError("source directory not found: {root}"); data files (non-.py/.pyc/.pyi,
+  non-hidden) are attached only when include_resources/embed_stubs is set, matched by
+  include_resources minus exclude_resources patterns, plus *.pyi when embed_stubs.
+- Static scan (_ImportScanner, an ast.NodeVisitor): classifies imports into deps (rooted
+  at the package root), stdlib, and external; skips the reserved "__pkgroot__" root;
+  imports under a try block (tracked depth) also land in optional_imports; relative
+  imports are resolved against the current module's package (level climbing); "from pkg
+  import name" records pkg.name as a maybe-submodule candidate (kept only if it exists on
+  disk); star imports recorded; literal __all__ list/tuple captured; an
+  "if __name__ == '__main__':" comparison sets has_main_guard; a module that fails
+  ast.parse keeps default (empty) analysis. uses_dynamic_discovery is a regex over
+  pkgutil.iter_modules / pkgutil.walk_packages / __import__(; resource_packages collects
+  importlib.resources.files("pkg.mod")-style literals plus any quoted dotted name.
+- Reachability pruning (skipped when include/exclude/init_only is set - manual control):
+  starting from the graph root plus any extra top-level roots from --packages, keep
+  modules reachable through deps, optional_imports and external imports that exist in the
+  graph, maybe-submodule candidates, resource-package references, and - for modules with
+  dynamic discovery - every descendant module; ancestor packages are always kept;
+  required_imports modules and their descendants are immune. Stdlib shadowing (when
+  warn_stdlib_shadow) appends warnings "module {name!r} shadows a stdlib name; ...".
+- Transform (_Minifier, a libcst CSTTransformer with PositionProvider metadata): strips
+  comments (leading lines and trailing same-line comments), removes blank lines when
+  compact, and replaces module/class/function statement-level triple-quoted docstring
+  expressions with the empty string '' (preserving parseable code); keep_license retains
+  only header comment lines (never "#!" shebangs) containing license, copyright, "(c)",
+  the copyright sign chr(0xA9), or spdx (case-insensitive); a libcst ParserSyntaxError
+  falls back to the original source with a warning; debug_mode appends
+  "assert __name__ == {modname!r} or __name__ == '__main__'" via a second transformer;
+  every transformed module is compile()-checked before use. check_version adds heuristic
+  warnings: match statement below 3.10, walrus below 3.8, builtin generics (list[...])
+  below 3.9, type statement below 3.12.
+- Manifest entry per module: {"orig": original path string, "lazy": cfg.lazy_imports,
+  "is_pkg": is_init} plus exactly one payload - bytecode (base64 .pyc produced by
+  py_compile of the transformed source, falling back to plain source with a warning on
+  failure), obfuscated source ({"obfuscated": True, "key": key or "", "source": ...}), or
+  plain source; plus entry["map"] = line map when sourcemap is on. The line map pairs
+  top-level statements by index between the original and transformed ASTs and scales
+  inner lines proportionally within each statement span: mapping is
+  {str(gen_line): [str(orig_path), int(orig_line)]}.
+- Obfuscation (both directions, mirrored in the embedded runtime): bytes are XORed with
+  (i * 31 + 17) & 0xFF for position i when a key is given, else (i * 17 + 3) & 0xFF, then
+  base64-encoded.
+- Emitted .py file layout, in order: optional "#!/usr/bin/env python3" shebang
+  (executable), the root module's license header (when keep_license_headers and it
+  contains license keywords), a module docstring built as three double-quote characters
+  followed by "Consolidated single-file build of package " + repr(root) + " (pinliner "
+  + version + ")." + three double-quote characters + newline, then "_MANIFEST = " followed
+  by the manifest rendered as
+  json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False) with
+  the JSON literals rewritten for Python (:null->:None, :true->:True, :false->:False,
+  [null->[None, [true->[True, [false->[False), then a newline and the _RUNTIME template.
+  The manifest keys: modules, resources ({relative path: base64 bytes}, paths keep the
+  package directory prefix so same-named data files stay distinct), metadata (root
+  __init__ dunder constants; "__version__" defaults to the "version" value), entry_point,
+  sourcemap, reload_support, package, generator ("pinliner {version}"), all_names (root
+  module __all__), and "debug": True when debug_mode. Output parent dirs are created;
+  executable output is chmod 0o755; the merged source map is dumped to "{output}.map".
+- _RUNTIME (embedded verbatim into every build): defines _PinlinerError, base64 decode,
+  the deobfuscator (mirroring the XOR above), _execute (marshal.loads for bytecode entries
+  else compile() of the (deobfuscated) source registered into linecache under the
+  original filename), _Loader (importlib.abc.Loader with create_module None, exec_module,
+  get_source None for obfuscated entries, is_package from the entry), _Finder (a
+  MetaPathFinder resolving the package's submodules from the manifest, inserted at
+  sys.meta_path[0]; ModuleSpec origin = the original path, has_location True; packages get
+  a _PinlinerPath as submodule_search_locations), a _PathEntry str subclass plus a
+  sys.path_hooks hook and a _SubmoduleFinder whose iter_modules lists embedded
+  submodules (pkgutil.iter_modules compatibility), _install (installs the finder, sets
+  __path__/__spec__ before any submodule import, eager-imports non-lazy entries, executes
+  the root __init__ entry into the importing module, materializes embedded resources to a
+  tempfile.mkdtemp(prefix="pinliner-res-") directory exposed via PINLINER_RESOURCE_DIR
+  and the resource_path(relpath) helper, and sets manifest metadata attributes that the
+  source did not define), install_traceback_smoothing (a sys.excepthook rewriting frames
+  of embedded modules back to original files/lines using the per-module map), reload
+  support (re-executing embedded modules), and _pinliner_main (runs entry_point
+  "module:func"/"module" or the main_module's main()). Top-level dispatch: running as a
+  script executes _pinliner_main(); being imported runs _install() plus optional traceback
+  smoothing and reload support.
+- Zipapp emit: builds the single .py into a temporary "{stem}.single.py", then a zip
+  (compression mapped deflate/bzip2/lzma else ZIP_STORED) holding it as "{root}.py" plus a
+  generated __main__.py shim that puts the archive directory on sys.path and imports the
+  root package; entry_point defaults to "{root}:main"; temporary file removed; executable
+  output chmod 0o755.
+- Wheel emit: builds the single .py, copies it as "{root}/__init__.py" into a temporary
+  "wheel_tmp" tree, writes "{root}-{version}.dist-info" with METADATA (Metadata-Version
+  2.1, Name {root}, Version from the root module's __version__ metadata else pinliner's),
+  WHEEL (Wheel-Version 1.0, Generator pinliner, Root-Is-Purelib true, Tag py3-none-any)
+  and an empty RECORD, zips everything with ZIP_DEFLATED into the .whl path, and removes
+  the temporary tree and intermediate file.
+- run(): analyze; print the ImportGraph report to stderr unless quiet; print every
+  accumulated warning as "pinliner warning: {w}" on stderr; emit; honor dump_import_graph
+  (DOT text) and sourcemap notice; test_after runs
+  [sys.executable, "-c", "import sys; sys.path.insert(0, {out.parent!r}); {dedented
+  snippet}"] - nonzero exit raises RuntimeError("post-consolidation test failed:\n{stdout}
+  {stderr}"), success prints "post-consolidation test passed" unless quiet.
 
-from consolidate import Config, Pinliner
+EDGE CASES & ERROR HANDLING
+- Missing libcst aborts at import time with the pip hint; missing config file raises
+  FileNotFoundError; unknown config keys raise ValueError; invalid format/compression or
+  a missing source make main() exit 2 after printing "error: ..." lines.
+- Unparseable modules: a SyntaxError during scanning leaves the module with empty
+  dependency info (it is still embedded); a libcst parse failure keeps the original
+  source with a warning; bytecode compile failures fall back to source.
+- Namespace packages (directories without __init__.py): only the root level contributes a
+  namespace entry; nested directories without __init__.py are skipped entirely.
+- Circular imports are legal: topological ordering breaks cycles by emitting a module on
+  re-entry.
+- Empty packages, duplicate module names, and required imports that do not exist produce
+  warnings ("required import {name!r} not found in package") rather than failures.
+- The config keys pad_lines, bytecode_target, strip_comments and deterministic are
+  accepted (CLI + Config + config file) but do not change the current emit pipeline.
+- follow_imports only emits a warning ("follow_imports: third-party inlining is limited
+  to local dirs") - third-party packages are not inlined.
+- --watch never exits on its own (0.5 s poll); Ctrl-C terminates it.
+- Resources are extracted to a fresh temp directory per import; PINLINER_RESOURCE_DIR is
+  set with setdefault so an externally provided value wins.
 
-Pinliner(Config(source="src/jsbeautifier")).run()
-
-"""
+NON-FUNCTIONAL
+- Deterministic output: module payloads are emitted in sorted module order, the manifest
+  is serialized with sort_keys=True and compact separators; the state hash (sha256 of
+  sorted name+source pairs) drives watch-mode rebuild decisions.
+- Generated code must remain importable and reloadable; every transformed module is
+  compile()-checked before embedding; the runtime tolerates missing metadata attributes
+  and never overrides attributes the package itself defined.
+- All diagnostics go to stderr (report, warnings, "rebuilt ...", "wrote ... ({n} bytes)",
+  test results); only the artifacts are written to disk.
+- No execution of the analyzed package's code during the build itself (only compile()
+  checks and the optional --test-after subprocess, which imports the OUTPUT file).
+- Performance: mtime-keyed transform cache per run; single os.walk discovery pass;
+  proportional line maps computed from ASTs, not token streams."""
 
 from __future__ import annotations
 import argparse

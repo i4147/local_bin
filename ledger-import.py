@@ -1,13 +1,191 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Import bank CSVs into Beancount and inspect transactions across
-exports.
+r"""PROMPT: ledger-import.py - import bank CSVs into Beancount journals.
 
-Optional dependency for journal loading and validation: python -m pip
-install beancount
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI named ledger-import (prog='ledger-import', no
+  parser description; shebang '#!/data/data/com.termux/files/usr/bin/env python', 'from
+  __future__ import annotations') with four subcommands: scan (identify CSV layouts), import
+  (bank CSVs -> Beancount journal), reconcile (duplicates and transfer candidates) and learn
+  (derive reviewable categorization rules from a journal).
+- Beancount is an optional dependency ('pip install beancount'): journal loading falls back
+  to a minimal built-in parser; validation degrades to a stderr note; learn requires it.
+- Stdlib: argparse, collections.defaultdict, contextlib, csv, dataclasses, datetime (date,
+  datetime), decimal (Decimal, InvalidOperation), difflib.SequenceMatcher, fnmatch.translate,
+  json, os, pathlib.Path, re, sys, typing (TYPE_CHECKING, Any, Iterable); collections.abc
+  Iterator only under TYPE_CHECKING; tomllib imported lazily in load_rules.
 
-"""
+CLI SURFACE (build_parser(); subparsers dest='command', required=True)
+- scan: paths nargs='*' default ['.']; dispatches to scan(paths).
+- import: files nargs='*' default ['.']; -a/--account required; -o/--out required; -r/--rules
+  (TOML rules path); -c/--currency default 'CAD'; -f/--format choices ('beancount',) default
+  'beancount'.
+- reconcile: -j/--journal required; -s/--since (ISO date); -F/--format choices ('table',
+  'json') default 'table'; -w/--window type=int default 2.
+- learn: -J/--journal required; -R/--from (dest='from_path') required; -O/--out default
+  'learned-rules.toml'.
+- main() -> int: parse and run args.func(args); OSError, ValueError and csv.Error are caught,
+  printed as 'ledger-import: error: {exc}' to stderr, exit 2. __main__ guard:
+  raise SystemExit(main()).
+
+CSV LAYER
+- ALIASES maps logical columns to accepted header names (heuristics, not bank-specific):
+  date: date, transaction date, posted date, posting date, trans date, value date;
+  description: description, details, memo, narrative, transaction, payee, merchant;
+  amount: amount, transaction amount, net amount; debit: debit, withdrawal, money out,
+  debits; credit: credit, deposit, money in, credits; currency: currency, ccy,
+  currency code.
+- DATE_FORMATS: '%Y-%m-%d', '%m/%d/%Y', '%d/%m/%Y', '%m/%d/%y', '%d/%m/%y', '%Y/%m/%d',
+  '%d-%b-%Y', '%b %d, %Y'.
+- normalize(value): collapse whitespace runs to single spaces, strip, lowercase.
+- header_key(value): lowercase, replace every non-alphanumeric run with one space, strip.
+- parse_date(value, formats=DATE_FORMATS) -> date: try strptime with each format, then
+  datetime.fromisoformat; failure raises ValueError('unrecognized date: {value!r}').
+- parse_money(value) -> Decimal: empty, '-', em dash chr(0x2014) or en dash chr(0x2013) give
+  0; parenthesised values are negative; strip '(', ')' and commas and NBSP chr(0xa0); a
+  trailing '-' also means negative; delete every character except digits, '.', '+', '-';
+  empty or sign-only gives 0; Decimal parse failure raises ValueError('invalid amount:
+  {value!r}'); negative inputs yield -abs(result).
+- read_csv(path) -> (headers, rows, delimiter): read with encoding 'utf-8-sig' and
+  errors='replace'; sniff the delimiter from the first 8192 chars among , ; tab | (fall back
+  to ','); csv.DictReader over text.splitlines(); missing header raises ValueError('{path}:
+  no CSV header found'); header names and cell keys/values are stripped, None keys dropped.
+- find_column(headers, aliases): exact header_key match first, then headers whose key starts
+  with an alias key plus a space (e.g. 'Transaction Date (local)').
+- infer_date_format(rows, column): first (row, format) pair that strptime-parses wins;
+  default '%Y-%m-%d'.
+
+FINGERPRINTING (fingerprint(path) -> tuple[Fingerprint, list[dict[str, str]]])
+- @dataclass(frozen=True) Fingerprint: name, date_column, description_column, amount_column,
+  debit_column, credit_column, currency_column, date_format, delimiter, headers
+  (tuple[str, ...]), confidence: float.
+- Identify the six logical columns via ALIASES. date and description are mandatory
+  (ValueError '{path}: could not identify date and description columns; headers were
+  {headers!r}'); amount or debit/credit is mandatory (ValueError '{path}: no amount or
+  debit/credit column identified').
+- confidence starts 0.5; +0.2 with an amount column else +0.15; +0.1 with debit or credit;
+  +0.1 with currency; +0.1 when at least one row date parses; capped at 0.99. name is always
+  'Generic CSV'; date_format from infer_date_format.
+
+RULES
+- load_rules(path: Path | None) -> list[tuple[re.Pattern[str], str]]: None gives []; TOML
+  file with a 'rules' array of tables, each needing 'pattern' and 'account' (ValueError
+  'each [[rules]] entry needs pattern and account'); patterns compiled with re.IGNORECASE.
+- categorize(description, rules) -> str | None: first rule whose pattern searches true.
+
+IMPORT PIPELINE (import_files(args) -> int)
+- Expand args.files: directories yield sorted recursive '*.csv' scans, files pass through.
+- Per file: fingerprint, print '{path}: {name}; confidence={confidence:.0%}; date=
+  {date_column!r} ({date_format}); amount={amount_column or 'debit/credit'}', then
+  parse_rows.
+- parse_rows(path, fp, rows, account, default_currency) -> list[Transaction]: row numbers
+  start at 2 (header is line 1); rows whose date fails to parse (footer summaries, blanks)
+  or whose description is empty are skipped; amount comes from the amount column, else
+  -abs(debit) + abs(credit) (debit is always money out, credit money in); currency is the
+  row value uppercased or default_currency.upper(); source_file is str(path.resolve()).
+- @dataclass(frozen=True) Transaction: date: date; account: str; amount: Decimal; currency:
+  str; description: str; source_file: str = ''; source_line: int = 0.
+- transaction_key(tx) -> (date, account, amount, currency, normalize(description)); used to
+  deduplicate within the supplied files (first wins).
+- Output handling: if --out exists, load its transactions; when every imported transaction is
+  already present print 'No new transactions; {out} already contains these imports.' and
+  return 0; otherwise raise FileExistsError('{out} already exists and has new transactions
+  to add. Choose a new --out path; this tool will not overwrite it.') (caught by main ->
+  exit 2). No dated transactions at all: print 'No dated transactions found.', return 0.
+- Journal content: first line '; Generated by ledger-import. Review uncertain (!) entries.'
+  then one block per transaction via render_transaction; written UTF-8 after mkdir -p;
+  then validate_beancount(out); print 'Wrote {n} transactions to {out}' and 'Add this to
+  your main journal: include "{resolved out}"'. Return 0.
+- render_transaction(tx, rules) -> str: category = categorize or 'Expenses:Uncategorized';
+  flag '!' when uncategorized else '*'; description escapes backslash then double quote;
+  amount_text formats Decimal.normalize() with 'f'; block lines (in order):
+  '{date.isoformat()} {flag} "{escaped}"', '  source_file: {json-quoted source_file}',
+  '  source_line: {source_line}', '  date_basis: "CSV transaction date (inferred)"',
+  '  {account}  {amount} {currency}', '  {category}  {counterpart} {currency}'
+  (counterpart = -amount), plus a trailing blank line. json quoting is json.dumps with
+  ensure_ascii=False (helpers quote() and escape_beancount_string()).
+
+JOURNAL READING (journal_transactions(path) -> list[Transaction])
+- Preferred path: beancount.loader.load_file; load errors raise ValueError('{path}:
+  Beancount reported errors: {first 5 joined by "; "}'); each Beancount Transaction entry
+  contributes one Transaction per posting whose account starts with 'Assets:' or
+  'Liabilities:' and has units: amount Decimal(str(number)), currency units.currency,
+  description narration or payee or '', source_file/source_line from entry meta
+  (source_line int(... or 0)).
+- Fallback (beancount not installed) minimal parser over UTF-8 lines: a header line matching
+  ISO-date, then ' * ' or ' ! ', then a quoted narration sets the current date/description
+  and resets source meta; 'source_file:' lines parse the remainder after the first colon as
+  JSON (errors suppressed); 'source_line:' lines parse an int (errors suppressed); indented
+  postings matching (Assets:|Liabilities:) account, signed decimal amount and uppercase
+  currency produce Transactions.
+
+SCAN COMMAND (scan(paths) -> int)
+- Per path: directories expand to sorted recursive '*.csv' files, else the path itself.
+  Print '{candidate}: {name}, confidence={confidence:.0%}, columns={len(headers)},
+  delimiter={delimiter!r}, date={date_column!r}, amount={amount_column or (debit_column,
+  credit_column)!r}'; OSError/ValueError per candidate prints '{candidate}: unidentified
+  ({exc})'. Return 0.
+
+RECONCILE COMMAND (reconcile(args) -> int)
+- Load journal transactions; keep those with date >= --since (ISO date, default date.min).
+- Duplicates: sort by (date, source_file, source_line); any transaction_key seen before is
+  reported as (first, duplicate).
+- Transfer candidates: greedy scan in order; skip already-used and zero amounts; find the
+  best later transaction on a different account with the same currency, exactly opposite
+  amount and date distance <= --window days; score = SequenceMatcher ratio of the normalized
+  descriptions minus 0.01 per day of distance; the best pair is consumed (used set).
+- Unmatched payment candidates: unused transactions whose normalized description contains
+  one of 'payment', 'autopay', 'auto pay', 'card payment', 'payment received',
+  'credit card payment'.
+- --format json prints json.dumps(result, indent=2, ensure_ascii=False) with keys
+  'transfers' (amount, currency, left/right {date, account, description}), 'duplicates'
+  (date, account, amount, currency, description, first_source, duplicate_source,
+  first_line, duplicate_line) and 'unmatched_payment_candidates' (date, account, amount,
+  currency, description); amounts use amount_text.
+- Table format: 'TRANSFERS ({n}) candidate matches, amount/date +/-{window}d' with per pair
+  '  {amount} {currency}  {a.date} {a.account} "{a.description}"  {chr(0x2194)}  {b.date}
+  {b.account} "{b.description}"'; 'DUPLICATES ({n})' with '  {date} {account} {amount}
+  {currency} "{description}" {chr(0x2014)} {first.source_file}:{first.source_line} and
+  {dup.source_file}:{dup.source_line}'; 'UNMATCHED PAYMENT CANDIDATES ({n})' with '  {date}
+  {account} {amount} {currency} "{description}"'. Return 0.
+
+LEARN COMMAND (learn(args) -> int)
+- Requires beancount; when it is missing print 'Learning requires Beancount: pip install
+  beancount' to stderr and return 2. Journal load errors raise ValueError('Beancount journal
+  has errors; cannot learn safely').
+- Source set: --from is a directory (sorted recursive '*.csv') or a single file, resolved.
+  Learn from journal entries NOT originating from those files: for every such entry with at
+  least one Assets:/Liabilities: posting, at least one Expenses:/Income: posting and a
+  narration, record (first Expenses:/Income: account, narration).
+- No learned pairs: print 'No categorized journal transactions found to learn from.' to
+  stderr, return 1.
+- Write --out (default 'learned-rules.toml'): comment '# Review these exact-match rules
+  before using them.', blank line, then per account (sorted) and narration (sorted) a
+  '[[rules]]' table with 'pattern' = JSON-quoted '^' + re.escape(narration) + '$' and
+  'account' = JSON-quoted account, separated by blank lines (joined with '\n'). Print
+  'Wrote {output}'. Return 0.
+
+VALIDATION (validate_beancount(path) -> None)
+- With beancount installed: loader.load_file; any load error raises ValueError('Beancount
+  validation failed:' plus the first 10 error strings joined by newlines).
+- Without beancount: print 'Note: install beancount to validate output: pip install
+  beancount' to stderr and return (non-fatal).
+
+EDGE CASES & ERROR HANDLING
+- CSV sniffing falls back to ','; BOM-stripped, malformed bytes replaced; footer rows and
+  blank descriptions skipped during import.
+- Existing output journals are never overwritten; a fully idempotent re-run is a no-op
+  (exit 0), otherwise exit 2 with the FileExistsError message.
+- Per-candidate failures in scan never abort the run; import/reconcile/learn errors surface
+  through main as 'ledger-import: error: {exc}' with exit 2.
+
+NON-FUNCTIONAL
+- Decimal arithmetic throughout (no float money); deterministic output (sorted rules,
+  stable ordering); whole CSVs in memory (fine for bank exports).
+- _scandir_glob(root, pattern, *, recursive=False): os.scandir-backed drop-in for
+  Path.glob/rglob used for '*.csv' discovery: fnmatch.translate per component, dotfiles
+  matched, '**' whole-component only, symlinked directories not descended, absolute
+  patterns raise NotImplementedError, empty non-recursive patterns raise ValueError."""
 
 from __future__ import annotations
 import argparse

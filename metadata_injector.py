@@ -1,4 +1,125 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: metadata_injector.py, a CLI that injects personal
+metadata (from a JSON info file) into Python packaging files (pyproject.toml, setup.py,
+setup.cfg).
+
+PURPOSE & SCOPE
+- Single-file Termux/Linux CLI (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env). It scans directories for the three
+  packaging files, rewrites author/email/url/repository string assignments with values
+  from the info file, structurally injects missing authors and [project.urls] blocks
+  into pyproject.toml, and reports (or writes, or diffs) the changes.
+- Personal data source: a JSON file at Path.home() / ".myinfo" with keys such as
+  "name", "email", "github_username". Unreadable or invalid JSON terminates the
+  process with exit code 1.
+- Stdlib only; no third-party imports.
+
+SHARED GLOB HELPER
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/Path.rglob() that walks the tree with os.scandir
+  (entries classified from directory data, no extra stat() calls); pathlib pattern
+  semantics: *, ?, [...] and whole-component ** wildcards; dotfiles are matched; **
+  never descends into symlinked directories; recursive=True prepends a ** component
+  (rglob behavior); raises NotImplementedError if the pattern starts with "/", ValueError
+  for an empty non-recursive pattern or for ** embedded in a larger component; ".." parts
+  are traversed literally, never pattern-matched; yields nothing when root is not a
+  directory; de-duplicates (keeping first occurrence) when two ** components occur.
+
+PUBLIC INTERFACE
+- Constants: COLOR_RED = "\033[31m"; COLOR_GREEN = "\033[32m"; COLOR_RESET =
+  "\033[0m".
+- class MetadataInjector:
+  - __init__(self, info_path: Path): load the info dict (see _load_info) and set
+    self.mappings = {"name": ["author"], "email": ["email"], "github_username":
+    ["url", "repository"]} -- info-file key -> list of packaging-file keys it may
+    replace.
+  - _load_info(self, path: Path) -> dict: json.loads(path.read_text(encoding="utf-8"));
+    on FileNotFoundError or json.JSONDecodeError print f"Error loading info file: {e}"
+    and sys.exit(1).
+  - _generate_replacement(self, line: str, in_author_block: bool) -> str: match the
+    regex r'^(\s*([\w\d_]+)\s*=\s*["\'])(.*)(["\']\s*)$' (groups: prefix with leading
+    whitespace/key/=/opening quote, key, old value, closing quote with trailing
+    whitespace); non-matching lines return unchanged; for each (info_key,
+    possible_keys) in self.mappings, when the file key is listed: skip the mapping only
+    when the key is literally "name" and not in_author_block (with the built-in
+    mappings this guard never fires, so "author" lines are replaced regardless of
+    block context -- keep the guard as written); new value is self.info.get(info_key,
+    old_val); when info_key is "github_username" and "github.com" is not in the new
+    value, prefix it as f"https://github.com/{new_val}"; return
+    f"{prefix}{new_val}{suffix}"; fall through to the unchanged line when no mapping
+    matches.
+  - _inject_pyproject_structure(self, content: str) -> str: defaults from info:
+    github_username -> "user", name -> "Unknown", email -> "unknown@example.com".
+    Build authors_line as: authors = [{ name = "<name>", email = "<email>" }] plus a
+    newline; build urls_block as the four lines "[project.urls]", 'Homepage =
+    "https://github.com/<user>"', 'Repository = "https://github.com/<user>"',
+    'Documentation = "https://github.com/<user>"', 'Issues =
+    "https://github.com/<user>/issues"' (each newline-terminated). Working on
+    splitlines(keepends=True): when "authors =" is absent from the content, insert
+    authors_line immediately after the line whose stripped value equals "[project]" (or
+    prepend "[project]\n" plus authors_line at index 0 when no [project] header
+    exists); when "[project.urls]" is absent, insert "\n" + urls_block before the
+    first line whose stripped value starts with "[tool." (or append at the end when
+    none exists). Return "".join(lines).strip() + "\n" -- note this normalizes the
+    whole file's trailing whitespace to a single final newline even when nothing was
+    injected.
+  - process_files(self, dry_run: bool, diff: bool, write: bool, roots=None) -> int:
+    target file names {"pyproject.toml", "setup.py", "setup.cfg"}; root directories
+    are [Path(r) for r in (roots or [Path()])]; enumerate every path from
+    _scandir_glob(root, "*", recursive=True) and keep paths whose .name is a target.
+    Read each file as utf-8 (un guarded -- an OSError propagates). Phase 1 (value
+    rewrite): iterate lines keeping an in_author_block flag that turns True on a line
+    containing "authors =" or "[project.authors]", turns False on any other line whose
+    stripped value starts with "[" (except "[project.authors]"), and turns False after
+    a line that both contains "authors =" and "]"; each line is passed through
+    _generate_replacement with the flag. Phase 2: for pyproject.toml only, run
+    _inject_pyproject_structure on the joined content. When the content changed:
+    count it, print the diff under the diff flag, and write the file with
+    write_text(encoding="utf-8") only when write is true and dry_run is false. Return
+    the number of changed files.
+  - _print_diff(self, path: Path, old: str, new: str) -> None: print
+    f"\n--- {path} ---" then difflib.unified_diff(old.splitlines(keepends=True),
+    new.splitlines(keepends=True), fromfile="original", tofile="updated") line by
+    line, coloring lines starting with "-" red and lines starting with "+" green
+    (COLOR_RED/COLOR_GREEN with COLOR_RESET), printing with end="" so the diff's own
+    newlines are kept.
+- main(): argparse(description="Inject personal metadata into Python packaging
+  files.", epilog="Example: python inject.py -w -d") with a mutually exclusive group
+  holding -w/--write (store_true, help "Update files in-place") and -n/--dry-run
+  (store_true, help "Preview changes"); plus -d/--diff (store_true, help "Show colored
+  differences"), -c/--check (store_true, help "Exit non-zero if changes needed"), and
+  positional paths (nargs="*", default=["."], help "director(ies) to scan (default:
+  current directory, recursive)"). Instantiate MetadataInjector(Path.home() / ".myinfo")
+  and run process_files(args.dry_run, args.diff, args.write, roots=args.paths); when
+  --check and changes > 0 print f"Check failed: {changes} files need updates." and
+  sys.exit(1); when neither --dry-run nor --check print f"Processed. {changes} files
+  updated.".
+
+ENTRY POINT
+- Guard runs main() directly (no SystemExit wrapper; normal exit code 0).
+
+DATA FLOW
+- ~/.myinfo JSON -> {name, email, github_username} -> packaging file key
+  rewrites (author/email/url/repository) -> structural pyproject injection ->
+  optional in-place write / colored diff / check report.
+
+EDGE CASES & ERROR HANDLING
+- A missing or malformed info file exits 1 before any file is touched.
+- Only the three exact file names are considered, anywhere under the scanned roots;
+  other files are ignored; directories are walked recursively and symlinks are not
+  followed for ** descent.
+- --diff and -w can combine (diff printed, then written); --dry-run suppresses writes
+  even when -w is set via the API (the CLI makes them mutually exclusive anyway);
+  --check with -w is allowed and both writes and exits 1 when changes occurred.
+- pyproject.toml files get trailing-whitespace normalization on every run, so a file
+  with trailing blank lines counts as changed even without metadata edits.
+- The github URL value is only prefixed when it does not already contain
+  "github.com".
+
+NON-FUNCTIONAL
+- Deterministic, sequential processing in scan order; plain write_text (not atomic);
+  colored diff via ANSI escapes; no logging framework -- plain prints to stdout."""
+
 from __future__ import annotations
 import argparse
 from difflib import unified_diff

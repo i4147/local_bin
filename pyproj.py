@@ -1,10 +1,282 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Scaffold a new Python project or rename an existing one.
-Dry-run by default; use --apply / -g for side effects.
+r"""PROMPT: pyproj.py, a Python project scaffold/rename CLI with GitHub push.
 
-"""
+PURPOSE & SCOPE
+- Implement 'scaffold': create a new Python project directory populated with pyproject.toml and
+  supporting files (src package or single module, CLI stub, tests, license, pre-commit, CI, docs,
+  Docker, repo templates), or rename an existing project (--rename).
+- Scaffolding is a dry run by default; --dry-run prints what would be created; real writes happen
+  unless --dry-run; git/GitHub side effects only with -g/--git.
+
+CLI SURFACE (exact argparse; parser description exactly: "Scaffold a new Python project or rename
+an existing one. Dry-run by default; use --apply / -g for side effects.")
+- positional 'pkgname', nargs='?', default None, help "Package name (or old name for --rename)".
+- '-V/--scaffold-version': action='version', version "scaffold 2.0.0".
+- '-r/--rename NEW' (metavar NEW, default None): "Rename the current (or given) project to NEW".
+- '-s/--single-file', '-c/--cython', '-C/--cython-package', '-l/--cli', '-n/--no-cli',
+  '-t/--tests', '-N/--no-tests', '-p/--pre-commit', '-o/--no-pre-commit', '-g/--git',
+  '-O/--docker', '-y/--py-typed', '-x/--executable', '-m/--module-vars',
+  '-Y/--cython-annotate', '-U/--cython-pure-python', '-M/--repo-templates',
+  '--ssh-remote', '-B/--no-scrub', '--public', '--no-dotenv', '--check-auth', '--dry-run',
+  '-F/--force', '--check-pypi', '-Q/--require-git-clean', '-q/--quiet', '-v/--verbose',
+  '-j/--json' (dest json_output), '--no-color', '--tree', '-X/--next-steps', '--interactive',
+  '--save-config': all store_true, default False.
+- Value options (all default None): '-a/--author', '-e/--email', '-d/--description',
+  '-E/--version', '-P/--python', '-u/--url', '-k/--keywords' (help "Comma-separated"),
+  '-R/--readme-format' (choices md|rst), '-b/--build-backend' (dest backend),
+  '-A/--layout', '-i/--cli-framework', '-T/--tests-framework', '-D/--docs', '-I/--ci',
+  '--cython-directives', '-H/--cython-include-dirs', '-G/--git-message', '--initial-tag',
+  '-S/--git-user-name', '--git-user-email', '--github-description', '--github-topics',
+  '--github-org', '-f/--env-file', '-K/--token-env', '--config', '--profile'.
+- Choices constants: backends setuptools|hatchling|flit|poetry-core|pdm-backend; CI github|gitlab|
+  none; docs mkdocs|sphinx|none; CLI typer|argparse|click|none; tests pytest|unittest; layouts
+  package|single|cython; licenses MIT|Apache-2.0|BSD-3-Clause|GPL-3.0-only|proprietary.
+- '-t/--tests', '-p/--pre-commit', '-v/--verbose', '--no-color', '--tree' and '-X/--next-steps'
+  are parsed but never consulted by the build/flow logic (preserve: with_tests = not no_tests,
+  pre_commit = not no_pre_commit).
+
+CONFIG & ENVIRONMENT
+- On import, reconfigure loguru: remove the default handler, add a sys.stderr sink with level
+  from env LOGURU_LEVEL (default "INFO") and format
+  "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>".
+  No log calls are made afterwards.
+- ENV_PATH = Path.home()/".env"; DEFAULT_CONFIG_PATH =
+  $XDG_CONFIG_HOME (fallback ~/.config) / "scaffold" / "config.toml".
+- main() imports load_dotenv (python-dotenv); unless --no-dotenv it calls
+  load_dotenv(dotenv_path=args.env_file or ENV_PATH, override=False); with --no-dotenv it pops
+  env key SCAFFOLD_NO_DOTENV instead (no-op semantics preserved).
+- load_config_file(path, profile): tomllib; missing file -> {}; with profile return
+  dict(data["profile"][profile]) (empty when absent); else all top-level non-dict entries.
+- apply_config(args, config): for every key in CONFIG_KEYS, if args lacks the attribute or it is
+  None, set it to config.get(key, default).
+- save_config(args, path, profile): mkdir parents; if profile emit header "[profile.{profile}]";
+  write "key = value" for each CONFIG_KEYS key whose getattr is not None and not an empty
+  list/string; serialize via _toml_value (bool -> true/false, int -> str, list -> [a, b],
+  other -> double-quoted with backslash and quote escaping); atomic_write with trailing newline;
+  print "Wrote config to {path}".
+- CONFIG_KEYS maps ~40 keys to defaults: author/email/description/license/url/git_message/
+  git_user_name/git_user_email/initial_tag/github_description/github_org/token_env ("GITHUB_TOKEN")/
+  env_file (str(ENV_PATH)) = ""; version "0.1.0"; python ">=3.12"; keywords/cython_directives/
+  cython_include_dirs/github_topics = []; readme_format "md"; backend "setuptools";
+  cli_framework "typer"; tests_framework "pytest"; docs "none"; ci "github"; pre_commit True;
+  tests True; docker/py_typed/executable/module_vars/cython_annotate/cython_pure_python/
+  cython_package/repo_templates/ssh_remote/no_scrub/public/no_dotenv/force/check_pypi/
+  require_git_clean False.
+
+FUNCTIONAL REQUIREMENTS - SCAFFOLD FLOW (main)
+1. parse args; dotenv; load+apply config; if --interactive (and not --rename/--check-auth)
+   prompt_missing() interactively fills author/email/description/license/backend; --save-config
+   saves; --check-auth prints "Authenticated as GitHub user: {login}" and returns 0.
+2. --rename delegates to do_rename(args) and returns its code.
+3. pkgname required: else "Error: pkgname is required (or use --rename)" on stderr, return 1.
+4. validate_name(pkgname) (identifier, not reserved when strict); --require-git-clean ->
+   check_git_clean(cwd); --check-pypi warns "Warning: PyPI name {name!r} is already taken"
+   (stderr) when the name is taken.
+5. build ProjectConfig; hard errors (SystemExit): cython layout requires backend setuptools
+   ("Error: cython layouts require --build-backend setuptools"); unknown backend; --initial-tag
+   without -g ("Error: --initial-tag requires -g/--git").
+6. Unless quiet: "Scaffolding {layout} layout for {name!r}"; run scaffold_project(force, dry_run,
+   quiet); dry-run prints "[dry-run] Would create project at {root}" and "[dry-run]   + {rel}"
+   per rendered file, then (with --json) dumps the result dict as JSON (indent=2) and returns 0.
+7. Unless quiet: "Project root: {root}", "  created: {N} file(s)", "    + {rel}" per created file,
+   "  skipped (already exist): {N} file(s)" when any skipped.
+8. If do_git: get_github_token(cfg.token_env) (SystemExit
+   "{env} not found. Add it to {ENV_PATH} or export it, e.g.\n    {env}=ghp_xxx" when unset);
+   owner = github_org or authenticated user; get_or_create_github_repo(private=not public,
+   description=github_description or description, org=github_org) - prints
+   "Repo {owner}/{name} not found, creating ..." on 404; set_github_topics when topics given;
+   remote_url = "https://{user}:{token}@github.com/{owner}/{name}.git"; git_init_and_push();
+   scrub_remote_token() (always runs; cfg.no_scrub is stored but not consulted); github_url =
+   repo["html_url"].
+9. --json prints json.dumps(result, indent=2); elif not quiet print_next_steps(cfg, root,
+   did_git, github_url) printing: blank line, "Next steps:", "  cd {root.name}",
+   "  python -m venv .venv && source .venv/bin/activate", '  pip install -e ".[dev]"',
+   "  pre-commit install" (pre_commit), "  pytest" (with_tests),
+   "  git init -b main && git add . && git commit -m {git_message!r}" (no git) or
+   "  open {github_url}". Return 0.
+
+FUNCTIONAL REQUIREMENTS - RENDERED FILE SET (render_files(cfg) -> dict[Path, str], relative)
+- Always: .gitignore (standard Python ignores: __pycache__/, *.py[codz], *$py.class, *.so,
+  build/, dist/, eggs/, .eggs/, *.egg-info/, *.egg, MANIFEST, htmlcov/, .tox/, .nox/, .coverage,
+  .coverage.*, coverage.xml, .hypothesis/, .pytest_cache/, .env, .envrc, .venv, uv.lock,
+  .ruff_cache/, .mypy_cache/, .dmypy.json, dmypy.json, .pyre/, .pytype/, site/),
+  README.{readme_format} (md: "# {name}\n\n{description}\n"; rst: title + '=' underline),
+  pyproject.toml. backend setuptools adds setup.py (shim "from setuptools import setup\n\n
+  setup()\n" for non-cython; full cythonize script otherwise) and setup.cfg.
+- pyproject.toml template: [build-system] requires/backend per backend (setuptools ->
+  ["setuptools"]/"setuptools.build_meta", hatchling -> ["hatchling"]/"hatchling.build",
+  flit -> ["flit_core>=3.2,<4"]/"flit_core.buildapi", poetry-core -> ["poetry-core"]/
+  "poetry.core.masonry.api", pdm-backend -> ["pdm-backend"]/"pdm.backend"); [project] with name,
+  version, description (if set), readme = "README.{fmt}", requires-python = cfg.python,
+  license = {{text = "{license}"}} (if set), authors (name/email/both, if any), keywords (one
+  line); [project.urls] Homepage (if url); [project.scripts] {name} = "{name}.cli:main"
+  (package layout) or "{name}:main" (other layouts) when with_cli; [project.optional-dependencies]
+  dev = ["ruff", "mypy", "pytest"]; hatchling+package adds [tool.hatch.build.targets.wheel]
+  packages = ["src/{name}"]; flit+package adds [tool.flit.module] name = "{name}";
+  [tool.ruff] line-length = 120 plus target-version = "pyXY" from parse_py_version(cfg.python);
+  [tool.mypy] strict = true, warn_unused_ignores/warn_redundant_casts/warn_unreachable = true,
+  files = ["src"] (package) or ["{name}.py"]; [tool.pytest.ini_options] testpaths = ["tests"],
+  addopts = "-ra -q". Blank line between sections; single trailing newline.
+- layout "package": src/{name}/__init__.py ('__version__ = "{version}"'), src/{name}/cli.py when
+  with_cli (typer: typer.Typer app + rich Console + @app.command() main printing
+  "Hello from {name}" + 'if __name__ == "__main__": app()'; argparse: ArgumentParser(prog=name)
+  + print; click: @click.command() + click.echo), src/{name}/py.typed (empty) when py_typed.
+- layout "single": {name}.py - optional "#!/usr/bin/env python3" (executable), module docstring
+  "{name} -- a single-file Python module.", __version__, then main() per cli_framework (argparse
+  plain print; click/cython import their library; typer builds an app) or a bare main() when only
+  module_vars, closed by 'if __name__ == "__main__": raise SystemExit(main())'.
+- layout "cython": extension ".py" when cython_pure_python else ".pyx"; module content starts
+  with "# cython: language_level=3", docstring "{name} -- a Cython extension module.",
+  __version__ and a main() printing "Hello from {name}". cython_package puts __init__{ext} (and
+  cli{ext} when with_cli) under src/{name}/ plus optional py.typed; otherwise a top-level
+  {name}{ext}. setup.py (setuptools backend) becomes a cythonize script: extensions list with
+  Extension entries for the module (and .cli when packaged+with_cli), include_dirs from
+  cython_include_dirs, compiler_directives = {"language_level": "3", **cython_directives},
+  annotate = cython_annotate.
+- with_tests: tests/__init__.py (empty) and tests/test_{name}.py - imports {name}.cli (package +
+  with_cli), else {name}; has_main = with_cli or module_vars for non-package layouts; pytest
+  variant "from X import main" + test_main calling raise SystemExit(main()) or "import X" +
+  test_import asserting not None; unittest variant wraps the same in a TestCase class.
+- license: LICENSE - MIT or BSD-3-Clause canonical texts formatted with year = current year and
+  author (or "The Authors"); any other license value yields a stub
+  "Copyright (c) {year} {author}\n\n{license} License\n\n[Please add the license text here]\n".
+- pre_commit: .pre-commit-config.yaml with ruff-pre-commit (rev v0.6.9; hooks ruff, ruff-format)
+  and pre-commit-hooks (rev v4.6.0; trailing-whitespace, end-of-file-fixer, check-yaml,
+  check-toml, check-added-large-files).
+- ci github: .github/workflows/ci.yml (name CI; on [push, pull_request]; ubuntu-latest matrix
+  python-version ["3.11", "3.12", "3.13"]; checkout@v4, setup-python@v5,
+  'pip install -e ".[dev]"', ruff check ., mypy ., pytest); ci gitlab: .gitlab-ci.yml (test job,
+  image python:3.12, same script).
+- docker: Dockerfile (FROM python:3.12-slim; WORKDIR /app; COPY . .;
+  RUN pip install --no-cache-dir -e .; CMD ["{name}"]) and .dockerignore.
+- docs mkdocs: mkdocs.yml (site_name, nav Home: index.md, theme material) + docs/index.md
+  ("# {name}\n\n{description}\n"); docs sphinx: docs/conf.py (project, release, empty
+  extensions/templates_path/exclude_patterns, html_theme "alabaster") + docs/index.rst
+  (capitalized title + '=' underline + description).
+- repo_templates: .github/ISSUE_TEMPLATE/bug_report.md and feature_request.md (TOML-ish
+  front-matter name/about + section prompts), .github/PULL_REQUEST_TEMPLATE.md
+  (Summary/Testing/Checklist with unchecked boxes), CONTRIBUTING.md ("# Contributing to {name}"
+  + "PRs welcome!"), CODE_OF_CONDUCT.md, SECURITY.md.
+
+FUNCTIONAL REQUIREMENTS - SCAFFOLD WRITE (scaffold_project)
+- root = Path.cwd()/cfg.name; render all files; dry-run path returns
+  {"root": str(root), "created": [], "skipped": [], "github_url": None} after printing.
+- mkdir root; per file mkdir parents; existing files are skipped unless force (recorded in
+  "skipped"); new files written with dh.atomic_write(path, content, encoding="utf-8") (atomic
+  temp-file + replace write that creates parent dirs); when cfg.executable and the file is the
+  top-level {name}.py module, chmod it +x (mode | 0o111). Returns dict with root, created
+  (paths relative to root), skipped, github_url None.
+
+FUNCTIONAL REQUIREMENTS - RENAME FLOW (do_rename)
+- root = cwd/pkgname (must exist, else stderr "Error: {root} does not exist", return 1) or cwd;
+  require pyproject.toml ("Error: {pyproject} not found", 1); old name = [project].name
+  ("Error: could not determine project name from {pyproject}", 1); validate_name(new).
+- Unchanged name: "Project is already named {new!r}; nothing to do." return 0.
+- --dry-run prints "[dry-run] Would rename {old!r} -> {new!r} in {root}", one
+  "[dry-run]   mv {rel} -> {new_rel}" per path containing an {old} component, and for a root
+  named {old} "[dry-run]   mv {root} -> {root.parent/new}"; return 0.
+- Apply: rename_tree(root, old, new) renames (recursively, skipping SKIP_DIRS dirs) every entry
+  whose name equals old or old+suffix; a busy target raises SystemExit
+  "Error: cannot rename {entry} -> {target}: target exists". replace_content(root, old, new)
+  rewrites whole-word occurrences (regex \b{old}\b, re-escaped) in files with suffix in TEXT_EXTS
+  or named Dockerfile, skipping any path containing a SKIP_DIRS component and undecodable files,
+  via atomic_write; returns the modified paths. If the root dir itself is named old, rename it to
+  ../new (existing target -> stderr "Error: {new_root} already exists", return 1). Print
+  "Renamed project {old!r} -> {new!r} in {root}" and "  modified {N} file(s)"; return 0.
+
+PUBLIC INTERFACE (top-level API)
+- ProjectConfig: dataclass holding all 40 scaffold options, fields (defaults): name: str;
+  version "0.1.0"; author/email/description ""; python ">=3.12"; license/url "";
+  keywords []; readme_format "md"; backend "setuptools"; layout "package"; with_cli True;
+  cli_framework "typer"; with_tests True; tests_framework "pytest"; docs "none"; ci "github";
+  pre_commit True; docker/py_typed/executable/module_vars/cython_annotate False;
+  cython_directives {}; cython_include_dirs []; cython_pure_python/cython_package False;
+  repo_templates False; git_message "Initial commit"; initial_tag/git_user_name/git_user_email "";
+  ssh_remote/no_scrub/github_public False; github_description ""; github_topics [];
+  github_org ""; token_env "GITHUB_TOKEN"; do_git False.
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  os.scandir-based drop-in for Path.glob/rglob (same wildcard semantics, dotfiles matched,
+  '**' whole-component only and never following symlinked dirs; NotImplementedError for
+  absolute patterns, ValueError for empty non-recursive patterns).
+- run(cmd: list[str], cwd: Path, *, quiet: bool = False) -> None: subprocess.run(check=True);
+  prints "$ {cmd}" to stdout first unless quiet. git_quiet(cmd, cwd) -> str: same, captured,
+  returns stripped stdout.
+- github_request(method, url, token, payload=None) -> dict: urllib request with Bearer token,
+  Accept "application/vnd.github+json", header "X-GitHub-Api-Version: 2022-11-28",
+  Content-Type application/json when a JSON body is sent; returns decoded JSON ({} for empty
+  body); HTTPError raises SystemExit("GitHub API error {code} on {method} {url}:\n{detail}").
+- get_github_token(env_var) -> str; get_github_user(token) -> str (login from GET /user);
+  set_github_topics(token, owner, name, topics) (PUT /repos/{owner}/{name}/topics
+  {"names": [...]}, skipped when empty); create_github_repo(token, name, *, private=True,
+  description="", org="") (POST /user/repos or /orgs/{org}/repos with auto_init False);
+  get_or_create_github_repo(...): GET /repos/{owner}/{name}, on 404-flavored SystemExit create.
+- parse_py_version(spec) -> str | None: regex r"(?:>=?|==|~=)?\s*(\d+)\.(\d+)" -> "py{maj}{min}".
+- render_*(cfg) -> str (one per template: pyproject, setup_py, setup_cfg, init_py,
+  cli_py_typer/argparse/click/cli_py, single_file_py, cython_pyx, test, license, pre_commit,
+  ci_github, ci_gitlab, dockerfile, dockerignore, mkdocs_yml, docs_index_md, sphinx_conf,
+  docs_index_rst, readme, and render_pre_commit/render_ci_gitlab/render_dockerignore/
+  render_docs_index_rst ignoring cfg); render_repo_templates(cfg) -> dict[Path, str];
+  render_files(cfg) -> dict[Path, str].
+- validate_name(name, *, strict: bool = True) -> None (SystemExit on invalid/reserved);
+  check_pypi_availability(name) -> bool (GET https://pypi.org/pypi/{name}/json, timeout 10;
+  200 -> False; 404 or URLError -> True; other HTTPError re-raised); check_git_clean(cwd) -> None
+  (SystemExit "Error: git not installed" / "Error: git working tree is not clean").
+- scaffold_project(cfg, *, force: bool, dry_run: bool, quiet: bool) -> dict[str, Any];
+  git_init_and_push(cfg, root, remote_url, quiet) (git config user.* if set, init -b main,
+  add ., commit --allow-empty -m {git_message}, origin set-url/add, push -u origin main, and for
+  initial_tag: tag -a + push); scrub_remote_token(cfg, root, owner, quiet) (set-url origin to
+  git@github.com:{owner}/{name}.git when ssh_remote else https://github.com/{owner}/{name}.git);
+  rename_tree(root, old, new) -> None; replace_content(root, old, new) -> list[Path];
+  do_rename(args) -> int.
+- prompt_missing(cfg) -> dict: input()-prompts "Author name", "Author email",
+  "Project description", "License ({...})", "Build backend ({...})" for empty keys only;
+  _toml_value(v) -> str; load_config_file(path, profile) -> dict; apply_config(args, config) ->
+  None; save_config(args, path, profile) -> None.
+- print_tree(path, prefix="", is_last=True, root=True) -> None: recursive tree printer using
+  chr(0x251C)+'-- ', chr(0x9492)+'-- ', chr(0x9474)+'   ' and '    ' guides, '/' suffix for
+  directories, children sorted by (is_file, name), SKIP_DIRS hidden (public helper; not called
+  by the CLI); print_next_steps(cfg, root, *, did_git, github_url) -> None.
+- build_config_from_args(args) -> ProjectConfig: layout = args.layout or ("single" if
+  single_file else "cython" if cython else "package"); cython_package forces "cython";
+  with_cli = not no_cli (package), bool(cli) (single), not no_cli if cython_package else
+  bool(cli) (cython); keywords/topics/include_dirs are comma-split with blanks dropped;
+  cython-directives parses "k=v" comma pairs; every string field falls back to its default.
+- _build_parser() -> argparse.ArgumentParser; parse_args(argv) -> Namespace;
+  main(argv: list[str] | None = None) -> int; 'if __name__ == "__main__": raise SystemExit(main())'.
+
+ARCHITECTURE & ALGORITHMS
+- Stdlib: argparse, dataclasses, datetime, fnmatch.translate, json, os, pathlib, re, sys,
+  urllib.request/error, tomllib (lazy), subprocess (lazy). Third-party: loguru (stderr logging
+  setup), python-dotenv (lazy load_dotenv in main), and a sibling helper module dh providing
+  atomic_write(path, text, encoding=...) used for every config/project file write (atomic
+  temp-file + os.replace; if dh is unavailable an equivalent local atomic write must be used).
+- Constants: ENV_PATH, GITHUB_API "https://api.github.com", DEFAULT_BRANCH "main",
+  SCAFFOLD_VERSION "2.0.0", DEFAULT_VERSION "0.1.0", DEFAULT_CONFIG_PATH,
+  RESERVED_NAMES {test, tests, setup, src, main, __main__, conftest, pyproject, build, dist,
+  wheel, site-packages}, TEXT_EXTS {.py .pyi .pyx .pxd .toml .cfg .ini .md .rst .txt .yaml .yml
+  .json .in .j2 .jinja .dockerfile}, SKIP_DIRS {.git __pycache__ node_modules .venv venv .tox
+  .pytest_cache .mypy_cache .ruff_cache build dist .eggs}, the VALID_* tuples, GITIGNORE,
+  SETUP_PY_SHIM, MIT_LICENSE, BSD3_LICENSE (both parameterized by {year}/{author}), CONFIG_KEYS.
+- Errors are surfaced as SystemExit(message) for user-facing failures and argparse-style return
+  codes otherwise; network failures on PyPI check default to "available".
+
+EDGE CASES & ERROR HANDLING
+- Missing pkgname (no --rename) exits 1; invalid/reserved names exit via SystemExit; rename
+  targets that exist abort with SystemExit; rename root conflict exits 1.
+- Existing project files are never overwritten without --force (recorded as skipped).
+- GitHub token absent -> SystemExit with a hint naming ENV_PATH; HTTP errors -> SystemExit with
+  status code and body; a non-404 repo GET error is re-raised.
+- --interactive only prompts for still-empty values and is skipped for --rename/--check-auth.
+- get_or_create detects 404 by checking that "404" appears in the SystemExit text.
+
+NON-FUNCTIONAL
+- Preserve the Termux shebang '#!/data/data/com.termux/files/usr/bin/env python' as line 1.
+- Deterministic rendering (same config -> byte-identical files); atomic writes for all project
+  and config files; dry-run must not create anything; token never persists in the git remote
+  after the flow (scrub always runs post-push).
+- Python 3.11+ (tomllib, from __future__ import annotations); heavy imports (subprocess,
+  tomllib, dotenv) are deferred into the functions that need them."""
 
 from __future__ import annotations
 import argparse

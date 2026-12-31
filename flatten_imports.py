@@ -1,24 +1,123 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Move imports out of if TYPE_CHECKING: blocks to top-level imports.
+"""PROMPT: flatten_imports.py, a TYPE_CHECKING import hoister CLI.
 
-Uses libcst to safely rewrite Python sources, verifies the resulting
-code still compiles, then (optionally) writes it back.
+PURPOSE & SCOPE
+- Implement flatten_imports.py (argparse prog "move-type-checking-imports"), a single-file
+  Python 3.11+ CLI that rewrites Python sources with libcst: imports inside top-level
+  "if TYPE_CHECKING:" blocks (with no else branch) are moved to ordinary top-level imports
+  directly after the existing import block, the result is verified to compile, and files
+  are rewritten only in --write mode (dry-run with diffs is the safe default).
+- Dependency: libcst (CST parsing preserves formatting); difflib for diffs;
+  concurrent.futures.ProcessPoolExecutor for parallelism.
 
-Examples -------- # Preview changes for the whole tree (default mode
-is --dry-run) move-type-checking-imports.py
+FILE GLOB HELPER (must use os.scandir, not Path.glob)
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]: a
+  drop-in for Path.glob()/Path.rglob() with the same pattern semantics but driven by
+  os.scandir. Rules: reject absolute patterns (NotImplementedError "Non-relative patterns
+  are unsupported"); split on "/" discarding empty and "." components, keeping a trailing
+  "" when the pattern ends with "/"; recursive=True prepends "**", otherwise a non-empty
+  pattern is required (ValueError f"Unacceptable pattern: {pattern!r}"); "**" only as an
+  entire component (ValueError "Invalid pattern: '**' can only be an entire path
+  component" otherwise); per-component matchers re.compile(fnmatch.translate(part)).match
+  for distinct components except "", "**" and "..". iter_dirs yields a directory then
+  descendants depth-first in scandir order; "**" never descends into symlinked directories
+  (is_dir(follow_symlinks=False)); ".." components navigate up; select() recurses per
+  component, requiring directories while components remain; OSError is swallowed per
+  entry; nothing is yielded when root is not a directory.
 
-# Check only; exit 1 if any file would change
-move-type-checking-imports.py --check src/
+DISCOVERY
+- EXCLUDE_DIRS: set[str] with exactly: "__pycache__", ".git", ".hg", ".svn", ".tox",
+  ".nox", ".venv", "venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", "node_modules",
+  "site-packages", "build", "dist", ".eggs".
+- _is_excluded(path: Path) -> bool: any path part is in EXCLUDE_DIRS.
+- discover_files(paths: list[Path]) -> list[Path]: plain files kept when suffix == ".py"
+  (deduplicated by resolved path, original path kept in the list); directories expanded
+  via sorted(_scandir_glob(p, "*.py", recursive=True)) skipping excluded paths and
+  resolve() failures, deduplicated by resolved path; other inputs silently ignored.
+- discover_undo_targets(paths) -> list[Path]: subset of discover_files whose sibling
+  "{path}.bak" file exists.
 
-# Rewrite files in place, keeping .bak backups
-move-type-checking-imports.py --write --backup src/ pkg/mod.py
+CST HELPERS & TRANSFORM
+- _is_type_checking(node: cst.BaseExpression) -> bool: a Name "TYPE_CHECKING", or an
+  Attribute whose .attr satisfies the same test recursively (covers typing.TYPE_CHECKING,
+  t.TYPE_CHECKING, ...).
+- _is_import_line(stmt): a SimpleStatementLine with a non-empty body where every small
+  statement is an Import or ImportFrom.
+- _is_docstring(stmt): a SimpleStatementLine with exactly one statement that is an Expr of
+  a SimpleString or ConcatenatedString.
+- _is_future_import(stmt): a SimpleStatementLine with exactly one ImportFrom whose module
+  is the Name "__future__".
+- _extract_from_if(stmt: cst.If, collected: list) -> list of replacement statements:
+  for an IndentedBlock body, move inner import lines into collected and rebuild the if
+  with the remaining statements; drop the if entirely (return []) when nothing remains;
+  for a SimpleStatementSuite body, wrap each bare Import/ImportFrom into a
+  SimpleStatementLine for collected and rebuild similarly; any other body shape returns
+  [stmt] unchanged.
+- transform_source(source: str) -> str | None: parse with cst.parse_module; walk module
+  body: every top-level If whose test is TYPE_CHECKING and whose orelse is None is
+  replaced by _extract_from_if(stmt, collected) (if/else forms are kept intact); no
+  collected imports -> None. Insertion point: index 1 after a leading docstring, then
+  past consecutive __future__ imports, then past the following run of import lines
+  (insert directly after the last top-level import, or after the docstring/futures when
+  none); splice collected there; return module.with_changes(body=new_body).code.
 
-# Restore the original files from their .bak backups
-move-type-checking-imports.py --undo src/
+WORKERS
+- process_file(task: Any) -> tuple[str, str, str | None] with task = (path_str, mode,
+  backup): read utf-8 (OSError -> ("error", f"read error: {exc}")); transform
+  (cst.ParserSyntaxError -> f"parse error: {exc}"; any other Exception -> f"transform
+  error: {exc}"); None or identical source -> ("unchanged", None); compile(new_source,
+  path_str, "exec") must succeed else ("error", f"result does not compile: {exc}");
+  mode "check" -> ("changed", None); mode "dry-run" -> ("changed", unified diff of
+  source vs new source with keepends lines, fromfile=tofile=path_str); mode "write" ->
+  optionally shutil.copy2 to "{path}.bak" when backup is set and no .bak exists yet, then
+  path.write_text(new_source, encoding="utf-8") (OSError -> f"write error: {exc}"),
+  status "written"; unknown mode -> ("error", f"unknown mode: {mode}").
+- undo_file(path_str: str) -> tuple[str, str, None]: missing .bak -> ("no-backup",
+  None); otherwise copy the .bak over the file and unlink the .bak (OSError ->
+  f"undo error: {exc}"); success -> ("restored", None).
 
-"""
+CLI SURFACE (exact argparse; prog "move-type-checking-imports"; description "Move imports
+out of `if TYPE_CHECKING:` blocks to top-level imports. Safe default is --dry-run.")
+- positional paths: nargs="*", help "Files or directories to scan (default: current
+  directory)".
+- Mutually exclusive group: -c/--check store_true help "List files that would change;
+  exit 1 if any"; -d/--dry-run store_true help "Print unified diff of changes; do not
+  write"; -w/--write store_true help "Rewrite files in place"; -u/--undo store_true help
+  "Restore files from their .bak backups".
+- -b/--backup: store_true, help "Create .bak backups before writing (implies --write)".
+- -j/--jobs: type=int, default=None, help "Number of parallel worker processes (default:
+  CPU count)".
+
+MAIN FLOW (main(argv: list[str] | None = None) -> int)
+- paths = args.paths or ["."].
+- --undo: targets = discover_undo_targets(paths); none -> stderr "No .bak files found."
+  and return 0; run undo_file over a ProcessPoolExecutor(max_workers=args.jobs), printing
+  f"restored: {path_str}" per restore and f"error: {path_str}: {info}" to stderr per
+  error; return 1 when any error else 0 ("no-backup" results are silent).
+- Mode selection: --check -> "check"; --dry-run -> "dry-run"; --write or --backup ->
+  "write"; otherwise "dry-run" (safe default; note --backup implies write mode).
+- discover_files; none -> stderr "No Python files found." and return 0.
+- Run process_file((str(f), mode, args.backup)) per file over a
+  ProcessPoolExecutor(max_workers=args.jobs), collecting results in submission order.
+- Reporting: status "error" -> f"error: {path_str}: {info}" to stderr, errors counter;
+  "written" -> print f"changed: {path_str}" (counts as changed); "changed" -> counts as
+  changed, printing the bare path in check mode or writing the diff to stdout in dry-run
+  mode.
+- Exit codes: check mode -> 1 when any file would change else 0; other modes -> 2 when
+  any error occurred else 0.
+- Entry point: "if __name__ == '__main__': raise SystemExit(main())".
+
+EDGE CASES & NON-FUNCTIONAL
+- Only module-level "if TYPE_CHECKING:" blocks without an else are transformed; nested or
+  guarded forms are untouched; moved imports keep their original text; the if block is
+  removed entirely when it contained nothing but imports; rewritten sources must compile
+  before anything is written; writes are plain (not atomic) but --backup keeps a .bak
+  first (never overwriting an existing .bak); --undo restores and removes the .bak;
+  unreadable, unparsable and uncompilable files are reported per file and never abort the
+  batch; discovery prunes VCS/cache/venv directories and dedupes by resolved path;
+  TYPE_CHECKING imports placed directly under "from typing import TYPE_CHECKING" remain
+  valid because the test itself is unaffected."""
 
 from __future__ import annotations
 import argparse

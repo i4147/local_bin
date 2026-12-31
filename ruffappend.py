@@ -1,4 +1,103 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: ruffappend.py, a CLI that runs ruff on
+Python files and appends (or refreshes) the 'ruff check --diff' output as a
+trailing comment block inside each file.
+
+PURPOSE & SCOPE
+- Termux/Linux script with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python'. For every discovered .py file it records the current ruff
+  findings as a footer comment block, replacing any block from a previous
+  run so re-runs never accumulate.
+- Stdlib only (argparse, subprocess, shutil, pathlib, fnmatch, re, os, sys).
+
+FUNCTIONAL REQUIREMENTS
+- CLI (argparse, description 'Append ruff check --diff output to .py files
+  as comments.', formatter_class=argparse.RawDescriptionHelpFormatter,
+  epilog 'examples:' followed by these three lines, each with two leading
+  spaces):
+    %(prog)s                       # recurse through the current directory
+    %(prog)s src                   # recurse through ./src
+    %(prog)s main.py utils/ tests  # mix of files and directories
+  Positional 'paths' (nargs='*', default=['.'], help 'files or directories
+  to check (default: .)').
+- The ruff binary is located with shutil.which('ruff'); when missing, exit
+  via sys.exit('error: ruff not found in PATH (install with: pip install
+  ruff)') (exit code 1).
+- File discovery: each input is resolved; nonexistent -> stderr 'skip <item>:
+  no such file or directory'; equal to this script's own resolved path ->
+  stderr 'skip <item>: this script is excluded from processing'; a file is
+  kept only when its suffix is '.py' (else 'skip <item>: not a .py file' on
+  stderr); a directory expands recursively to '*.py' files that are regular,
+  not the script itself, and not inside a skipped subdirectory. Result is a
+  sorted set of resolved paths.
+- Per file: read utf-8; run ruff; drop any previous report block and
+  trailing blank lines; when ruff produced output, append a blank line, the
+  MARKER line, then every output line prefixed with '# ' and rstrip-ed;
+  when ruff produced nothing but a stale block existed, rewrite without the
+  block; when there is nothing to change, leave the file untouched. Write
+  only when the new text differs from the original.
+- Per-file status on stdout: 'updated <path>' or 'unchanged <path>'; OSError
+  or UnicodeDecodeError during processing counts as a failure with 'skip
+  <path>: <exc>' on stderr.
+- Zero files found: print 'No .py files found.' and exit 0. Exit code 1 when
+  any file failed, else 0. __main__ guard: sys.exit(main()).
+
+PUBLIC INTERFACE
+- MARKER: str, the exact line '# ===== ruff report (auto-generated) ====='.
+- RUFF_ARGS: list[str] = ['check', '--diff', '--fix', '--unsafe-fixes'].
+- SKIP_DIRS: set[str] = {'__pycache__', 'venv', 'env', 'site-packages',
+  'node_modules'}.
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: shared glob helper, specified under ARCHITECTURE.
+- strip_previous_report(lines: list[str]) -> list[str]: the lines preceding
+  the first line equal to MARKER (all lines when MARKER is absent).
+- is_skipped(path: Path, root: Path) -> bool: true when any directory
+  component of path.relative_to(root) except the last starts with '.' or is
+  in SKIP_DIRS.
+- collect_files(inputs: list[str], self_path: Path) -> list[Path]:
+  discovery per above; self_path is the resolved path of this script.
+- run_ruff(ruff: str, path: Path) -> str: subprocess.run([ruff, *RUFF_ARGS,
+  str(path)], capture_output=True, text=True, encoding='utf-8',
+  errors='replace', check=False) and return (stdout + stderr).rstrip('\n')
+  (ruff exits non-zero when issues remain; that is expected).
+- process_file(ruff: str, path: Path) -> bool: rewrite logic per above;
+  returns True only when the file was written.
+- main() -> int.
+
+ARCHITECTURE & ALGORITHMS
+- One ruff invocation per file (subprocess); no concurrency.
+- Footer format: <body> + blank line + MARKER + '# '-prefixed report lines,
+  joined with '\n' and terminated by a trailing '\n'; removal path rewrites
+  as '\n'.join(body) + '\n' (empty string when body is empty).
+- _scandir_glob reproduces Path.glob()/Path.rglob() semantics exactly ('*',
+  '?', '[...]', whole-component '**'; dotfiles matched; '**' never descends
+  into symlinked directories) but walks with os.scandir so entries are
+  classified without extra stat() calls; OSError per entry or directory is
+  swallowed; a non-directory root yields nothing. Validation: leading '/' ->
+  NotImplementedError('Non-relative patterns are unsupported'); empty
+  pattern in non-recursive mode -> ValueError(f'Unacceptable pattern:
+  {pattern!r}'); '**' inside a larger component -> ValueError("Invalid
+  pattern: '**' can only be an entire path component"). Split on '/' dropping
+  empty and '.' parts; trailing '/' appends an empty part; recursive=True
+  prepends '**'; matchers are re.compile(translate(part)).match cached per
+  distinct component (excluding '', '**', '..'; '..' recurses into
+  directory/'..'); iter_dirs() yields a directory then its subdirectories
+  depth-first (children from os.scandir with is_dir(follow_symlinks=False));
+  select() descends one component at a time, matching directories only when
+  components remain, deduping double-'**' results via a seen set.
+
+EDGE CASES & ERROR HANDLING
+- Rerunning on a file whose issues were fixed removes the stale block; a
+  clean file with no prior block is not rewritten at all.
+- Files the script cannot read or decode are skipped with a stderr note and
+  counted as failures; the run continues.
+- The script never processes itself.
+
+NON-FUNCTIONAL
+- Non-atomic plain write_text (utf-8) per changed file; deterministic sorted
+  processing order; stdout for status, stderr for skips and the missing-ruff
+  error."""
+
 from __future__ import annotations
 import argparse
 from fnmatch import translate

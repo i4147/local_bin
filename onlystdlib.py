@@ -1,19 +1,88 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Report Python files that only use the standard library (no 3rd-party
-deps).
+r"""PROMPT: onlystdlib.py, a CLI that reports which
+Python files import nothing beyond the standard library, listing third-party
+offenders on stderr and optionally saving the clean list to onlystdlib.txt.
 
-Usage:
-    python only_stdlib.py [PATH ...] [-s]
+PURPOSE & SCOPE
+- Termux/Linux script with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python'. Classifies .py files by their imports: a file is 'stdlib only'
+  when every top-level imported module name is a stdlib/builtin module.
+- Stdlib only (argparse, ast, sysconfig, fnmatch, re, os, sys, pathlib).
 
-Arguments:
-    PATH ...
-    One or more files or directories to scan (default: current dir).
+FUNCTIONAL REQUIREMENTS
+- CLI (argparse, description 'Report Python files that only use the standard
+  library.'): positional 'paths' (nargs='*', default=['.'], help 'Files or
+  directories to scan (default: current directory)'); '-s/--save'
+  (store_true, help 'Save the list of stdlib-only files to onlystdlib.txt').
+- Module classification base built at import: BUILTIN_MODULES from
+  sys.builtin_module_names; STDLIB_MODULES adds every name in
+  sys.stdlib_module_names when available; on Pythons lacking that attribute,
+  fall back to pkgutil.iter_modules over sysconfig stdlib and platstdlib
+  directories.
+- Import extraction: walk the AST; 'import a.b' contributes 'a'; 'from a.b
+  import c' (level 0) contributes 'a'; relative imports (level > 0) are
+  local and skipped entirely.
+- Per file: read utf-8 with errors='replace'; unreadable -> stderr warning
+  'warning: cannot read <path>: <exc>' and verdict (False, ['<unreadable>']);
+  SyntaxError -> 'warning: cannot parse <path>: <exc>' and (False,
+  ['<syntax-error>']); otherwise offending = sorted import names not in
+  STDLIB_MODULES and verdict (not offending, offending).
+- Reporting: display each file as its resolved path relative to the current
+  directory when possible, else the original path. Stdlib-only files print
+  to stdout, one per line; offending files print to stderr as
+  '<rel>  [3rd-party: <mod1, mod2, ...>]' (two spaces before the bracket).
+- '--save' writes onlystdlib.txt in the cwd: the stdlib-only paths joined
+  with '\n' plus a trailing '\n' when non-empty (empty file otherwise),
+  utf-8, then prints '\nSaved <n> file(s) to onlystdlib.txt' to stderr.
+- Exit code is always 0. __main__ guard: raise SystemExit(main()).
 
-Options:
-    -s Save the list of stdlib-only files to onlystdlib.txt
+PUBLIC INTERFACE
+- BUILTIN_MODULES: set[str] = set(sys.builtin_module_names).
+- STDLIB_PATH: str = sysconfig.get_paths()['stdlib'].
+- STDLIB_MODULES: set[str] = builtin names plus stdlib names (with the
+  pkgutil fallback described above).
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: shared glob helper, specified under ARCHITECTURE.
+- extract_imports(tree: ast.AST) -> set[str]: top-level module names per the
+  extraction rules.
+- is_stdlib_only(file_path: Path) -> tuple[bool, list[str]]: verdict and
+  sorted offending module names (or the sentinel lists above).
+- iter_python_files(paths: list[Path]) -> Iterator[Path]: a file input is
+  yielded only when suffixed '.py'; a directory yields the sorted recursive
+  '*.py' matches; anything else warns 'warning: path not found: <path>' on
+  stderr.
+- main() -> int.
 
-"""
+ARCHITECTURE & ALGORITHMS
+- One AST parse per file; the stdlib name set is computed once at import and
+  consulted as a set membership test.
+- _scandir_glob reproduces Path.glob()/Path.rglob() semantics exactly ('*',
+  '?', '[...]', whole-component '**'; dotfiles matched; '**' never descends
+  into symlinked directories) but walks with os.scandir so entries are
+  classified without extra stat() calls; OSError per entry or directory is
+  swallowed; a non-directory root yields nothing. Validation: leading '/' ->
+  NotImplementedError('Non-relative patterns are unsupported'); empty
+  pattern in non-recursive mode -> ValueError(f'Unacceptable pattern:
+  {pattern!r}'); '**' inside a larger component -> ValueError("Invalid
+  pattern: '**' can only be an entire path component"). Split on '/' dropping
+  empty and '.' parts; trailing '/' appends an empty part; recursive=True
+  prepends '**'; matchers are re.compile(translate(part)).match cached per
+  distinct component (excluding '', '**', '..'; '..' recurses into
+  directory/'..'); iter_dirs() yields a directory then its subdirectories
+  depth-first (children from os.scandir with is_dir(follow_symlinks=False));
+  select() descends one component at a time, matching directories only when
+  components remain, deduping double-'**' results via a seen set.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable or unparsable files are never listed as stdlib-only; they are
+  reported on stderr with sentinel markers and never abort the run.
+- Non-.py file inputs are silently ignored; missing paths warn on stderr.
+- The save file is written even when the clean list is empty (empty file).
+
+NON-FUNCTIONAL
+- Read-only scan except for the optional onlystdlib.txt; deterministic
+  (sorted directory listings, sorted offending lists); stdout carries only
+  the clean-file listing so it can be piped."""
 
 from __future__ import annotations
 import argparse

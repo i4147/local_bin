@@ -1,16 +1,186 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-sr — recursive search & replace (modern Python 3.10+ / Typer rewrite).
+r"""PROMPT: sr.py, a recursive grep-like search and in-place replace
+CLI ("sr") with type filtering, context lines, JSON Lines output, dry-run, backups, and
+interactive confirmation, built on argparse + rich.
 
-Examples:
-    sr "TODO" # search current dir sr "TODO" src/ tests/ # explicit
-    targets sr "TODO" -r "FIXME" -t python # replace in .py files sr
-    --python "TODO" -r "FIXME" # legacy flag style (still works) sr -w
-    -i "hello" # whole-word, case-insensitive sr --json "TODO" | jq #
-    machine-readable sr -C 2 "error" -t py -t js # grep-style context
+PURPOSE & SCOPE
+- Implement "sr" version 2.0.0: search files under the given targets (default ".") for a regex,
+  print matches with optional before/after context, or replace matches in place with atomic
+  writes; support file-type include/exclude filters, exclude regexes, ignore files, hidden-file
+  and symlink control, max depth, max count, quiet/count/filenames modes, JSON Lines output,
+  stats, and legacy --<type>/--no<type> flags rewritten to --include-type/--exclude-type.
+- Dependencies: rich (Console, Text, Table, Confirm), loguru (logger configured at import:
+  logger.remove() then logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"),
+  format= the exact tag string "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level>
+  | <level>{message}</level>")). Python 3.10+.
 
-"""
+PUBLIC INTERFACE (exact top-level surface)
+- __version__: str = "2.0.0"
+- IGNORE_DIRS: frozenset of directory names to skip unless --no-ignore: autom4te.cache, blib,
+  _build, .bzr, .cdv, cover_db, CVS, _darcs, ~.dep, ~.dot, .git, .hg, ~.nib, .pc, ~.plst,
+  RCS, SCCS, _sgbak, .svn.
+- IGNORE_FILE_PATTERNS: tuple of compiled regexes applied to file names: r"~$", r"#.+#$",
+  r"[._].*\.swp$", r"core\.\d+$", r"\.pyc$".
+- BACKUP_RE = re.compile(r"\.\d{3}~$"); DEFAULT_OUTPUT_LIMIT: int = 320.
+- FILE_TYPES: dict[str, list[str]] mapping type name to extensions (exact contents):
+  actionscript .as .mxml; asm .asm .s; batch .bat .cmd; cc .c .h .xs; cfmx .cfc .cfm .cfml;
+  cpp .cpp .cc .cxx .m .hpp .hh .h .hxx; csharp .cs; css .css; elisp .el; erlang .erl;
+  fortran .f .f77 .f90 .f95 .f03 .for .ftn .fpp; haskell .hs .lhs; hh .h; html .htm .html
+  .shtml .xhtml; java .java .properties; js .js; jsp .jsp .jspx .jhtm .jhtml; lisp .lisp
+  .lsp; lua .lua; mason .mas .mhtml .mpl .mtxt; objc .m .h; objcpp .mm .h; ocaml .ml .mli;
+  parrot .pir .pasm .pmc .ops .pod .pg .tg; perl .pl .pm .pod .t; php .php .phpt .php3
+  .php4 .php5; plone .pt .cpt .metadata .cpy; python .py; ruby .rb .rhtml .rjs .rxml .erb;
+  scheme .scm; shell .sh .bash .csh .tcsh .ksh .zsh; smalltalk .st; sql .sql .ctl; tcl .tcl
+  .itcl .itk; tex .tex .cls .sty; tt .tt .tt2 .ttml; vb .bas .cls .frm .ctl .vb .resx;
+  vim .vim; xml .xml .dtd .xslt .ent; yaml .yaml .yml.
+- @dataclass Config with fields (defaults): mode: str = "search"; search: re.Pattern[str] =
+  compiled empty pattern; eliminate: re.Pattern[str] | None = None; replace: str | None =
+  None; filenames: bool = False; explain: bool = False; backup: bool = False; interactive:
+  bool = False; output_limit: int = DEFAULT_OUTPUT_LIMIT; targets: list[Path] = [];
+  exclude_patterns: list[re.Pattern] = []; exclude_dirs: set[str] = set(); allow_exts:
+  set[str] = set(); disallow_exts: set[str] = set(); ignore_file_patterns: list[str] = [];
+  no_ignore: bool = False; hidden: bool = False; follow: bool = False; max_depth:
+  int | None = None; max_count: int | None = None; before_context: int = 0; after_context:
+  int = 0; only_matching: bool = False; invert: bool = False; quiet: bool = False; count:
+  bool = False; json_output: bool = False; stats: bool = False.
+- Functions: relpath(path: Path) -> str; isbackup(name: str) -> bool; line_matches(line: str,
+  cfg: Config) -> bool; matches_glob(name: str, patterns: list[str]) -> bool; make_console(
+  color_mode: str) -> Console; highlight_matches(line: str, pattern: re.Pattern) -> Text;
+  print_match_line(lineno: int, line: str, cfg: Config, console: Console) -> None;
+  print_context_line(lineno: int, line: str, cfg: Config, console: Console) -> None;
+  print_only_matching(lineno: int, line: str, cfg: Config, console: Console) -> None;
+  should_process_file(fname: str, cfg: Config) -> bool; should_enter_dir(dirname: str,
+  cfg: Config) -> bool; iter_files(cfg: Config) -> Iterator[Path]; walk_dir(root: Path,
+  cfg: Config); search_file(path: Path, cfg: Config, console: Console) -> tuple[int, bool];
+  replace_file(path: Path, cfg: Config, console: Console) -> int; build_parser()
+  -> argparse.ArgumentParser; main(...) -> None (keyword-only parameters mirroring every
+  argparse dest, defaults matching the parser: search=None, replace=None, eliminate=None,
+  ignore_case=False, literal=False, word_regexp=False, invert=False, output_limit=None,
+  filenames=False, count=False, quiet=False, only_matching=False, context=None,
+  before_context=None, after_context=None, max_count=None, exclude=None, exclude_dir=None,
+  include_type=None, exclude_type=None, flags=None, backup=False, dry_run=False,
+  interactive=False, ignore_file: Path | None = None, no_ignore=False, hidden=False,
+  follow=False, max_depth=None, json_output=False, stats=False, color="auto", verbose=False,
+  help_types=False; first parameter args: list[str] | None = None); _compile_or_die(pattern:
+  str) -> re.Pattern; _load_ignore_file(path: Path) -> list[str]; _display_file_types()
+  -> None; _preprocess_legacy_flags(argv: list[str]) -> list[str]; _next_backup_path(path:
+  Path) -> Path | None; _search_file_json(path: Path, cfg: Config) -> tuple[int, bool];
+  cli(argv: list[str] | None = None) -> None.
+- Entry point: cli() under the __main__ guard.
+
+CLI SURFACE (build_parser, prog "sr", description "Recursively search and replace in files.")
+- Positional args (nargs="*", help "Pattern [and target paths] (pattern optional if -s
+  given)"). Options: -s/--search (default None); -r/--replace (default None, enables replace
+  mode); -e/--eliminate; -i/--ignore-case (flag); -E/--literal (flag); -w/--word-regexp
+  (flag); --invert-match (dest invert, flag, "Select non-matching lines (like grep -v)");
+  -l/--output-limit (int, default None); -n/--filenames/--files-with-matches (dest filenames,
+  flag); -c/--count (flag); -q/--quiet (flag); -o/--only-matching (flag); -C/--context (int);
+  -B/--before-context (int); -A/--after-context (int); -m/--max-count (int); -x/--exclude
+  (append, regex, repeatable); --exclude-dir (append, repeatable); -t/--include-type/--type
+  (dest include_type, append, repeatable); -T/--exclude-type (append, repeatable); -f/--flags
+  (letters); -b/--backup (flag); --dry-run/--explain (dest dry_run, flag); --interactive
+  (flag); --ignore-file (type Path); --no-ignore (flag); --hidden (flag); --follow (flag);
+  --max-depth (int); --json (dest json_output, flag); --stats (flag); --color (default
+  "auto"); -v/--verbose (flag); -V/--version (action version, "sr 2.0.0");
+  --help-types/--list-types (dest help_types, flag).
+
+FUNCTIONAL REQUIREMENTS - PATTERN AND CONFIG RESOLUTION (main)
+- help_types -> print the type list and exit 0. color must be auto|always|never (lowercased;
+  else "Error: --color must be auto|always|never, got {color!r}" and exit 2).
+- If -s is absent the first positional is the pattern and the rest are targets; with -s the
+  positionals are all targets; no pattern at all -> "Error: no search pattern", exit 2; no
+  targets -> ["."].
+- literal wraps the pattern with re.escape; word-regexp wraps as \b(?:pattern)\b. Flags:
+  ignore-case adds re.IGNORECASE; -f letters each resolve getattr(re, letter.upper()) which
+  must be a re.RegexFlag, else "Error: unknown regex flag {ch!r}", exit 2. Compile failures:
+  "Error: invalid pattern: {e}" / "Error: invalid --eliminate pattern: {e}", exit 2.
+- Invalid combos (all exit 2 with "Error: ..." messages): replace with filenames or count;
+  replace with invert-match; replace with only-matching; only-matching with invert-match.
+- Config: mode "replace" when replace is not None else "search"; explain = dry_run;
+  before_context/after_context default to the -C value when their own flags are absent;
+  allow_exts/disallow_exts are the union of FILE_TYPES extensions for validated include/exclude
+  types (unknown type -> "Error: unknown file type {t!r}. See --help-types.", exit 2);
+  exclude patterns compiled via _compile_or_die ("Error: invalid regex {pattern!r}: {e}",
+  exit 2); --ignore-file loaded via _load_ignore_file (blank lines and lines starting with
+  "#" skipped; unreadable -> "Error: cannot read ignore file {path}: {e}", exit 2).
+- verbose prints allow exts, disallow exts, and targets via the console.
+
+FUNCTIONAL REQUIREMENTS - FILE SELECTION
+- Explicit file targets are used when not a symlink (unless --follow) and pass name filtering;
+  directories are walked with os.walk(followlinks=follow); nonexistent targets print
+  "Warning: {target} does not exist" to stderr.
+- walk_dir prunes with should_enter_dir: IGNORE_DIRS (unless --no-ignore), dot-directories
+  (unless --hidden), exclude_dirs names, exclude regexes, and ignore-file globs matched
+  against dirname + "/". max_depth: when depth (len of path parts relative to the walk root)
+  is >= max_depth, prune subdirectories and skip that directory's files.
+- should_process_file rejects: backup names (BACKUP_RE, i.e. ".NNN~" suffix), dot-files
+  (unless --hidden), IGNORE_FILE_PATTERNS, exclude regexes, ignore-file globs, extensions in
+  disallow_exts, and extensions outside allow_exts when allow_exts is non-empty.
+- resolve failures (OSError) skip the target silently.
+
+FUNCTIONAL REQUIREMENTS - SEARCH MODE
+- Files are read line by line as utf-8 with errors="surrogateescape"; read errors print
+  "Error: {e}" to stderr and count as no match. Lines have trailing CR/LF stripped.
+- A line matches when the eliminate pattern (if any) does NOT match it and the search pattern
+  does (inverted when --invert-match). Matches are highlighted with style "bold black on
+  yellow" via rich Text; line numbers use style "dim".
+- Output per file: header relpath(path) in green bold before the first printed match
+  (relpath resolves the path and makes it relative to cwd when possible). Match lines print
+  "{lineno}:" dim + highlighted text; lines longer than output_limit print "{lineno}:" dim +
+  "LINE IS TOO LONG (>{limit})" instead. Context lines print "{lineno}-" dim + line dim and
+  are suppressed when too long. --only-matching prints one "{lineno}:" + match per match.
+- -B keeps a deque of the last N lines (context lines print only those newer than the last
+  printed line); -A prints N lines after each match; -C sets both. -m stops after N matches
+  per file. -q returns after the first match with no output. -c prints
+  "[green]{relpath}[/green]:{count}" per file with matches; -n prints the path only.
+- JSON mode (--json): one JSON object per match {"path", "line", "text"} (per-match printing
+  skipped under -c; file skipped after first match under -n); then {"path"} under -n or
+  {"path", "count"} under -c; read errors emit {"error", "path"} to stderr.
+- search_file returns (match_count, printed_any).
+
+FUNCTIONAL REQUIREMENTS - REPLACE MODE
+- The file is read whole (utf-8, surrogateescape, newline="" to preserve line endings); read
+  errors print "Error reading {path}: {e}" to stderr and return 0. The match count is
+  len(finditer) capped by max_count; zero matches return 0 silently.
+- Output per file: JSON {"path", "replacements", "dry_run"} or console line
+  "[green]{relpath}[/green] ({count} replacement|replacements)". --dry-run stops here.
+- --interactive prompts with rich Confirm.ask(f"Replace {count} occurrence(s) in {path}?",
+  default=True); declining skips the file.
+- Rewrite: pattern.sub(replacement, data, count=max_count or 0). Write is atomic: create a
+  temp file via tempfile.mkstemp in the file's directory with prefix ".{name}." and suffix
+  ".sr~", write the new content (same encoding options), optionally copy2 the original to the
+  first free backup name ".{name}.{n:03d}~" for n in 0..999 (all taken -> red
+  "Can't create backup for {path}; skipping", no write), then os.replace the temp file over
+  the target; the temp path is unlinked (missing_ok) in a finally. Write errors print
+  "Error writing {path}: {e}" to stderr and return 0. Returns the replacement count.
+
+FUNCTIONAL REQUIREMENTS - SUMMARY AND EXIT CODES
+- --stats prints (rich Table titled "Summary", show_header=False, Metric column cyan, Value
+  column bold; rows Files scanned / Files matched / Total matches) or, under --json, a
+  {"summary": {...}} JSON object on stderr.
+- Exit codes: 0 normally; 1 when quiet/count/filenames mode found no matches; 2 for usage and
+  pattern errors (messages above, on stderr); legacy flags --<type> and --no<type> are
+  rewritten by _preprocess_legacy_flags to --include-type=<type> / --exclude-type=<type>
+  before parsing (only when the suffix is a known FILE_TYPES key).
+- cli(argv) preprocesses sys.argv[1:] (or the given list), parses, and calls main(**vars(ns)).
+
+EDGE CASES & ERROR HANDLING
+- Binary-ish or undecodable content survives via surrogateescape round-tripping.
+- Long lines are never dumped raw; they are replaced by the TOO LONG notice (search) or
+  silently dropped (context).
+- Symlinks are skipped everywhere unless --follow; hidden files/dirs skipped unless --hidden.
+- Nonexistent targets warn but do not fail the run; per-file errors never abort the loop.
+- In count/filenames modes the header/context machinery is bypassed.
+
+NON-FUNCTIONAL
+- Streaming search (line-by-line, constant context memory of N lines); whole-file read only in
+  replace mode.
+- Atomic in-place replacement with same-directory temp file plus optional numbered backups.
+- Deterministic walk order (os.walk order); color auto/always/never via
+  make_console(color_mode) building rich Console instances (never: color_system None and no
+  forced terminal; always: color_system "standard" and force_terminal True; auto: default
+  detection; all with highlight=False)."""
 
 from __future__ import annotations
 import argparse

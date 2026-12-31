@@ -1,37 +1,323 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-mmdc -- a pure-Python implementation of the mermaid-cli command line
-tool.
-This is a drop-in replacement for the Node.js based `mmdc` command
-from @mermaid-js/mermaid-cli (upstream v12.0.0).
-It mirrors the upstream CLI interface and the JS module exports
-(run, renderMermaid, cli, error), but renders Mermaid
-diagrams with a built-in dependency-free Python renderer instead of a
-headless Chromium browser.
-Why: a browser (and therefore Puppeteer/Playwright) is not available
-on many platforms -- e.g.
-32-bit Termux on Android 7 (armv8l).
-This module runs anywhere Python >= 3.12 runs and never launches any
-external program.
-Supported diagram types (common syntax subset): * flowchart /
-graph (TB/BT/LR/RL, node shapes, edge labels, subgraphs,
-classDef/class/style/linkStyle) * sequenceDiagram
-(participants/actors, notes, activations, autonumber,
-loop/alt/opt/par/box/rect) * classDiagram (members, annotations,
-relationships) * stateDiagram / -v2 (incl. composite states
-and notes) * erDiagram (entities, attributes, cardinalities) *
-pie Output formats: * SVG -- pure Python, no third party libraries
-needed * PDF -- pure Python (built-in writer, Helvetica base font,
-Latin-1 text) * PNG -- needs the optional Pillow library (pip
-install pillow, or pkg install python-pillow on Termux)
-Everything (CLI + library API + parsers + layouts + renderers) is
-packaged in this single file.
-All file handling uses :mod:`pathlib`; batch rendering of the diagrams
-found in a Markdown file runs on a thread pool (-j/--jobs),
-mirroring upstream's parallel jobs option.
+r"""PROMPT: mmdc.py -- a pure-Python, dependency-free drop-in
+replacement for the Node.js mermaid-cli tool (upstream v12.0.0) that renders Mermaid
+diagram definitions to SVG/PDF/PNG without a browser.
 
-"""
+PURPOSE & SCOPE
+- Single-file CLI + library for Linux and Termux/Android, Python 3.12+; Termux env
+  shebang, then this docstring. Mirrors the upstream JS exports (run, renderMermaid,
+  cli, error) plus markdownImage and a pythonic main() alias.
+- Renders the common-subset syntax of: flowchart/graph (TB/BT/LR/RL, node shapes,
+  edge labels, subgraphs, classDef/class/style/linkStyle), sequenceDiagram
+  (participants/actors, notes, activations, autonumber, loop/alt/opt/par/box/rect),
+  classDiagram, stateDiagram/-v2 (composite states, notes), erDiagram, and pie.
+- Output: SVG (pure stdlib), PDF (built-in PDF 1.4 writer, Helvetica, Latin-1), PNG
+  (optional Pillow; "pip install pillow" / Termux "pkg install python-pillow").
+- Never launches an external program; batch rendering of Markdown-embedded diagrams
+  runs on a ThreadPoolExecutor (-j/--jobs). All writes go through atomic_write from
+  the sibling module dh; loguru is configured but unused for messages.
+
+FUNCTIONAL REQUIREMENTS
+CLI surface (argparse subclass _CommanderParser, prog "mmdc", description "Render a
+mermaid diagram definition into various formats", add_help=False, manual "--help"):
+- -V/--version: action "version", version "12.0.0" (__version__), help "output the
+  version number"
+- positional "paths": nargs="*", default [], metavar "path"; directories are scanned
+  recursively for .mmd/.md/.markdown; with no -i and no paths the cwd is scanned
+- -t/--theme: choices = THEMES (base, dark, default, forest, neutral, neo, neo-dark,
+  redux, redux-dark, redux-color, redux-dark-color, null), default None
+- -S/--size: positive int; caps PNG long side, SVG max-width/max-height, PDF px size
+- -i/--input: mermaid file; ".md"/".markdown" triggers Markdown batch mode; "-" reads
+  stdin
+- -o/--output: type _output_value ("-" maps to /dev/stdout; a directory or a path
+  ending "/" is a directory; otherwise must end .svg/.png/.pdf/.md/.markdown else
+  ArgumentTypeError "Output file must be either md, svg, png, or pdf.")
+- -a/--artefacts: artefact directory (Markdown input only)
+- -j/--jobs: positive int, default max(cpu_count // 2, 1)
+- -e/--outputFormat: choices svg|png|pdf, default None (from output extension)
+- -b/--backgroundColor: default "white" (also "transparent"/"none"; not for PDFs)
+- -c/--configFile: JSON mermaid config; -C/--cssFile: CSS injected as themeCSS;
+  -I/--svgId: SVG id attribute; -s/--scale: positive float, PNG scale, default 1
+- -n/--no-font-embed (dest font_embed, store_false); -P/--pdf-paper-format (metavar
+  paperFormat, choices = PAPER_FORMATS keys: Letter, Legal, Tabloid, Ledger, A0..A6);
+  -q/--quiet; -p/--puppeteerConfigFile (validated, then ignored); -O/--iconPacks and
+  -N/--iconPacksNamesAndUrls (append; validated, then unused for rendering)
+- Help/usage are commander-styled: format_usage returns "Usage: mmdc [options]\n";
+  format_help lists only option actions (positional paths is NOT listed), two
+  columns (flag + " <metavar-or-dest>" when it takes a value, width = longest flag
+  + 3, multi-line help indented); errors print usage + "error: {msg}\n" + "Try
+  'mmdc --help' for more information.\n" and exit 1.
+- Exit codes: 0 success; 1 for all runtime/validation errors (error() calls
+  sys.exit(1)); argparse --version/--help exit 0.
+
+CLI behavior (_cli):
+- Positional paths plus -i is an error ("Use either -i/--input or positional paths,
+  not both"); collected inputs dedupe by resolved path; empty collection is an error
+  ("No mermaid input files (.mmd/.md/.markdown) found in the given paths"). Missing
+  individual paths warn: 'Input path "..." doesn't exist'.
+- With no input at all: scan the cwd; if files are found, info-scan message; else if
+  stdin is a tty, error (suggesting "-i -"); else warn and read stdin.
+- -i file must exist ('Input file "..." doesn't exist').
+- Output resolution: no -o -> "{input}.{format}" or "out.{format}" (input None);
+  "/dev/stdout" forces quiet and defaults the format to svg with a warning; multiple
+  positional inputs require a directory -o (error "-o/--output must be a directory
+  when rendering multiple inputs") or stdout with exactly one input; an explicit
+  file -o with multiple inputs renders only the first input.
+- -a requires Markdown input ("Artefacts [-a|--artefacts] path can only be used with
+  Markdown input file") and the directory is created. For single-input runs the
+  output parent must exist ('Output directory ".../" doesn't exist'); a directory
+  -o used with positional inputs is created instead.
+- configFile must be a JSON object (existence, syntax, and object errors); cssFile
+  overrides themeCSS (with a warning); puppeteerConfigFile is validated only.
+- Targets: positional inputs -> per input "{stem}.md" (Markdown input, no -e) else
+  "{stem}.{format or svg}", written next to the source or under -o (created);
+  single input -> (input, output). Each target runs through run() on a shared
+  thread pool of max_workers = jobs.
+
+run(input, output, opts) semantics:
+- opts keys (defaults): browser None, puppeteerConfig {}, quiet False,
+  outputFormat None, parseMMDOptions None, limiter None, artefacts None, jobs None.
+- Format falls back to the output extension (.md/.markdown -> svg); anything but
+  svg/png/pdf raises MermaidError('Output format must be one of "svg", "png" or
+  "pdf"'). Input None reads stdin.
+- Markdown input: output "/dev/stdout" raises MermaidError("Cannot use `stdout`
+  with markdown input"); every mermaid fenced block (three backticks or three
+  colons + "mermaid", closed by the same fence) is rendered to a sibling file
+  named by inserting "-N" before the output extension and replacing a trailing
+  .md/.markdown with ".{format}"; with -a, files land in the artefacts directory;
+  progress lines "Found N mermaid charts in Markdown input" / "No mermaid charts
+  found in Markdown input" then one success line per chart: space + chr(0x2705) +
+  space + "./"-prefixed path relative to the output's parent; when the output
+  itself is .md/.markdown, each block is replaced by markdownImage(...) and the
+  transformed Markdown is atomically written.
+- Non-Markdown: info "Generating single mermaid chart"; render to "/dev/stdout"
+  (stdout.buffer, flush) or atomic_write to the file.
+- A custom limiter is honored; otherwise a private pool of max(jobs or cpu/2, 1)
+  workers is created and shut down in finally.
+
+PUBLIC INTERFACE
+Library API (mirrors the JS module):
+- def run(input: str | None, output: str, opts: dict[str, Any] | None = None) -> None
+- def renderMermaid(browser: Any, definition: Any, outputFormat: str,
+  opt: dict[str, Any] | None = None) -> dict[str, Any] -- browser is accepted and
+  ignored; opt keys: mermaidConfig, backgroundColor ("white"), svgId ("my-svg"),
+  themeCSS (from mermaidConfig), size, pdfPaperFormat, viewport.deviceScaleFactor
+  (PNG scale); returns {"title", "desc", "data": bytes}.
+- def markdownImage(params: dict[str, Any]) -> str -- "![alt](url \"title\")" with
+  [ ] and backslashes escaped in alt, quotes/backslashes in title.
+- def cli(argv: Sequence[str] | None = None) -> int; def main(argv: Sequence[str]
+  | None = None) -> int (alias); entry: raise SystemExit(main()).
+- def error(message: str) -> None -- red stderr block "\n{msg}\n\n" then exit 1;
+  def warn(message: str) -> None -- yellow stderr block; def info(message: str)
+  -> None -- stdout unless quiet; def set_quiet(quiet: bool) -> None.
+Rendering pipeline (all top-level, exact signatures):
+- def render_diagram(definition: str, mermaid_config: dict | None = None) ->
+  (Canvas, title, desc, Theme): preprocess, merge config (init directives win),
+  resolve theme (name from config["theme"], default "default"; fontFamily/fontSize
+  overrides), dispatch on the first word of the first statement (case-insensitive):
+  flowchart|graph, sequencediagram, classdiagram(-v2), statediagram(-v2),
+  erdiagram, pie; empty -> MermaidParseError("Empty diagram definition"); other ->
+  UnsupportedDiagramError; finally wrap the canvas in a 10 px margin
+  (DIAGRAM_MARGIN).
+- Parsers: parse_flowchart/parse_sequence/parse_class/parse_er/parse_state/
+  parse_pie(statements: Sequence[str]) -> FlowIR/SeqIR/ClassIR/ErIR/StateIR/PieIR.
+- Renderers: render_flowchart/render_sequence/render_class/render_er/render_state/
+  render_pie(statements: Sequence[str], theme: Theme, config: dict) -> Canvas.
+- Preprocessing: strip_comments, split_statements, parse_json_ish (json.loads then
+  ast.literal_eval), extract_init_directives (%%{init: ...}%%), extract_front_matter
+  (--- fenced; "config:" value parsed as JSON), extract_acc (accTitle/accDescr),
+  detect_diagram_type, preprocess_definition -> (statements, config, title, desc)
+  with CRLF normalization and merged config (front-matter config then inits).
+Drawing model:
+- Pt: TypeAlias = tuple[float, float]; NODE_SHAPES = (rect, rounded, stadium,
+  circle, double_circle, rhombus, hexagon, para, para_alt, trapezoid,
+  trapezoid_alt, cylinder, subroutine, asym).
+- @dataclass Prim: kind (rect|ellipse|polygon|polyline|text), x, y, w, h, rx, ry,
+  pts: tuple[Pt, ...], fill, stroke, stroke_width=1.0, dash, opacity=1.0,
+  lines: tuple[str, ...], size=16.0, anchor="middle", bold=False,
+  color="#333333", cls, eid.
+- @dataclass Canvas: w: float, h: float, prims: list[Prim].
+- @dataclass Theme: name="default", background="white", font_family='"trebuchet
+  ms", verdana, arial, sans-serif', font_size=16.0, node_fill="#ececff",
+  node_stroke="#9370db", node_text="#333333", node_stroke_width=1.0,
+  edge_stroke="#333333", edge_text="#333333", edge_label_bg="#e8e8e8",
+  cluster_fill="rgba(236, 236, 255, 0.5)", cluster_stroke="#9370db",
+  cluster_text="#333333", text_color="#333333", note_fill="#fff5ad",
+  note_stroke="#aaaa33", note_text="#333333", actor_fill="#ececff",
+  actor_stroke="#9370db", actor_text="#333333", signal_color="#333333",
+  signal_text="#333333", loop_text="#0000ff", activation_fill="#dddddd",
+  label_box_fill="#ececff", label_box_stroke="#9370db", pie_colors (12 hex
+  colors starting "#6f42c1", "#00cfce", "#fa8f16", "#5aa469", "#967aa8",
+  "#f9db6d", "#7fb7be", "#d7263d", "#a3d9ff", "#865d36", "#c3f584", "#9e0031").
+  get_theme(name, theme_variables) applies _THEME_OVERRIDES[name] then
+  themeVariables mapped through _THEME_VARIABLE_MAP (camelCase mermaid keys like
+  primaryColor/clusterBkg/actorBkg -> snake_case fields); unknown names use the
+  defaults. Dark-family themes (dark #14161f, neo-dark #0f172a, redux-dark
+  #1b1b23, redux-dark-color #17151e) swap the background and use light text
+  (#e8e8f0 / #e2e8f0 / #efe6ff / #ede7f6); light themes recolor nodes/edges/
+  clusters: neutral #f6f6f6/#999999, base #efefef/#9a9a9a, forest #cde498/
+  #13540c, neo #eef2ff/#3b82f6, redux #f3e8ff/#764abc, redux-color #ede7f6/
+  #5e35b1; "null" behaves like "default".
+- Geometry helpers: prim_bbox, shift_prims, with_margin, center_text, left_text,
+  shape_prims, arrowhead, crosshead, transform_prims, transformed_size (signatures
+  as in a typical build; arrowhead kinds: arrow, arrow_open, triangle_hollow,
+  diamond_fill, diamond_hollow, circle_fill, circle_hollow, dot, none; default
+  size 10.5).
+- Backends: canvas_to_svg(canvas, *, background="white", svg_id="my-svg",
+  css=None, font_family='"trebuchet ms", verdana, arial, sans-serif',
+  size=None, title=None, desc=None) -> str; canvas_to_pdf(canvas, *,
+  background="white", paper=None, size=None) -> bytes; canvas_to_png(canvas, *,
+  background="white", scale=1.0, size=None) -> bytes.
+- Text metrics: LINE_H = 1.25; char_width/text_width/wrap_text/fit_label/
+  lines_size with per-character weights: narrow set "iljt.,:;'`!|()[]{}/\ " (and
+  backslash, space) 0.30, wide set "mMWw@%&" 0.86, CJK ranges 1.00, uppercase
+  letters + digits + "#$+=" 0.62, else 0.53; bold multiplies by 1.07; tab counts
+  as 4 spaces.
+- Colors: parse_color(color) -> (r, g, b, a) floats 0..1 or None for
+  none/transparent; accepts #rgb/#rgba/#rrggbb/#rrggbbaa, rgb()/rgba() (clamped),
+  and a ~60-entry named table; normalize_color -> "#rrggbb" or "rgba(r, g, b,
+  a)" when alpha < 0.999.
+- Paths: relative_to(target, base) -> str with ".." segments; _scandir_glob(root,
+  pattern, *, recursive=False) -- os.scandir-based Path.glob/rglob drop-in.
+- Layout: layered_layout(sizes, edges, *, node_spacing=45.0, rank_spacing=70.0,
+  group_of=None) -> (positions, ranks).
+- Markdown: MERMAID_MD_RE finds fenced blocks opened by three backticks or three
+  colons followed by "mermaid" and closed by the same fence kind.
+- IR dataclasses (fields in parentheses): FNode(id, label, shape, group, classes,
+  style); FEdge(src, dst, style solid|dotted|thick, head, tail, label, weight=2,
+  style_overrides); FGroup(id, title, parent); FlowIR(direction, nodes, edges,
+  groups, class_defs, link_styles); SeqParticipant(id, label, actor);
+  SeqMessage(src, dst, arrow, label, src_flag, dst_flag); SeqNote(placement,
+  targets, text); SeqActivation(target, action); SeqBlock(kind, label, children);
+  SeqElse(label); SeqIR(participants, items, autonumber, autonumber_start=1,
+  title); ClsClass(name, annotations, members, note); ClsRel(left, right, op,
+  left_card, right_card, label); ClassIR(direction, classes, rels); ErAttr(type,
+  name, key, comment); ErEntity(name, attrs); ErRel(left, right, ltoken, rtoken,
+  dashed, label); ErIR(entities, rels); StState(id, label, kind state|start|end|
+  choice|fork|join, group, note); StTrans(src, dst, label); StateIR(direction,
+  states, trans, groups); PieIR(title, rows, show_data).
+- Exceptions: MermaidError(Exception); MermaidParseError(MermaidError);
+  UnsupportedDiagramError(MermaidParseError) with attribute diagram_type and
+  message "Diagram type '{type}' is not supported by the pure-Python renderer.
+  Supported types: " + ", ".join(SUPPORTED_DIAGRAMS).
+
+ARCHITECTURE & ALGORITHMS
+- Layer order: shebang, docstring, imports (argparse, ast, io, itertools, json,
+  math, os, re, sys, zlib, ThreadPoolExecutor, contextlib, dataclasses, fnmatch
+  translate, pathlib, typing), "from dh import atomic_write", "from loguru import
+  logger", then loguru configured to stderr with level from the LOGURU_LEVEL env
+  var (default "INFO") -- but never used for messages; all user output goes
+  through error/warn/info (colored via _red/_yellow unless NO_COLOR or non-tty).
+- Preprocessing: normalize newlines -> front matter -> %%{init:}%% directives ->
+  %% comments (outside quotes) -> accTitle/accDescr -> split into statements on
+  newlines and ";" (outside quotes/brackets).
+- Layout core (layered_layout): DFS marks back edges; longest-path ranking over
+  non-back edges; per-rank buckets ordered by declaration index with group
+  contiguity; 4 barycenter sweeps (neighbors = preds + succs, group-averaged
+  key); coordinates: ranks stacked with rank_spacing, buckets centered on the
+  widest rank, nodes spaced node_spacing. Shared by flowchart, class (60/80), ER
+  (70/90) and state (50/65, with group boxes).
+- Flowchart: statements are scanned into node parts and edge operators (_RUN_RE
+  -{2,}|={2,}|-\.[-.]*; style solid/thick/dotted by the run; head/tail from
+  leading "<"/"o"/"x" and trailing ">"/"o"/"x"; labels via "-- text --" or
+  "|text|"; "&" creates parallel edges); shapes via the 14 _SHAPE_RES wrappers
+  (((...))) double_circle, ([...]) stadium, ((...)) circle, [[...]] subroutine,
+  [(...)] cylinder, {{...}} hexagon, {...} rhombus, [/...\] trapezoid,
+  [\.../] trapezoid_alt, [/.../] para, [\...\] para_alt, [...] rect, (...) rounded,
+  >...] asym; ":::class" suffixes; subgraph/end with a group stack; classDef/
+  class/style/linkStyle/click handled (click ignored); node size = wrapped label
+  (max width 220) + padding 16/10, min 46x36, with shape-specific growth
+  (circle square, rhombus 1.6/1.7x, etc.); edge routing: forward bottom-to-top
+  (direct when |dx| < 6 else elbow at the midpoint), same-rank loops out the
+  right side (offset 26 + 14*loop_idx), backward edges around the right (30 +
+  16*loop_idx); self-loops exit bottom and re-enter top; linkStyle "default" or
+  index; thick edges stroke-width 3.5, dotted (5, 4); edge labels get a rounded
+  background box; whole layout computed top-down, then rotated by
+  transform_prims for BT/LR/RL (arrowheads transformed separately via
+  _transform_pts); clusters render as rx-6 rects with labels at (gx+8, gy+7).
+- Sequence: config keys actorMargin 50, messageMargin 35, mirrorActors true;
+  participants box width = label + 30 (min 120), height min 64 (actor) / 38;
+  lifelines dashed (4, 4) from header to mirror; messages: arrows -->> --> ->> ->
+  --x -x --) -) (dashed when the token starts "--", open head when it ends ")",
+  cross when it ends "x"); "+"/"-" flags around ids activate/deactivate;
+  activation bars 10 px wide, offset 4 px per depth; autonumber prefixes "N: ";
+  self-messages loop 40x22 px; notes (left/right/over, comma-separated targets)
+  20 px padding; blocks loop/alt/opt/par/and/critical/option/break/rect/box:
+  frames with "[kind] label" boxes, dashed else dividers (4, 3), box/rect
+  background rectangles (opacity 0.3).
+- Class: relationship ops <|-- --|> <|.. ..|> *-- --* *.. ..* o-- --o o.. ..o
+  --> <-- ..> <.. -- .. (inheritance triangle_hollow, composition diamond_fill,
+  aggregation diamond_hollow, dependency arrow, dashed when ".."); members and
+  <<annotations>> (rendered inside guillemets chr(0xAB)/chr(0xBB)); "note for X
+  "text"" draws a note above the class; "List~T~" generics become "List<T>";
+  cardinalities as quoted labels at the ends.
+- ER: attribute rows "type name [PK|FK|UK] ["comment"]" (non-matching rows become
+  comment-only attributes); relationships "A ltoken (--|..) rtoken B : label"
+  with tokens from } | o { ; entity header band (30 px, node_stroke at 0.25
+  opacity); cardinality chips offset perpendicular 14 px at 30% along the end
+  segments.
+- State: "[*]" start/end pseudo states (__start__, __endN__); state kinds
+  choice/fork/join via <<...>>; composite "state X {" groups (cluster boxes);
+  transitions "A --> B : label" (dest may be bracketed); notes left/right/over;
+  layout rotated by direction like flowcharts.
+- Pie: slices at (150, title_h + 150) radius 110, polygon steps
+  max(2, int(sweep/0.06) + 1), percentage labels "{pct:.1f}%" at 0.62r (>= 8%)
+  else 1.16r, legend to the right (swatch 14x14, 26 px rows), showData appends
+  " ({value:g})" to legend text.
+- SVG backend: XML declaration; svg attrs xmlns/width/height (height omitted when
+  size is set; style gets background-color and max-width/max-height then),
+  viewBox, font-family, id; <title>/<desc>; themeCSS in a CDATA style block with
+  "]]>" escaped; numbers via _num (2 decimals, trailing zeros stripped, "-0" ->
+  "0"); text as tspans (first at y + 0.8 * line-height, then dy = line-height).
+- PDF backend: PDF 1.4, single page; CSS px -> points factor 0.75; y-axis flip;
+  round caps/joins ("1 J 1 j"); background rectangle; rect (rounded via kappa
+  0.5522847498307936 beziers), ellipse (4 beziers), polygon, polyline, text
+  (BT/Tf/Td/Tj/ET, Helvetica F1 / Helvetica-Bold F2, WinAnsiEncoding, Latin-1
+  with cp1252 fallback "?"); alpha via ExtGState objects (/ca /CA); FlateDecode
+  content stream; paper sizes (points): Letter 612x792, Legal 612x1008, Tabloid
+  792x1224, Ledger 1224x792, A0 2384x3370, A1 1684x2384, A2 1191x1684, A3
+  842x1191, A4 595x842, A5 420x595, A6 298x420; diagram centered and scaled to
+  fit (never enlarged) on paper pages; xref/trailer written correctly.
+- PNG backend: Pillow; effective scale = scale * min(1, size / max(w, h)); render
+  at 2x supersampling then LANCZOS downsample; semi-transparent prims composited
+  via per-prim overlay layers; dashed polylines drawn as separate segments;
+  fonts: MMDC_FONT env override first, then an ordered candidate list of system
+  font paths (Android/Termux/Debian/Arch/macOS), bold variants first, then
+  recursive /usr/share/fonts globs, finally ImageFont.load_default(size=px)
+  (Pillow >= 10.1) or load_default(); missing Pillow raises MermaidError with
+  the install hint message.
+
+EDGE CASES & ERROR HANDLING
+- Empty definition -> MermaidParseError("Empty diagram definition"); unknown
+  diagram keyword -> UnsupportedDiagramError listing the 8 supported types.
+- Lenient parsing everywhere: unrecognized statements inside sequence/ER/pie/
+  class/state are ignored; shape-wrapped bare labels get anonymous ids
+  ("anonN"); participants referenced before declaration are auto-created.
+- Unparseable colors -> parse_color returns None (paint skipped); normalize to
+  #rrggbb or rgba() for the backends.
+- error() exits 1 for: bad CLI combinations, missing input/config/CSS files,
+  invalid JSON configs, stdout with multiple inputs, artefacts without Markdown,
+  missing output directory, icon-pack validation failures.
+- icon packs: -O values must resolve to "{pack}/icons.json" (JSON object with a
+  string "prefix"); -N values are "name#url" with http(s):// or file:// URLs;
+  both are validated then only passed through to parseMMDOptions.
+- cli() catches MermaidError and OSError via error(str(exc)), any other Exception
+  via error(f"{type(exc).__name__}: {exc}"); SystemExit propagates.
+- Atomic writes for every output file (temp file + rename via dh.atomic_write);
+  stdout output goes through sys.stdout.buffer.
+- Text wider than its box is word-wrapped with hard breaks of over-long words.
+
+NON-FUNCTIONAL
+- Deterministic: no randomness, no timestamps in output; identical input yields
+  identical bytes.
+- Performance: Markdown charts render on a thread pool (-j, default cpu/2);
+  layout is O(V+E) per sweep with 4 sweeps; PNG supersampling fixed at 2x.
+- Portability: pure stdlib except optional Pillow; sibling dh module provides
+  atomic_write; Python 3.12+ (StrEnum-free, NoReturn/TypeAlias typing); works on
+  Termux (shebang, font paths) and desktop Linux; never launches a subprocess.
+- The module docstring is NOT wired into argparse; the parser description is a
+  fixed string."""
 
 from __future__ import annotations
 import argparse

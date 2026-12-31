@@ -1,4 +1,100 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""PROMPT: xentity.py, a CLI that extracts top-level
+constants, classes, functions and import/try-import blocks from Python files
+(LibCST-based) and writes them, grouped by source folder, under ./output/.
+
+PURPOSE & SCOPE
+- Termux/Linux script with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python' for harvesting entity definitions from a codebase.
+- Deps: libcst (parsing plus libcst.metadata positions), rich, and the
+  external shared module dh providing SKIP_DIRS (names of directories to
+  prune) and atomic_write(path, text).
+
+FUNCTIONAL REQUIREMENTS
+- CLI (argparse, no description): positional 'paths' (nargs='*', type=Path,
+  default [Path()]); store_true flags '--const', '--class' (dest='classes'),
+  '--function', '--import' (dest='imports'). Selected kinds form the
+  extraction set; none selected means all of ALL_KINDS.
+- File discovery: skip symlinked inputs and files; prune directories in
+  dh.SKIP_DIRS or starting with '.'; a file is Python when its suffix is
+  '.py', or it has no suffix and its first 200 bytes start with b'#!' and
+  contain b'python'; never emit anything under the resolved output dir;
+  de-duplicate by resolved path.
+- Entity extraction: top-level statements whose kind is wanted are emitted as
+  (kind, module.code_for_node(stmt).rstrip()). Kinds: ClassDef -> 'class';
+  FunctionDef/AsyncFunctionDef -> 'function'; Assign (any Name target) or
+  AnnAssign (Name target) with a constant-style name -> 'const'.
+- Import extraction (when 'import' wanted): collect every Import/ImportFrom
+  and Try node with its ancestor stack; keep Try nodes containing an import
+  below them, reduce to the outermost such Trys, and add all imports not
+  below any of those Trys; for each kept node slice the original source lines
+  from PositionProvider start.line through end.line (end.line - 1 when
+  end.column == 0) and textwrap.dedent the slice.
+- Output: per source folder (resolved parent relative to cwd, else
+  '_external/<parent-name>'), write OUT_DIR/<folder>/<out_name>; out_name is
+  'const.py'/'classes.py'/'funcs.py'/'imports.py' for a single selected kind,
+  'extracted.py' otherwise; one file's texts join with a blank line, files in
+  a folder likewise; written via dh.atomic_write.
+- Progress: one stdout line per file '[i/n] <name> c1|c2|...' with per-kind
+  counts (green when > 0, dim when 0) in ORDER; final line 'Done! Processed
+  <n> file(s) [kinds=[...]] in <elapsed>.2f s'.
+
+PUBLIC INTERFACE
+- OUT_DIR: Path = Path('output'), created at import time via
+  mkdir(exist_ok=True) (module-level side effect, no parents=True).
+- ALL_KINDS: set[str] = {'class', 'function', 'const', 'import'}; ORDER:
+  tuple[str, str, str, str] = ('const', 'class', 'function', 'import').
+- _FILENAME_MAP: dict[frozenset[str], str] = single-kind sets to 'const.py',
+  'classes.py', 'funcs.py', 'imports.py'.
+- _is_const_name(name: str) -> bool: non-empty, .isupper(), and
+  name.replace('_', '').isalnum().
+- _filter_trys_and_imports(import_nodes: list[tuple[cst.CSTNode,
+  tuple[cst.CSTNode, ...]]], try_nodes: list[tuple[cst.CSTNode,
+  tuple[cst.CSTNode, ...]]]) -> list[cst.CSTNode]: id()-based; outermost
+  import-containing Trys plus imports outside those Trys.
+- _cst_classify(node: cst.CSTNode) -> str | None.
+- _extract_libcst(src: str, want: set[str]) -> list[tuple[str, str]].
+- _is_python_file(path: Path) -> bool; _walk_dir(root: Path) ->
+  Iterator[Path] (os.walk, followlinks=False); walk_py_files(inputs:
+  list[Path]) -> Iterator[Path].
+- _select_kinds(args: argparse.Namespace) -> set[str]: flag union or
+  set(ALL_KINDS).
+- _output_filename(want: set[str]) -> str: _FILENAME_MAP lookup with
+  frozenset(want), fallback 'extracted.py'.
+- _worker(task: tuple[str, list[str]]) -> tuple[str, dict[str, int],
+  list[str]]: task is (path string, sorted kinds); OSError or
+  UnicodeDecodeError on read, or any Exception from extraction, returns
+  (path, all-zero counts, no texts).
+- _truncate(s: str, w: int) -> str: s when it fits; s[:w] when w <= 1; else
+  s[:w - 1] + chr(0x2026) (single-char ellipsis).
+- _display(i: int, n: int, path_str: str, counts: dict[str, int],
+  want: set[str], console: Console) -> None: rich Text with cyan '[i/n] ',
+  file name truncated and ljust-ed to max(console.width - len('[i/n]') -
+  digits_and_separators_width - 3, 8), then counts separated by '|';
+  printed with highlight=False, soft_wrap=True.
+- _rel_folder(py: Path) -> Path.
+- main() -> None; __main__ guard: raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- LibCST code_for_node preserves decorators, comments and formatting; import
+  ranges come from MetadataWrapper + PositionProvider.
+- _ImportTryVisitor(cst.CSTVisitor) keeps a node stack; on_visit records
+  Import/ImportFrom and Try nodes with tuple(stack) (node pushed after being
+  recorded); on_leave pops.
+- More than one discovered file -> multiprocessing.Pool(4) with
+  imap_unordered(_worker, tasks), results displayed as they arrive and
+  collected; a single file is processed inline.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable or unparseable files count as processed with zero counts and no
+  text; they never abort the run.
+- Symlinks never followed; output dir excluded from its own walks; zero files
+  -> 'No Python files found.' (yellow) and normal exit.
+
+NON-FUNCTIONAL
+- Atomic writes via dh.atomic_write; output subdirs created with
+  parents=True, exist_ok=True; elapsed time via time.perf_counter()."""
+
 from __future__ import annotations
 import argparse
 from collections import defaultdict

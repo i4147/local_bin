@@ -1,19 +1,155 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-pip-search: fast substring search over PyPI package names.
+r"""PROMPT: pip_srarch_db.py -- "pip-search", a stdlib+loguru CLI that
+searches PyPI package names by substring against a compact WITHOUT ROWID SQLite database (with
+PEP 503 normalization, auto-migration of legacy FTS5 schemas, JSON/online rebuild, and
+in-memory fallback search).
 
-Placate-style minimal SQLite DB (stdlib only): - Plain WITHOUT ROWID
-table, no FTS5 trigram index (trigram index is ~5-10x the table size;
-a LIKE full-scan over ~500k short names is ~20ms in C and far
-smaller/faster to build). - name TEXT PRIMARY KEY: names stored once,
-sorted, deduped for free. - Counts as compact INTEGERs; ranking done
-in SQL (ORDER BY + LIMIT), no Python heapq over all matches. - Build
-with small page_size, journal/sync off, sorted inserts, VACUUM. - PEP
-503 normalization on write and search (case + -_. equivalent). - Old
-3-column FTS5 DBs are auto-migrated on first search/--optimize.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI for Termux/Android (shebang
+  "#!/data/data/com.termux/files/usr/bin/env python"). Dependencies: loguru only (configured at
+  import: logger.remove(); logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL",
+  "INFO"), format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>
+  {message}</level>")); everything else stdlib (sqlite3, urllib.request).
+- Storage philosophy (must be preserved): a plain WITHOUT ROWID table "packages" with no FTS5
+  index -- LIKE full-scans over ~500k short names are faster and far smaller than a trigram
+  index; names are the TEXT PRIMARY KEY (stored once, sorted, deduped); counts are compact
+  INTEGERs; ranking happens in SQL (ORDER BY + LIMIT), never in Python over all matches; builds
+  use small page_size, journal/sync off, sorted inserts, VACUUM; PEP 503 normalization on both
+  write and search; legacy 3-column FTS5 databases auto-migrate on first search or --optimize.
 
-"""
+PUBLIC INTERFACE (exact)
+- Constants: DB_PATH: Path = Path(os.environ.get("PIP_DB") or "/sdcard/data/pip.db")
+  (Android/Termux default path, overridable via env PIP_DB); DEFAULT_LIMIT: int = 20;
+  DEFAULT_TABLE: str = "packages"; SIMPLE_API_URL: str = "https://pypi.org/simple/";
+  _PEP503_RE: re.Pattern[str] = re.compile(r"[-_.]+").
+- normalize_name(name: str) -> str: PEP 503 -- strip, lowercase, runs of - _ . collapsed to a
+  single "-".
+- _escape_like(s: str) -> str: backslash-escape backslash, % and _ (for LIKE ... ESCAPE '\').
+- connect_db(path: Path, *, readonly: bool = False) -> sqlite3.Connection: readonly sets
+  PRAGMA query_only=ON, temp_store=MEMORY, cache_size=-16000, mmap_size=268435456; read-write
+  sets journal_mode=OFF, synchronous=OFF, temp_store=MEMORY, cache_size=-64000,
+  mmap_size=268435456.
+- detect_table(con) -> tuple[str, str, str, str, bool] | None: find the package table and
+  return (table, name_col, month_col, all_col, is_fts5). Prefer sqlite_master row for the
+  DEFAULT_TABLE with exactly 3 columns (is_fts5 = "fts5" appears in its CREATE sql, lowercase);
+  otherwise scan non-sqlite_% tables, skipping FTS5 shadow tables ending in _data/_idx/
+  _docsize/_config, returning the first 3-column table; None when nothing matches.
+- migrate_if_needed(con) -> None: no-op when detect_table already yields (packages, name,
+  monthly, all_time, non-fts). Otherwise print "Migrating old schema to compact format (run -u
+  for full rebuild)..." to stderr, PRAGMA page_size=1024, read all rows, normalize names,
+  coerce counts with int() fallback 0, keep the record with the max all_time per name, drop the
+  old table plus its four FTS5 shadow tables, CREATE the canonical table, executemany sorted
+  records, commit, VACUUM.
+- resolve_json_path() -> Path: first existing of Path("packages.json"), Path("pip.json"),
+  DB_PATH.parent/"packages.json", DB_PATH.parent/"pip.json"; else prompt via input("Neither
+  packages.json nor pip.json found. Enter JSON file path: "), strip quotes, expanduser;
+  sys.exit with "No JSON file path provided." or f"File not found: {p}" on failure.
+- load_json_records(json_path: Path) -> list[tuple[str, int, int]]: expect a top-level JSON
+  list of [name, monthly, all_time] rows; sys.exit on read/parse errors ("Failed to read JSON
+  file: {e}", "Invalid JSON format: expected a top-level list."); skip non-list/short items;
+  normalize names, int() counts with 0 fallback, dedupe keeping max all_time.
+- fetch_online_names(timeout: int = 30) -> list[str]: GET SIMPLE_API_URL with headers Accept
+  "application/vnd.pypi.simple.v1+json" and User-Agent "pip-search/1.0 (stdlib)", parse JSON,
+  collect normalized names from data["packages"][*]["name"]; sys.exit("Online fetch failed:
+  {e}") on URLError/OSError/JSONDecodeError and ("Online fetch failed: unexpected response.")
+  for non-dict payloads; returns a sorted set.
+- build_database(con, records) -> None: PRAGMA page_size=1024; drop any detected legacy table
+  plus shadow suffixes (_data, _idx, _docsize, _config) and the DEFAULT_TABLE; CREATE TABLE
+  packages (name TEXT PRIMARY KEY, monthly INTEGER NOT NULL DEFAULT 0, all_time INTEGER NOT
+  NULL DEFAULT 0) WITHOUT ROWID; sort records by name, executemany, commit, VACUUM,
+  PRAGMA optimize.
+- update_database(con, records) -> None: print f"Updating database with {len(records):,}
+  packages..." to stderr, delegate to build_database, print "Database updated successfully."
+  (stdout).
+- _where_clause(keyword, *, exact, prefix, nonzero_only, min_downloads) -> tuple[str,
+  list[str | int]]: normalized keyword; "name = ?" when exact; else "name LIKE ? ESCAPE '\'"
+  with escaped+"%" (prefix) or "%"+escaped+"%" (substring); append "(monthly != 0 OR all_time
+  != 0)" when nonzero_only and "all_time >= ?" when min_downloads > 0; joined with " AND ".
+- search_db(con, keyword, limit, *, nonzero_only=False, exact=False, prefix=False,
+  min_downloads=0, sort='downloads') -> list[tuple[str, int, int]]: empty keyword -> [];
+  SELECT name, monthly, all_time FROM packages WHERE ... ORDER BY "name ASC" when sort ==
+  "name" else "all_time DESC, name ASC" LIMIT ?; returns plain tuples.
+- count_db(con, keyword, *, nonzero_only=False, exact=False, prefix=False, min_downloads=0)
+  -> int: same WHERE, SELECT COUNT(*).
+- search_list(records, keyword, limit, *, nonzero_only=False, exact=False, prefix=False,
+  min_downloads=0, sort='downloads') -> list[tuple[str, int, int]]: pure-Python equivalent for
+  in-memory records (used for --online and JSON fallback): filters by nonzero/min-downloads/
+  exact/prefix/substring on normalized names, sorts by name or (-all_time, name), truncates to
+  limit.
+- print_db_stats(con, db_path, table) -> None: prints "Database: {path}", "Packages: {n:,}",
+  "Size: {bytes:,} bytes ({MB:.1f} MB)", "Page size: {p}, Pages: {c:,}" (PRAGMA page_count /
+  page_size).
+- optimize_database(con, db_path) -> None: commit, VACUUM, PRAGMA optimize, print "Optimized
+  {path}: {before:,} -> {after:,} bytes".
+- emit_count(count, *, json_output) -> None: json.dumps({"count": n}) or bare count.
+- emit_rows(rows, keyword, *, json_output) -> None: JSON list of {"name", "monthly",
+  "all_time"} (indent=2); text mode prints "No matches for {keyword}." when empty else one
+  "{name} {monthly} {all_time}" line per row.
+- main() -> int; __main__ guard: raise SystemExit(main()).
+
+CLI SURFACE (argparse; description "Search PyPI packages by substring (compact SQLite,
+placate-style)."; epilog "Examples: pip-search django | pip-search --exact django | pip-search
+--prefix dja | pip-search --online django | pip-search -u | pip-search --stats")
+- keyword: nargs "?", help "substring to search for (case-insensitive, PEP 503 normalized)".
+- -n/--limit: int, default 20, "max results (default: 20)".
+- -z/--nonzero: store_true, "exclude packages with 0 monthly and 0 all-time downloads".
+- -u/--updatedb/--update: store_true, "rebuild database from JSON (or online with --online)".
+- -o/--online: store_true, "search online via PyPI Simple API (no local DB needed); with -u,
+  rebuild DB from online names (counts = 0)".
+- -d/--db: type Path, default DB_PATH, help f"database path (default: {DB_PATH}; env PIP_DB)".
+- -j/--json-file: type Path, default None, "JSON input file for -u (default: auto-detect
+  packages.json/pip.json)".
+- -e/--exact: store_true, "exact name match only"; -p/--prefix: store_true, "prefix match
+  only"; -m/--min-downloads: int, default 0, "only packages with all-time downloads >= N".
+- -s/--sort: choices ["downloads", "name"], default "downloads", "sort order (default:
+  downloads)".
+- -c/--count: store_true, "print match count only"; -J/--json (dest json_output): store_true,
+  "output as JSON"; -S/--stats: store_true, "show database stats and exit"; -O/--optimize:
+  store_true, "VACUUM database to reclaim space and exit"; -t/--timeout: int, default 30,
+  "online fetch timeout in seconds (default: 30)".
+- Validation via ap.error (exit 2): "--limit must be >= 0", "--min-downloads must be >= 0",
+  "--exact and --prefix are mutually exclusive", "--timeout must be > 0".
+
+COMMAND SEMANTICS
+- --stats: require the DB file (sys.exit f"Database not found: {db_path}" otherwise), open
+  readonly, detect the table (sys.exit "No package table found in database." when None), print
+  stats, return 0.
+- --optimize: same existence check, open read-write, migrate_if_needed then
+  optimize_database, return 0.
+- -u: with --online fetch names (records = [(n, 0, 0)]), warn "Note: online rebuild has no
+  download counts (all 0)." on stderr, sys.exit("No packages fetched online.") when empty;
+  without --online use --json-file (existence-checked) or resolve_json_path, then
+  load_json_records (sys.exit "No valid package records found in JSON." when empty). mkdir -p
+  the DB parent, update_database, return 0.
+- Search keyword: prompt with input("Search package: ") when omitted; empty answer prints "No
+  keyword given." and returns 0.
+- --online search: when nonzero/min-downloads given, warn "Note: online results have no
+  download counts; -z/--min-downloads will filter everything out." on stderr; fetch names,
+  search_list with limit (sys.maxsize when --count), emit, return 0.
+- Local DB search: open the DB readonly when the file exists; detect the table (sys.exit "No
+  package table found in database. Run with -u to initialize it." when None); when the schema
+  is legacy (not exactly packages/name/monthly/all_time/non-fts) reopen read-write, migrate,
+  reopen readonly; then count_db or search_db per --count; emit; return 0.
+- Fallback when the DB file is missing: try --json-file, then DB parent "pip.json" then
+  "packages.json"; print f"DB not found, searching {path}..." to stderr and search_list over
+  the loaded records; otherwise sys.exit(f"Index not found: {db_path} (and no fallback JSON).
+  Run with -u to create it, or use --online.").
+
+EDGE CASES & ERROR HANDLING
+- sys.exit(str) paths (message on stderr, exit code 1): missing DB for --stats/--optimize,
+  missing/unreadable JSON, failed online fetch, missing package table, missing index with no
+  fallback.
+- Non-numeric counts and malformed rows degrade to 0 / skipped rather than crashing.
+- Duplicate names collapse to the record with the highest all_time count everywhere (load,
+  migrate, build).
+- Empty normalized keyword always yields zero results (never a full scan).
+
+NON-FUNCTIONAL
+- Deterministic output ordering: "all_time DESC, name ASC" (default) or "name ASC".
+- Read-only searches never write to the DB; migration is the only automatic write path.
+- DB tuning pragmas per connection mode; page_size 1024 for compact builds.
+- The /sdcard default path assumes Android/Termux; desktop users override with PIP_DB or -d."""
 
 from __future__ import annotations
 import argparse

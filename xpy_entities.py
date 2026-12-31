@@ -1,14 +1,259 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Unified Python code-entity extractor (libcst edition).
+r"""PROMPT: xpy_entities.py, a unified Python code-entity extractor CLI
+built on libcst that pulls functions, methods, classes and UPPER_CASE constants out of source
+files, directory trees and zip/tar/wheel archives, and emits them as runnable .py snippets, txt
+listings, JSON, or SQLite rows.
 
-Subcommands:
-    extract, nodes, sexpr, funcnames, constants.
-    Requires: libcst>=1.0.
-    Optional: zstandard (for .zst archives).
+PURPOSE & SCOPE
+- Single-file CLI with five subcommands: extract, nodes, sexpr, funcnames, constants.
+- Extraction must use libcst (never the ast module); requires libcst >= 1.0.
+- Optional dependency zstandard: import as zstd in a module-level try/except setting HAS_ZSTD
+  (zstd = None on ImportError); needed only for .tar.zst/.zst archives.
+- Must import from the shared sibling helper module dh: SKIP_DIRS (set of directory names pruned
+  from walks) and atomic_write(path, text, encoding=...) (atomic text-file write).
+- Target Linux and Termux/Android, Python 3.11+; first line is the Termux env-python shebang.
 
-"""
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND extract
+- Options: paths (nargs="*", Path, default cwd); --backend (choices ast|libcst|tree-sitter,
+  default None, help suppressed; any value other than None or "libcst" logs
+  "[warn] --backend is deprecated; libcst is always used"); --layout (by-type|by-folder|by-file|
+  flat, default by-type); --format (py|txt|json|db|py+json, default py); --kinds (type=parse_kinds,
+  default parse_kinds("function,class,constant,method")); --scope (all|top-level, default all);
+  -o/--output (Path, default "output"); --db-path (Path, default "ext.db"); --db-reset;
+  --global-imports; --archives; --toc; --name-filter REGEX (type=compile_regex, default None);
+  --exclude-private; --no-imports; -j/--jobs (int, default 1, 0 = all CPUs); --dry-run; --strict.
+- Common flags on every subcommand: -q/--quiet, -v/--verbose; extract, nodes and constants also
+  take --skip-dir NAME (repeatable, default []).
+- Resolve input paths (default [Path.cwd()]), drop non-existent ones; if none remain print
+  "No valid input paths." to stderr and return 1.
+- Discovery: direct file arguments classified by suffix (.py, or archive when --archives);
+  directories walked with os.walk pruning dirnames in the skip set (sorted), filenames sorted;
+  collect .py paths plus archive paths whose lowercased name ends in ARCHIVE_SUFFIXES. Log
+  "Discovered %d python file(s), %d archive(s)."
+- Workers: --jobs 0 -> os.cpu_count() or 1, else max(1, jobs). With jobs == 1 parse lazily
+  in-process; otherwise a concurrent.futures.ProcessPoolExecutor (imported lazily inside the
+  command handler) maps _parse_job over the materialized job list with chunksize=8.
+- Per-file parse failures log "[warn] cannot parse %s: %s" and count as errors; successes log
+  debug "%s: %d entities".
+- Filter entities by kinds set, by --name-filter (re.search on entity name, when given), and by
+  --exclude-private. Log "Extracted %d entities."
+- --dry-run prints f"{e.type:9} {e.full_name}   ({e.path}:{e.line_start})" per entity, logs
+  "Dry run: nothing written.", and writes nothing.
+- Otherwise mkdir the resolved output dir and write by --format: py -> one file per entity
+  (py+json additionally writes a sidecar JSON per entity); txt -> write_txt_entities; json ->
+  entities.json containing json.dumps([asdict(e) for e in ...], indent=2, ensure_ascii=False)
+  written atomically; db -> write_db then log "Wrote %d rows to %s" with args.db_path.
+- --global-imports also writes output/global_imports.py (log "Global imports -> %s"); --toc
+  writes output/TOC.txt with one f"{e.type:9} {e.full_name}   ({e.path})" line per entity sorted
+  by (type, full_name) (log "TOC -> %s").
+- Unless --quiet, print to stdout: "=" * 40, "EXTRACTION SUMMARY", "-" * 40, one
+  f"  {kind:<12}: {n}" line per kind sorted, f"  {'total':<12}: {count}", then
+  f"  {'parse errors':<12}: {n}" only when errors occurred, then "-" * 40.
+- Exit 0 normally; exit 2 when --strict and any parse error occurred.
+
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND nodes
+- Options: paths (nargs="*"); --kind (class|func|docstrings|comments|all, default func);
+  -o/--output (Path, default "output"); --filename (default "imports.py").
+- Walk directories (never archives) pruning skip dirs; per .py file read utf-8 with
+  errors="replace" (OSError -> skip silently), then extract_nodes(src, kind); parse failures log
+  "[warn] cannot parse %s: %s" and skip the file.
+- Group per source folder: append "\n\n".join(nodes) to that folder's chunk list, then write
+  out_dir/safe_name(folder.name or "root")/args.filename containing "\n\n".join(chunks) via
+  atomic_write. Log "Done. kind=%s processed %d folder(s) -> %s/". Always returns 0.
+
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND sexpr
+- Options: paths (nargs="*", default cwd; directories scanned recursively for *.py); --pretty;
+  --max-depth (int, default 0 = unlimited); --with-trivia.
+- No files -> "No input files." on stderr, return 1. Must first raise the recursion limit to at
+  least 20000 via sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000)).
+- Per file: read strict utf-8; OSError/UnicodeDecodeError -> "Error: cannot read '{path}': {exc}"
+  on stderr, status 1; any other exception -> "Error: cannot parse '{path}': {first-line message}".
+- With more than one file print a f"{path}:" header line; then print the render_sexpr output for
+  the whole module. Return the accumulated status (0 or 1).
+
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND funcnames
+- Options: paths (nargs="*", default cwd, directories scanned recursively); --skip-main
+  (argparse.BooleanOptionalAction, default True); --include-async; --lines.
+- Same file collection as sexpr; error handling: FileNotFoundError -> "Error: file '{path}' not
+  found."; OSError/UnicodeDecodeError -> "Error: cannot read '{path}': {exc}"; other exceptions ->
+  "Error: syntax error in '{path}': {first-line message}"; each sets status 1 and continues.
+- Collect (name, start line) for every FunctionDef (nested included) where --include-async or the
+  def is not asynchronous; drop the literal name "main" while --skip-main is on.
+- Print f"{path}:" header when multiple files; "No functions found." when the filtered list is
+  empty (still a success); otherwise "Functions found{label}:" where label is " (excluding
+  'main')" when skipping main, then one f"  - {name}" line plus f" (line {line})" when --lines.
+
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND constants
+- Options: paths (nargs="*"); --format (py|list, default py); -o/--output (Path, default
+  "output"); --exclude-private.
+- Walk directories (never archives); per file run extract_entities(scope="top-level",
+  infer=False); parse failures log "[warn] syntax error in %s: %s"; keep entities of type
+  "constant"; optionally drop private names.
+- --format list: print f"{e.name} = {e.value}   # {e.path}:{e.line_start}" per constant, then a
+  blank line and "Total constants found: {n}"; return 0.
+- --format py: write out_dir/const.py starting with the line "# Automatically generated constants
+  file" followed by a blank line; iterate constants sorted by name, skip empty values and
+  duplicate "NAME = VALUE" lines, writing f"# From: {e.path}:{e.line_start}" then the assignment
+  then a blank line each time; print "Wrote {n} unique constants to {out}"; return 0.
+
+PUBLIC INTERFACE
+- Dataclasses (both @dataclass(slots=True)):
+  - Entity(name: str, full_name: str, type: str, source: str, path: str, imports: list[str] =
+    field(default_factory=list), line_start: int = 0, line_end: int = 0, docstring: str = "",
+    parent: str = "", decorators: list[str] = field(default_factory=list), value: str = "") -
+    one extracted definition or constant.
+  - ParseResult(path: str, entities: list[Entity] = field(default_factory=list), imports:
+    list[str] = field(default_factory=list), error: str = "") - per-source outcome; error holds
+    the first-line message of a parse failure.
+- Command handlers, each (args: argparse.Namespace) -> int: cmd_extract, cmd_nodes, cmd_sexpr,
+  cmd_funcnames, cmd_constants.
+- Small helpers: _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+    Iterator[Path]; _from(module: str, *names: str) -> dict[str, str]; _imp(*mods: str) ->
+    dict[str, str]; infer_imports(source: str) -> list[str]; safe_name(s: str) -> str;
+    unique_path(base: Path) -> Path; parse_kinds(spec: str) -> set[str]; compile_regex(spec: str)
+    -> re.Pattern[str]; is_private(name: str) -> bool; raw_docstring(node: cst.FunctionDef |
+    cst.ClassDef, module: cst.Module) -> str | None; _parse_job(job: tuple[str, str, str, bool])
+    -> ParseResult; _collect_py_inputs(paths: Sequence[Path]) -> list[Path].
+- Extraction and IO: extract_entities(source: str, path: str, scope: str = "all", infer: bool =
+  True) -> ParseResult; find_python_files(roots: Iterable[Path], include_archives: bool = False,
+  skip_dirs: set[str] | None = None) -> tuple[list[Path], list[Path]]; read_zip_members /
+  read_tar_members / read_archive_members (each (path: Path) -> Iterator[tuple[str, str]]);
+  iter_sources(pys: Sequence[Path], archives: Sequence[Path]) -> Iterator[tuple[str, str]];
+  write_py_entity(entity: Entity, out_dir: Path, layout: str, include_imports: bool = True) ->
+  Path; write_json_metadata(entity: Entity, py_path: Path) -> Path; write_txt_entities(entities:
+  list[Entity], out_dir: Path) -> None; write_db(entities: list[Entity], db_path: Path, reset:
+  bool = False) -> None; write_global_imports(imports: Iterable[str], out_dir: Path) -> Path;
+  extract_nodes(source: str, kind: str) -> list[str]; render_sexpr(module: cst.Module, node:
+  cst.CSTNode, *, with_trivia: bool, max_depth: int, pretty: bool, level: int = 0) -> str.
+- CLI: build_parser() -> argparse.ArgumentParser; configure_logging(quiet: bool, verbose: bool)
+  -> None; main(argv: Sequence[str] | None = None) -> int.
+- Visitor classes: EntityCollector(cst.CSTVisitor) (METADATA_DEPENDENCIES = (PositionProvider,);
+  __init__(module, path, scope="all", infer=True); helpers _code, _span, _def_source,
+  _decorators, _imports_for, _record_import, _add_constant; visitors visit_Import,
+  visit_ImportFrom, visit_ClassDef, leave_ClassDef, visit_FunctionDef, visit_Assign,
+  visit_AnnAssign); _DocstringCollector(cst.CSTVisitor); _FuncNameCollector(cst.CSTVisitor)
+  (METADATA_DEPENDENCIES = (PositionProvider,); __init__(include_async: bool)).
+- Module constants: log = logging.getLogger("merged"); UPPER_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$");
+  VALID_KINDS = frozenset({"function", "method", "class", "constant"}); ARCHIVE_SUFFIXES =
+  (".whl", ".zip", ".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.xz", ".zst"); STDLIB_IMPORTS:
+  dict[str, str]; _STDLIB_RE; NODE_KIND_MAP = {"class": {"class"}, "func": {"func"}, "comments":
+  {"comment"}, "all": {"class", "func", "comment"}}; _TRIVIA (trivia node types).
+- __main__ guard: raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Pipeline: iter_sources yields (label, text) for each .py file (str(path), read utf-8
+  errors="replace") then each archive member (label f"{archive-name}::{member-name}");
+  extract_entities parses with cst.parse_module and visits through
+  MetadataWrapper(module, unsafe_skip_copy=True).
+- EntityCollector semantics:
+  - Records the rendered source of every Import/ImportFrom encountered (deduplicated, in order)
+    into ParseResult.imports; the visit methods return False so import children are skipped.
+  - ClassDef -> Entity(type="class"); FunctionDef -> "method" when inside a class body, else
+    "function"; full_name joins enclosing class names with "_" (e.g. "Outer_Inner"); parent is the
+    immediate enclosing class name or "".
+  - scope="all": class bodies are descended into (class name stack pushed in visit_ClassDef,
+    popped in leave_ClassDef) and top-level function bodies are descended into (nested defs become
+    entities too), but method bodies are never descended. scope="top-level": class and function
+    bodies are not descended, so only module-level defs are recorded.
+  - Entity source is module.code_for_node with leading_lines and decorators stripped (decorators
+    captured separately as "@" + rendered decorator); small statements are rendered with the
+    semicolon reset to MaybeSentinel.DEFAULT; docstring via node.get_docstring() or "".
+  - Line span from PositionProvider: (start.line, end.line), with end decremented by 1 when the
+    node ends at column 0 of a following line.
+  - Constants: only at module level (empty class stack), only single-target Assign or AnnAssign
+    whose target is a cst.Name matching UPPER_RE; value is the rendered right-hand side ("" when
+    absent); imports/docstring/decorators left empty.
+  - infer=True: per-entity imports = infer_imports(rendered source of that entity).
+- infer_imports: regex-scan the snippet for the curated stdlib names and emit the corresponding
+  import statement per matched name, in STDLIB_IMPORTS insertion order, deduplicated.
+- STDLIB_IMPORTS content: "from typing import X" entries for List, Dict, Optional, Tuple, Set,
+  Any, Union, Callable, Type, ClassVar, Final, Literal, Generator, Iterator, Iterable, Sequence,
+  Mapping, TypeVar, overload, cast, TYPE_CHECKING, Protocol, runtime_checkable; from-imports for
+  dataclasses (dataclass, field), pathlib (Path), datetime (datetime, date, timedelta), enum
+  (Enum, auto, IntEnum), abc (ABC, abstractmethod), collections (defaultdict, OrderedDict,
+  Counter, deque, namedtuple), contextlib (contextmanager, asynccontextmanager), functools
+  (partial, wraps, lru_cache, cached_property), io (StringIO, BytesIO); plus "import m" entries
+  for re, json, os, sys, math, time, copy, abc, functools, itertools, collections, logging,
+  traceback, threading, asyncio, subprocess, tempfile, hashlib, base64, struct, io, socket, uuid,
+  warnings, weakref, inspect, textwrap, string, random, heapq, bisect, array, pickle, shelve,
+  sqlite3, csv, configparser, argparse, shutil, glob, fnmatch, stat, platform, signal, atexit,
+  pprint, unittest, dataclasses. _STDLIB_RE is a word-boundary alternation of all keys
+  (each re.escape'd).
+- Archives: zip via zipfile (skip directory entries and non-.py members, decode utf-8
+  errors="replace", per-member failures skipped silently, BadZipFile/OSError logs "[warn] bad zip
+  %s: %s"); tar via tarfile mode "r:*", or streaming "r|" over a
+  zstd.ZstdDecompressor().stream_reader for .tar.zst/.zst (zstd missing -> "[warn] zstd missing,
+  skipping %s"); only regular-file .py members; overall tar failure logs "[warn] cannot open tar
+  %s: %s". read_archive_members dispatches by lowercased suffix: .whl/.zip -> zip reader, else
+  tar reader.
+- write_py_entity layout: by-type -> out_dir/<entity.type>; by-folder -> out_dir/safe_name(parent
+  directory name or "root"); by-file -> out_dir/safe_name(file stem); flat -> out_dir. Target file
+  f"{safe_name(entity.full_name)}.py" made unique via unique_path (inserts _1, _2, ... before the
+  suffix). Body: entity imports (only when include_imports and entity.imports non-empty and
+  entity.parent == "") then a blank line, then decorator lines, then the source rstripped of
+  trailing newlines; joined with "\n" plus one trailing "\n"; written atomically.
+- write_json_metadata: sidecar named py_path.stem + "_metadata.json" holding exactly the keys
+  name, full_name, type, path, line_start, line_end, docstring, parent, imports, decorators
+  (json.dumps indent=2, ensure_ascii=False, atomic write).
+- write_txt_entities: for each kind present, out_dir/<kind>/<safe stem>.txt listing
+  f"{e.name} (line {e.line_start})" for that source file's entities sorted by name, plus
+  out_dir/<kind>/unique.txt with all unique names of that kind sorted.
+- write_db: sqlite3 with contextlib.closing; table entities (id INTEGER PRIMARY KEY
+  AUTOINCREMENT, name TEXT, full_name TEXT, type TEXT, source TEXT, path TEXT, parent TEXT,
+  line_start INTEGER, line_end INTEGER, docstring TEXT, value TEXT); reset drops the table first;
+  rows inserted with executemany.
+- write_global_imports: out_dir/global_imports.py = header line "# Global imports collected from
+  all processed files", blank line, then sorted unique imports.
+- extract_nodes: kind "docstrings" collects the raw docstring literal text (quotes included,
+  via raw_docstring) of every function/class in visit order; other kinds map through
+  NODE_KIND_MAP (unknown kinds fall back to the "func" set) and walk only module-level
+  statements: comments from module header/footer and each statement's leading lines, the code
+  (leading lines stripped, trailing newlines rstripped) of top-level ClassDef/FunctionDef, and
+  trailing comments on simple statement lines.
+- render_sexpr: recursive printer. kind = type(node).__name__; children are node.children minus
+  trivia (cst.BaseParenthesizableWhitespace, cst.TrailingWhitespace, cst.EmptyLine, cst.Newline)
+  unless with_trivia. Childless nodes render as (Kind json.dumps(code, ensure_ascii=False));
+  depth cut renders (Kind ...); pretty mode indents each child line by two spaces per level,
+  otherwise children join with single spaces.
+- _scandir_glob: os.scandir-based drop-in for Path.glob/rglob (same pattern semantics: *, ?, [...]
+  classes, whole-component **, dotfiles matched, symlinked directories not descended); used only
+  to collect *.py under directory arguments for sexpr/funcnames.
+- Parser wiring: prog="merged.py", RawDescriptionHelpFormatter, subparsers dest="command"
+  required=True, each subcommand sets func=<handler> via set_defaults. configure_logging uses
+  logging.basicConfig(format="%(message)s", stream=sys.stderr) with level WARNING (quiet), DEBUG
+  (verbose), else INFO. main parses, configures logging, returns args.func(args).
+
+EDGE CASES & ERROR HANDLING
+- Syntax errors never abort a run: per-file failures are warned and counted; extract exits 2 only
+  under --strict; sexpr/funcnames mark status 1 per bad file but keep going.
+- Private-name rule: --exclude-private drops names starting with "_" except dunders (leading and
+  trailing "__" both required to be kept).
+- parse_kinds: comma-split spec, empty parts dropped; unknown kinds raise argparse.ArgumentTypeError
+  "unknown kind(s): {sorted unknown} (valid: {sorted VALID_KINDS})"; "function" in the set implies
+  "method" is added. compile_regex: invalid regex raises argparse.ArgumentTypeError
+  "invalid regex {spec!r}: {exc}".
+- safe_name: replace every character outside [A-Za-z0-9_\-.] with "_", strip leading/trailing "."
+  and spaces, return "unnamed" if empty. unique_path never overwrites existing files.
+- funcnames with no matching functions prints "No functions found." and does not fail.
+- Unicode: extract/nodes/constants read .py sources with errors="replace"; sexpr/funcnames read
+  strict utf-8 and report UnicodeDecodeError as a read error.
+- Missing paths: extract drops them and fails only when nothing valid remains; _collect_py_inputs
+  prints "warning: path not found: {path}" to stderr and continues.
+- Walk pruning uses the union of dh.SKIP_DIRS and all --skip-dir values.
+- sexpr must raise sys recursion limit to >= 20000 before printing deep trees.
+
+NON-FUNCTIONAL
+- Determinism: directory entries visited in sorted order; TOC, unique.txt, global imports and the
+  constants file sorted; summary block sorted by kind.
+- Atomicity: entity .py files, metadata sidecars, entities.json, global_imports.py and nodes
+  outputs go through atomic_write; txt listings, TOC.txt and const.py use plain open("w").
+- Performance: parallel parsing with ProcessPoolExecutor chunksize 8 and a lazy in-function
+  import; serial path avoids process spawn; tar members streamed (mode "r|"); os.walk pruning
+  avoids descending skip dirs.
+- Portability: pure Python plus libcst (plus optional zstandard); no GNU-specific tools; only the
+  shebang references Termux paths. Exit codes: 0 success, 1 invalid/unreadable inputs, 2 strict
+  parse failures."""
 
 from __future__ import annotations
 import argparse

@@ -1,10 +1,132 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Merge JSON files with matching schemas, including bilingual string
-dictionaries.
+r"""PROMPT: json_merger.py, a CLI that merges the largest compatible
+group of JSON files (schema-matched, including all-string "bilingual" dictionaries) into one
+output file with configurable conflict handling.
 
-"""
+PURPOSE & SCOPE
+- Collect input JSON files from files, directories, or glob patterns; classify each parsed
+  document by a structural schema tuple; pick the LARGEST group of files sharing one
+  schema; deep-merge them in input order; optionally deduplicate list items and sort keys;
+  write the merged document to an exact path (-O, never overwriting) or a randomly named
+  new file in a directory (-o).
+- Dependencies: loguru (imported at module load; logger.remove() then logger.add(
+  sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}
+  </green> | <level>{level: <8}</level> | <level>{message}</level>"); no records are
+  emitted during normal operation). Everything else stdlib: argparse, fnmatch.translate,
+  glob, json, mmap, os, re, string, sys, pathlib.Path, typing (TYPE_CHECKING, Any,
+  NoReturn). Start with `from __future__ import annotations`; collections.abc
+  Iterator/Sequence under `if TYPE_CHECKING:`.
+- Shebang (first line above the docstring): the Termux env path
+  /data/data/com.termux/files/usr/bin/env followed by "python".
+
+PUBLIC INTERFACE (exact)
+- MMAP_THRESHOLD: int = 5 * 1024 * 1024 (files larger than this are read via a read-only
+  mmap).
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  fast os.scandir-based drop-in for Path.glob()/rglob() with identical pattern semantics
+  (*, ?, [...]; dotfiles matched; whole-component **; ** never enters symlinked
+  directories). Absolute patterns raise NotImplementedError("Non-relative patterns are
+  unsupported"); split on "/" dropping empty/"." parts; trailing "/" appends an empty
+  part; recursive prepends "**"; non-recursive empty pattern raises
+  ValueError(f"Unacceptable pattern: {pattern!r}"); "**" only as a whole component (else
+  ValueError "Invalid pattern: '**' can only be an entire path component"); other parts
+  matched with re.compile(fnmatch.translate(part)).match; depth-first walk; nothing
+  yields when root is not a directory.
+- def schema_of(value: Any) -> tuple[Any, ...]: the compatibility key. None -> ("null",);
+  bool -> ("boolean",) (tested before numbers); int/float -> ("number",); str ->
+  ("string",); list -> ("array", tuple(sorted({schema_of(item) for item in value},
+  key=repr))); dict whose values are ALL strings -> ("string_dictionary",) (this is the
+  bilingual-dictionary case); any other dict -> ("object", tuple((key, schema_of(item))
+  for key, item in sorted(value.items()))); anything else raises TypeError
+  f"Unsupported JSON value type: {type(value).__name__}".
+- def reject_nonstandard_constant(value: str) -> NoReturn: raises ValueError
+  f"Non-standard JSON constant: {value}" - passed as json.loads parse_constant so NaN and
+  the infinities are rejected.
+- def read_json(path: Path) -> tuple[Any | None, str | None]: open the file in binary;
+  when the size exceeds MMAP_THRESHOLD read through mmap with ACCESS_READ, else plain
+  read; decode as "utf-8-sig" (BOM tolerated); parse with the strict constant hook;
+  return (value, None) or (None, str(error)) for OSError, UnicodeError,
+  json.JSONDecodeError or ValueError.
+- def merge_values(left: Any, right: Any, conflict_policy: str, conflicts: list[str],
+  path: str = '') -> Any: dict+dict -> key-wise union recursing on shared keys (child
+  path is f"{path}.{key}" or just key at the root); list+list -> concatenation
+  (left + right); otherwise equal values of identical type -> left. Every other
+  combination is a conflict: append path or "<root>" to conflicts, then apply the policy
+  - "first" -> left, "last" -> right, "list" -> [left, right], anything else (i.e.
+  "error") -> ValueError f"Conflicting values for key: {path or '<root>'}". Note 1 ==
+  1.0 or True == 1 still conflict because the types must match exactly.
+- def dedup_value(value: Any) -> Any: lists drop duplicate items, comparing items by
+  their recursive dedup form serialized as json.dumps(..., ensure_ascii=False,
+  sort_keys=True, separators=(",", ":")), keeping first occurrences; dicts recurse and
+  rebuild with keys sorted by str; scalars pass through.
+- def expand_inputs(input_specs: Sequence[str]) -> tuple[list[Path],
+  list[tuple[Path, str]]]: expanduser each spec; if it contains glob magic, sorted
+  glob.glob(spec, recursive=True) (empty match records (Path(spec), "no files matched")
+  as failed); else if it names a directory, sorted _scandir_glob(dir, "*.json",
+  recursive=True); else the literal path. Collect unique paths by absolute identity,
+  preserving order; return (paths, failed).
+- def new_output_path(directory: Path) -> Path: loop generating names of exactly 8 random
+  lowercase ascii letters (secrets.choice) + ".json" until one does not exist.
+- def write_json_exclusively(path: Path, value: Any, sort_keys: bool = False) -> None:
+  open with mode "x" (exclusive creation), encoding utf-8, newline "\n"; json.dump with
+  ensure_ascii=False, indent=2, allow_nan=False, sort_keys=sort_keys; then write "\n".
+  On OSError/TypeError/ValueError/RecursionError, remove the partially written file
+  (unlink missing_ok) if it was created, and re-raise.
+- def _build_parser() -> argparse.ArgumentParser; def parse_args(argv: Sequence[str] |
+  None = None) -> argparse.Namespace (thin wrapper); def main(argv: Sequence[str] |
+  None = None) -> int.
+
+CLI SURFACE
+- description "Merge JSON files with matching schemas, including bilingual string
+  dictionaries." Positional inputs (nargs="*", default ["."], help "Input JSON files,
+  directories, or glob patterns (default: current directory, recursive)"); -o/
+  --output-dir (type=Path, default Path.cwd(), help "Directory for a randomly named
+  output file (default: current directory)"); -O/--output (type=Path, default None,
+  help "Write to this exact path; existing files are not overwritten"); -c/--conflict
+  (choices ["last", "first", "list", "error"], default "last", help "How to handle keys
+  with different values (default: last)"); -d/--dedup (store_true, help "Remove
+  duplicate list items and repeated values after merging"); -s/--sort-keys
+  (store_true, help "Sort object keys in the output JSON"); -D/--dry-run
+  (store_true, help "Report which files would be merged without writing an output
+  file").
+- main(): expand inputs; for each path that is not a file record "not a file", for each
+  unreadable/unparseable file its error, and for schema failures (TypeError or
+  RecursionError from schema_of) the error string; every failed path prints
+  f"Skipped {input_path}: {error}" to stderr. When no valid documents remain print
+  "Error: no valid JSON input files were found." (stderr) and return 1. Group documents
+  by schema; take the largest group (max by length; first group wins ties); when it has
+  fewer than two members print "Error: fewer than two valid input files have compatible
+  schemas." and return 1. Merge that group's documents in order with merge_values under
+  args.conflict, collecting conflicts; ValueError/RecursionError prints f"Error merging
+  input files: {error}" and returns 1. Apply --dedup when requested.
+- --dry-run prints f"Would merge {len(matching_files)} file(s):", one two-space-indented
+  path per member, then f"Found {len(conflicts)} conflicting key(s)." when conflicts
+  occurred, then "Not selected because their schemas differ:" with sorted two-space
+  indented paths for every valid file outside the chosen group; returns 0.
+- Writing: with -O, expanduser the path, mkdir parents, write_json_exclusively
+  (FileExistsError propagates to the error handler). Without -O, mkdir the output dir
+  and retry new_output_path + write_json_exclusively in a loop while FileExistsError
+  occurs. Write errors (OSError, TypeError, ValueError, RecursionError) print
+  f"Error writing output: {error}" to stderr and return 1.
+- Success report on stdout: f"Merged {len(matching_files)} file(s) into {output_path}";
+  when conflicts: f"Resolved {len(conflicts)} conflicting key(s) using --conflict
+  {args.conflict}."; when --dedup: "Removed duplicate values from merged output."; when
+  --sort-keys: "Sorted object keys in output."; when other-schema files exist:
+  "Skipped files with a different schema:" followed by sorted two-space-indented paths.
+  Return 0. Guard: raise SystemExit(main()).
+
+EDGE CASES & NON-FUNCTIONAL
+- NaN/Infinity constants and BOMs are handled (rejected / stripped) during parsing; a
+  failed file never aborts the batch.
+- Dict key order in the merged result follows the set-union iteration of keys and is
+  therefore unspecified; use --sort-keys (or --dedup, which sorts dict keys) for stable
+  ordering. List order is preserved: concatenation, first occurrence wins on dedup.
+- Output files are created exclusively ("x") so an existing file is never overwritten;
+  partially written files are removed on failure. The random-name path cannot clobber
+  existing files.
+- Large inputs (> 5 MiB) are read through a read-only mmap; all decoding is UTF-8 with
+  BOM tolerance; output is UTF-8, indent 2, trailing newline."""
 
 from __future__ import annotations
 import argparse

@@ -1,10 +1,131 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Extract supported archives; originals are removed after successful
-extraction.
+"""PROMPT: xtar.py, a CLI that extracts supported archives in place
+(tar, zip, 7z, zstd, brotli, lz4 variants), deletes each archive after success, and recurses
+into nested archives.
 
-"""
+PURPOSE & SCOPE
+- Scan files/directories (default: recursive scan of the current directory) for supported
+  archive suffixes, verify each archive's integrity, extract it next to itself, remove the
+  original on success, then recursively extract any archives that appeared among the
+  extracted members. Process top-level archives on a 4-worker multiprocessing Pool.
+- Hard third-party deps: lz4 (block + frame), py7zr, zstandard, and brotli with the
+  fallback "import brotlicffi as brotli" when the brotli import fails; loguru (imported at
+  module load: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>"); no records are emitted during
+  normal operation).
+- Stdlib: argparse, contextlib.contextmanager, fnmatch.translate, gzip, io, lzma, os, re,
+  shutil, sys, tarfile, zipfile, typing (TYPE_CHECKING, Any, BinaryIO, Literal);
+  collections.abc Generator/Iterator under `if TYPE_CHECKING:`.
+- Shebang (first line above the docstring): the Termux env path
+  /data/data/com.termux/files/usr/bin/env followed by "python".
+
+CONSTANTS (exact)
+- MAX_WORKERS: int = 4; CHUNK_SIZE: int = 1024 * 1024.
+- SUFFIX_TYPES: ordered tuple mapping suffix -> type (first match wins, comparison on the
+  lowercased file name with str.endswith): ".tar.gz"->"gz", ".tgz"->"gz", ".tar.xz"->"xz",
+  ".tar.zst"->"tar.zst", ".tar.br"->"tar.br", ".tar.bz2"->"bz2", ".tar.lz4"->"tar.lz4",
+  ".tar.7z"->"7z", ".tar"->"tar", ".zip"->"zip", ".whl"->"zip", ".zst"->"zst", ".br"->"br",
+  ".lz4"->"lz4", ".7z"->"7z". SUPPORTED_EXTENSIONS is the set of those suffixes.
+- TARFILE_MODES: {"tar": "r:", "gz": "r:gz", "xz": "r:xz", "bz2": "r:bz2"}.
+- STREAM_BACKENDS: {"tar.zst": "zstd", "zst": "zstd", "tar.br": "brotli", "br": "brotli",
+  "tar.lz4": "lz4", "lz4": "lz4"}.
+- RAW_TYPES: frozenset({"zst", "br", "lz4"}) - single-file compressed streams.
+- PY7ZR_ERRORS: tuple of py7zr.exceptions attributes named "Py7zrError", "ArchiveError",
+  "Bad7zFile" that exist (getattr/hasattr pattern, for version tolerance).
+- ARCHIVE_ERRORS: (tarfile.TarError, lzma.LZMAError, gzip.BadGzipFile,
+  zipfile.BadZipFile, OSError, EOFError, ValueError, RuntimeError, *PY7ZR_ERRORS,
+  zstandard.ZstdError, brotli.error, lz4.block.LZ4BlockError).
+
+PUBLIC INTERFACE (exact)
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  fast os.scandir-based drop-in for Path.glob()/rglob() with identical pattern semantics
+  (*, ?, [...]; dotfiles matched; whole-component **; ** never enters symlinked
+  directories). Absolute patterns raise NotImplementedError("Non-relative patterns are
+  unsupported"); split on "/" dropping empty/"." parts; trailing "/" appends an empty
+  part; recursive prepends "**"; non-recursive empty pattern raises
+  ValueError(f"Unacceptable pattern: {pattern!r}"); "**" only as a whole component (else
+  ValueError "Invalid pattern: '**' can only be an entire path component"); other parts
+  matched with re.compile(fnmatch.translate(part)).match; depth-first walk; nothing
+  yields when root is not a directory.
+- def get_compression_type(path: Path) -> str | None: first matching SUFFIX_TYPES entry
+  for the lowercased name, else None.
+- class BrotliStreamReader(io.RawIOBase): wraps a binary source with a
+  brotli.Decompressor. __init__(source: BinaryIO) keeps the source, a fresh
+  Decompressor, an empty bytes buffer, and a finished flag. readable() -> True. _fill()
+  reads CHUNK_SIZE from the source; on EOF with an unfinished decompressor raise
+  brotli.error("Truncated brotli stream"), else mark finished; otherwise extend the
+  buffer with decompressor.process(chunk). read(size: int = -1) -> bytes: negative or
+  None size drains until finished and returns everything; otherwise fill until the
+  buffer covers size or the stream ends, then return buffer[:size] and keep the rest.
+- def zstd_reader(source: BinaryIO) -> BinaryIO: zstandard.ZstdDecompressor().stream_reader
+  (source, read_across_frames=True), falling back to stream_reader(source) on TypeError
+  for older zstandard versions.
+- @contextmanager def decompression_stream(path: Path, compression_type: str) ->
+  Generator[Any]: look up STREAM_BACKENDS (unknown -> ValueError
+  f"Unsupported stream compression: {compression_type}"). Backend "lz4":
+  lz4.frame.open(str(path), "rb") yielded directly. Otherwise open the file "rb" and wrap
+  with zstd_reader (zstd) or BrotliStreamReader (brotli); close the reader, then the
+  source, in finally.
+- @contextmanager def open_tar(path: Path, compression_type: str) ->
+  Generator[tarfile.TarFile]: types in TARFILE_MODES open via tarfile.open(path, mode);
+  every other type goes through decompression_stream and
+  tarfile.open(fileobj=reader, mode="r|") (streaming mode).
+- def check_integrity(archive_path: Path) -> bool: unknown suffix -> False. "zip" ->
+  zipfile.ZipFile(...).testzip() is None. "7z" -> py7zr.SevenZipFile(...).test() then
+  True. RAW_TYPES -> drain the decompression stream in CHUNK_SIZE reads. Otherwise
+  open_tar and tar.getmembers(). Any ARCHIVE_ERRORS member prints
+  f"Integrity check failed for {archive_path.name}: {e}" (stdout) and returns False.
+- def scan_archives(directory: Path) -> list[Path]: union over SUPPORTED_EXTENSIONS of
+  _scandir_glob(directory, "*" + suffix, recursive=True) keeping files; sorted result.
+- def nested_candidates(extract_dir: Path, names: list[str]) -> list[Path]: from the
+  given member names keep those that are files inside extract_dir, have a supported
+  suffix, and resolve inside extract_dir (Path.is_relative_to of the resolved base);
+  sorted.
+- def extract_archive(archive_path: Path) -> bool: missing path -> False. Print
+  f"Processing: {archive_path.name}". Failed integrity -> print f"Skipping {name}
+  (integrity check failed)" and False; unknown suffix -> f"Skipping {name}
+  (unsupported format)" and False. Extract into archive_path.parent: "zip" ->
+  ZipFile.extractall + namelist(); "7z" -> SevenZipFile.extractall + getnames();
+  RAW_TYPES -> decompress to archive_path.with_suffix("") via shutil.copyfileobj (when
+  that equals the original name, raise ValueError f"Cannot derive decompressed name for
+  {name}"); everything else -> open_tar, tar.extractall(path=..., filter="data"), names
+  = file members only. On success unlink the archive (missing_ok), print
+  f"Successfully extracted and removed: {name}". Any ARCHIVE_ERRORS prints
+  f"Extraction failed for {name}: {e}" and returns False. Finally, recurse:
+  extract_archive over nested_candidates(extract_dir, names); then return True.
+- def find_archives(directory: str = '.') -> list[Path]: scan_archives(Path(directory)).
+- def _build_parser() -> argparse.ArgumentParser: description "Extract supported
+  archives; originals are removed after successful extraction."; positional archives
+  (nargs="*", type=Path, help "archive file(s) and/or director(ies) to extract;
+  directories are scanned recursively; defaults to a recursive scan of the current
+  directory").
+- def main() -> None: lazy-import multiprocessing.Pool. With positional arguments,
+  collect candidates (directory -> scan_archives, file -> itself, missing -> stderr
+  f"warning: path not found: {path}") and dedupe+sort by resolved path; without
+  arguments use find_archives(). When empty: print "No archive files found or
+  specified.", print f"Supported formats: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
+  parser.print_usage(), sys.exit(1). Then print f"Found {len(archives)} archive(s) to
+  process", f"Using {MAX_WORKERS} workers", and "-" * 40; run Pool(processes=
+  MAX_WORKERS).map(extract_archive, archives); print "-" * 40 and f"Summary:
+  {successful} successful, {failed} failed/skipped". Guard:
+  raise SystemExit(main()).
+
+EDGE CASES & NON-FUNCTIONAL
+- All per-archive progress, skip, and failure messages go to STDOUT; only the missing
+  path warning goes to stderr.
+- Nested archive extraction happens recursively in the same worker after the parent
+  succeeds (depth-first, unbounded nesting); a failed parent never deletes the original
+  and never recurses.
+- Extraction uses tarfile's filter="data" for tar archives (safe member filtering,
+  Python 3.12+); zip/7z use their libraries' extractall.
+- ".whl" files are treated as zip; plain ".gz"/".bz2"/".xz" without ".tar" are not in
+  the supported set.
+- The zstd/brotli/lz4 stream readers make tar extraction streaming (mode "r|"); raw
+  single-file types decompress with 1 MiB chunks via shutil.copyfileobj.
+- Exit code: 1 only when no archives were found; extraction failures still exit 0
+  (reported in the summary line)."""
 
 from __future__ import annotations
 import argparse

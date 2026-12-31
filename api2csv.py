@@ -1,22 +1,189 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-api-to-csv: stream paginated JSON API records to CSV or Parquet.
+"""PROMPT: api2csv.py - stream paginated JSON APIs to CSV/Parquet.
 
-Core dependency: python -m pip install httpx jsonpath-ng
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ async CLI named api-to-csv (file api2csv.py; shebang
+  '#!/data/data/com.termux/files/usr/bin/env python', 'from __future__ import annotations')
+  that streams a paginated JSON API array to CSV or Parquet with schema inference, rate
+  limiting, retries and Excel-safe output.
+- Hard dependency: httpx (import httpx at module top). pyarrow is imported at module top as
+  'import pyarrow as pa' and 'import pyarrow.parquet as pq' and passed into the parquet
+  writer as parameters. Optional: jsonpath-ng (lazy 'from jsonpath_ng.ext import parse' with
+  a built-in fallback parser) and PyYAML (lazy 'import yaml' inside load_config, only when a
+  config file is used; missing -> ExportError 'YAML config requires PyYAML: python -m pip
+  install PyYAML').
+- Stdlib: argparse, csv, dataclasses, datetime (datetime, timezone), itertools, json,
+  logging, os, pathlib.Path, re, sys, time, typing (Any, Iterable, TextIO); lazy imports:
+  asyncio, urllib.parse.urljoin, email.utils.parsedate_to_datetime.
+- LOG = logging.getLogger('api-to-csv'); ExportError(Exception) is the expected-error type.
 
-Optional dependencies: python -m pip install PyYAML # YAML config
-files python -m pip install pyarrow # Parquet output
+CLI SURFACE (build_parser(defaults); prog='api-to-csv', description 'Stream a paginated
+JSON API array to CSV or Parquet.')
+- url: positional, nargs='?', help 'Starting API URL'.
+- --config (YAML configuration file); --path default 'data.results[*]' (JSONPath selecting
+  records); --paginate choices ['none', 'page-param', 'offset-param', 'cursor-field',
+  'link-header', 'next-url-field'] default 'none'; --max-pages type=int default 500;
+  --infer-from type=int default 2 (pages to sample for schema); --flatten default '.'
+  (separator for nested object keys); --explode store_true (expand arrays into rows);
+  --out default 'output.csv'; --format choices ['auto', 'csv', 'parquet'] default 'auto';
+  --compression default 'zstd'; --batch-size type=int default 1000; --on-new-field choices
+  ['drop', 'sidecar'] default 'sidecar'; --rate type=float default 0.0 (max requests/sec);
+  --retries type=int default 5; --retry-backoff type=float default 1.0; --timeout
+  type=float default 60.0; --max-page-bytes type=int default 50 MiB; --max-cell-bytes
+  type=int default 1_000_000; --header action='append' default [] (repeatable); --token-env;
+  --token-header default 'Authorization'; --token-prefix default 'Bearer ' (note trailing
+  space); --param action='append' default [] (KEY=VALUE, repeatable); --page-param default
+  'page'; --offset-param default 'offset'; --offset-start type=int default 0; --offset-step
+  type=int default 0 (0 uses page record count); --page-size type=int default 100;
+  --cursor-field; --cursor-param default 'cursor'; --next-url-field; --excel-safe
+  store_true; --excel-bom store_true (UTF-8 BOM for Excel); --verbose store_true.
+- Config files (YAML mapping) use the same option names with underscores or hyphens; their
+  values become argparse defaults while explicit CLI flags still win (implemented by
+  set_defaults over keys matching known dests). A 'header' config value may be a mapping
+  (converted to 'Name: value' strings) or a single string (wrapped in a list).
+- parse_args(argv=None) two-phase parse: a pre-parser (add_help=False) with only --config
+  extracts the config to build defaults; then the full parser runs. parser.error messages:
+  'provide a URL as the first argument or set url in the config'; '--max-pages and
+  --infer-from must be at least 1'; '--rate and --retries cannot be negative'; 'byte limits
+  must be positive'; '--paginate cursor-field requires --cursor-field'; '--paginate
+  next-url-field requires --next-url-field'; "invalid --param {item!r}; expected KEY=VALUE".
+  --param items split on the first '=' into args.params; page-param presets params[page_param]
+  = 1, offset-param presets params[offset_param] = offset_start (setdefault).
+- main() -> int: parse args; logging.basicConfig(level=INFO if --verbose else WARNING,
+  format='%(levelname)s: %(message)s'); asyncio.run(APIExporter(args).run()); return 0.
+  ExportError, httpx.HTTPError and OSError print 'api-to-csv: error: {exc}' to stderr and
+  return 1. __main__ guard: raise SystemExit(main()).
 
-Example:
-    export API_TOKEN=... python api_to_csv.py
-    https://api.example.com/v1/orders \\ --path 'data.results[*]'
-    --paginate link-header \\ --token-env API_TOKEN --out orders.csv
-    Config files use the same option names with underscores or
-    hyphens, e.g.: url: https://api.example.com/v1/orders path:
-    data.results[*] paginate: link-header token_env: API_TOKEN out:
-    orders.csv
+JSONPATH
+- parse_jsonpath(expression, document) -> list[Any]: empty/whitespace expression raises
+  ExportError('JSONPath expressions cannot be empty'). With jsonpath-ng installed, evaluate
+  and return match values; parse failures raise ExportError('Invalid JSONPath
+  {expression!r}: {exc}'). Without jsonpath-ng, a fallback tokenizer handles: leading '$'
+  and '.' stripped; '[*]' or '[]' or '[*]-style empty' -> wildcard token; '[n]' -> integer
+  index; "['key']" / '["key"]' -> string key; bare identifiers matching letters, digits,
+  underscore, hyphen (starting letter/underscore); anything else raises ExportError
+  ('Unsupported JSONPath expression: {expression!r}') or, for malformed bare tokens,
+  ExportError('jsonpath-ng is required for this JSONPath expression: {expression!r}').
+  Evaluation: wildcard extends with list items; int indexes lists in range; string keys
+  index dicts when present; missing keys/items drop out.
+- first_jsonpath(expression, document) -> Any: first match or None.
 
-"""
+RECORD FLATTENING & CELL FORMATTING
+- flatten_record(record, separator, explode) -> list[dict[str, Any]]: non-dict records are
+  wrapped as {'value': record}. Objects flatten recursively with 'prefix{separator}key'
+  names; an empty object yields {prefix: {}} (or [{}] at the root). Lists: without --explode
+  the whole list becomes one cell {prefix: list}; with --explode each element produces rows
+  combined via Cartesian product (empty list -> {prefix: None}); scalars yield {prefix:
+  value} (root scalars: {'value': value}). merge_products uses itertools.product and
+  dict.update.
+- json_cell(value): json.dumps(ensure_ascii=False, separators=(',', ':'), default=str).
+- csv_value(value, excel_safe, max_cell_bytes): None -> ''; bool -> 'true'/'false';
+  dict/list -> json_cell; else str(value). Cells whose UTF-8 length exceeds --max-cell-bytes
+  raise ExportError('A cell is larger than --max-cell-bytes ({n}); raise the limit or reduce
+  the selected data.'). With --excel-safe, values that are 12+ digit (optionally signed)
+  numbers get a leading apostrophe to defeat Excel scientific notation.
+
+PAGINATION & HTTP
+- link_header_next(header, current_url): RFC-ish Link header parsing - split on commas
+  outside angle brackets and quoted strings (backslash escapes honored); each '<url>;
+  rel="next"' part (rel value split on whitespace, case-insensitive, double/single/unquoted
+  forms) yields urljoin(current_url, url); None when absent.
+- retry_delay(value): None/empty -> None; numeric seconds (max 0.0); else an HTTP date via
+  email.utils.parsedate_to_datetime (naive assumed UTC) converted to seconds from now
+  (max 0.0); parse failures -> None.
+- @dataclass Page: response: httpx.Response; document: Any; request_url: str.
+  @dataclass RequestState: url: str; params: dict[str, Any].
+- class RateLimiter: __init__(self, rate: float) -> None stores interval = 1.0/rate when
+  rate > 0 else 0.0; async wait() sleeps (asyncio) to preserve the interval using
+  time.monotonic.
+- class APIExporter: RETRY_STATUSES = {429, 500, 502, 503, 504}. __init__(self, args)
+  sets pages_fetched = 0, retries = 0, the RateLimiter, headers from _headers; when
+  --token-env is set the token must exist in os.environ (ExportError 'Environment variable
+  {name!r} is not set') and is added as headers[token_header] = token_prefix + token unless
+  a header with that name (case-insensitive) already exists.
+- _headers(items) static: each item must be 'Name: value' (split on the first ':');
+  violations raise ExportError("Invalid --header {item!r}; expected 'Name: value'") or
+  ExportError("Invalid --header {item!r}; header name is empty"); keys and values stripped.
+- fetch(client, state) -> Page: loop with limiter.wait(); GET via client.stream with params
+  and headers. Retryable statuses: after --retries attempts call raise_for_status()
+  (surfaces as httpx error), otherwise honor Retry-After via retry_delay or exponential
+  backoff min(retry_backoff * 2**attempts, 60.0); count attempts and self.retries; log
+  LOG.warning('HTTP %s; retrying in %.2fs', ...). Success: raise_for_status, stream the
+  body raising ExportError('Response page exceeds --max-page-bytes ({n})') when too large,
+  then json.loads with ExportError('Response was not valid JSON: {exc}') on decode errors;
+  return Page(response, document, str(response.url)). httpx.TimeoutException and
+  httpx.TransportError retry with the same backoff; exhausted retries raise
+  ExportError('Request failed after {n} retries: {exc}').
+- selected_records(page): parse --path over the document; empty selection -> []; a single
+  list result is unwrapped; every selected item must be a dict else ExportError('--path
+  {path!r} must select an array of objects').
+- next_state(page, state, page_number, record_count) -> RequestState | None per --paginate:
+  'none' -> None; 'link-header' -> RequestState(next url, {}) from the Link header;
+  'next-url-field' -> urljoin(request_url, value) when the JSONPath field is truthy;
+  'cursor-field' -> None when the cursor field is None/'' else same URL with
+  params[cursor_param] = value; 'page-param' -> params[page_param] = page_number + 1;
+  'offset-param' -> params[offset_param] = current + (offset_step or record_count or
+  page_size) where current is the existing param or --offset-start; unknown mode ->
+  ExportError('Unknown pagination mode: {mode}').
+- pages(client) async generator: start RequestState(url, dict(params)); fetch while
+  page_number < --max-pages (counting pages fetched and records); yield each page; stop when
+  next_state is None.
+
+EXPORT PIPELINE (APIExporter)
+- run(): httpx.AsyncClient with httpx.Timeout(--timeout), httpx.Limits(max_connections=1,
+  max_keepalive_connections=1), follow_redirects=True. Sample the first --infer-from pages
+  via the async iterator (StopAsyncIteration tolerated); build the column schema as the
+  ordered union of flattened row keys across sampled pages; then write_pages. Finally
+  LOG.warning('Done: %d pages, %d rows, %d retries, %.2fs', pages_fetched, rows_written,
+  retries, elapsed).
+- write_pages(page_iterator, sampled_pages, schema): output = Path(--out) with parents
+  created; parquet chosen when --format parquet or (auto and suffix '.parquet'/'.pq');
+  --excel-safe with parquet logs '--excel-safe applies only to CSV output'. Sidecar path is
+  '{out}.sidecar.jsonl'; extra-columns path '{out}.extra-columns'. After writing, any new
+  fields seen past the sampled schema are written one per line (sorted) to the extra-columns
+  file with LOG.warning('New fields appeared after schema inference; see %s', path).
+- rows_from_page(page): flatten every selected record with --flatten/--explode.
+- handle_row(row, schema, extras, sidecar, page_number): keys outside the schema join
+  extras; with --on-new-field sidecar (and an open sidecar) write a JSON line {'page',
+  'row' (rows_written + 1), 'extra': {new keys}} (ensure_ascii=False, default=str); return
+  the row projected onto the schema (missing keys -> None).
+- open_sidecar(path, mode) static: create parents; open text UTF-8 when mode else None.
+- _write_csv: encoding 'utf-8-sig' with --excel-bom else 'utf-8'; csv.DictWriter with
+  fieldnames=schema, extrasaction='ignore', quoting=csv.QUOTE_MINIMAL; header row first;
+  iterate sampled pages then the remaining collected pages (page numbers from 1); each row
+  goes through handle_row and csv_value; rows_written counts; sidecar closed in finally.
+- _write_parquet: infer per-column Arrow types from non-None sampled values (all bool ->
+  bool_; all int (excluding bool) -> int64; all int/float -> float64; otherwise/empty ->
+  string); pa.schema of nullable fields; pq.ParquetWriter(output, schema,
+  compression=--compression); buffer rows and flush a pa.table every --batch-size rows
+  (coercing each value with coerce_arrow); final flush; writer and sidecar closed in
+  finally.
+- coerce_arrow(value, arrow_type) static: None stays None; string -> value if str else
+  json_cell; bool -> bool passthrough, strings 'true'/'1'/'yes' (lowercased) -> True, else
+  bool(value); int64 -> int(value); double -> float(value); other types pass through.
+
+CONFIG LOADING (load_config(path) -> dict[str, Any])
+- No path -> {}. With a path, import yaml lazily; missing PyYAML raises ExportError('YAML
+  config requires PyYAML: python -m pip install PyYAML'); read errors or YAML errors raise
+  ExportError('Cannot read config {path!r}: {exc}'); non-mapping documents raise
+  ExportError('The config file must contain a YAML mapping'); keys normalised by replacing
+  '-' with '_'.
+
+EDGE CASES & ERROR HANDLING
+- Empty JSONPath, oversized pages/cells, invalid headers/params, missing token env, non-dict
+  records and bad JSON are ExportErrors (message on stderr, exit 1).
+- HTTP 4xx/5xx beyond retry budget surface as httpx errors caught by main (exit 1).
+- Pagination terminates on missing next pointers (empty cursor, absent Link, falsy next URL)
+  or after --max-pages pages.
+- New fields after schema inference never corrupt rows: dropped from CSV/Parquet (schema
+  projection) and recorded in the sidecar/extra-columns files.
+
+NON-FUNCTIONAL
+- Single HTTP connection, sequential pages; streaming response bodies with a hard byte cap.
+- Retries with Retry-After support and capped exponential backoff; optional global rate
+  limit; all timing on the monotonic clock.
+- Deterministic schema (first-seen order); CSV quoting minimal; Parquet batches of
+  --batch-size rows."""
 
 from __future__ import annotations
 import argparse

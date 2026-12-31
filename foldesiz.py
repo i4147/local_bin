@@ -1,21 +1,96 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Distribute the files below a directory into folders grouped by file
-size.
-Collects the files (skipping the usual noise directories), sorts them
-by size and moves them into numbered folders that each hold a similar
-number of files and a similar size range, so batches of comparable
-size can be processed together.
+"""PROMPT: foldesiz.py, a CLI that sorts a directory
+tree's files by size and moves them into size-range-named folders so each
+folder holds a comparable count of similarly sized files.
 
-Usage:
-    foldesiz
+PURPOSE & SCOPE
+- Termux/Linux script with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python' for bucketing files by size so batches of comparable size can be
+  processed together.
+- Deps: external shared module dh providing fsz(size, rounded=True) ->
+  human-readable size string, should_skip(path) -> bool (noise-path filter),
+  and unique_path(path) -> collision-free Path.
 
-Examples:
-    $ foldesiz Runs as a script (python foldesiz.py) in the
-    directory it should act on; the module can also be imported.
+FUNCTIONAL REQUIREMENTS
+- CLI (argparse, description 'Distribute files into folders grouped by file
+  size.'): positional 'paths' (nargs='*', help 'files or directories to
+  process (default: current directory, recursive)'); '-n/--num-folders'
+  (type=int, default None, help 'number of folders to create (default:
+  auto)').
+- Collection: no paths -> [Path.cwd()]; a file root contributes itself with
+  its stat size; a directory root contributes all files below it (recursive
+  walk) except paths where dh.should_skip is true, as (path, size) pairs
+  sorted ascending by size; a nonexistent root prints 'warning: path not
+  found: <root>' to stderr and is skipped. De-duplicate by resolved path
+  across roots, preserving first-seen order.
+- Folder count: '-n' when given; else auto: fewer than 2 files -> 1;
+  otherwise range = max(size) - min(size), target range per folder =
+  range / 100, num_folders = max(1, int(range / target)) (i.e. normally 100),
+  capped at the file count; a zero size range yields 1 folder.
+- Folder creation: split the sorted size list into num_folders contiguous
+  chunks (first remainder chunks get one extra file); each non-empty chunk
+  names its folder f'{fsz(min, rounded=True)}-{fsz(max, rounded=True)}'
+  with spaces removed and lowercased, creates it under the base directory
+  (mkdir exist_ok=True, parents=True), and records (min, max, name).
+- Distribution: for each (path, size), find the first recorded range with
+  min <= size <= max; destination is base/<folder>/<basename>, made unique
+  with dh.unique_path, then shutil.move; a move Exception prints 'Failed to
+  move <path>: <e>'; a size matching no range prints 'No folder match for
+  <name> (<size with thousands separators> bytes)'.
+- Console flow: '<n> dirs will be created', then after distribution
+  'Folderization complete!'. No files found -> 'No files found.' and stop.
+- Base directory: the single root when exactly one root was given and it is
+  a directory; otherwise Path.cwd().
 
-"""
+PUBLIC INTERFACE
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: shared glob helper, specified under ARCHITECTURE.
+- get_all_files(cwd: Path): list of (Path, size-in-bytes) tuples for every
+  non-skipped regular file below cwd, sorted by size
+  (operator.itemgetter(1)).
+- get_num_folders(files: list[Path]) -> int: auto count per the formula
+  above (files is the (path, size) list; signature keeps list[Path]).
+- create_range_folders(cwd: Path, files: list[Path], num_folders: int):
+  creates the folders and returns list[(min_size, max_size, folder_name)].
+- distribute_files(files: list[Path], folders: list[Path], cwd: Path) ->
+  None: moves files into their range folder (folders entries are the
+  (min, max, name) tuples).
+- main() -> None; __main__ guard: raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Pipeline: collect -> dedupe -> compute count -> create folders from sorted
+  size chunks -> move each file into the first containing range.
+- _scandir_glob reproduces Path.glob()/Path.rglob() semantics exactly ('*',
+  '?', '[...]', whole-component '**'; dotfiles matched; '**' never descends
+  into symlinked directories) but walks with os.scandir so entries are
+  classified without extra stat() calls; OSError per entry or directory is
+  swallowed; a non-directory root yields nothing. Validation: leading '/' ->
+  NotImplementedError('Non-relative patterns are unsupported'); empty
+  pattern in non-recursive mode -> ValueError(f'Unacceptable pattern:
+  {pattern!r}'); '**' inside a larger component -> ValueError("Invalid
+  pattern: '**' can only be an entire path component"). Split on '/' dropping
+  empty and '.' parts; trailing '/' appends an empty part; recursive=True
+  prepends '**'; matchers are re.compile(translate(part)).match cached per
+  distinct component (excluding '', '**', '..'; '..' recurses into
+  directory/'..'); iter_dirs() yields a directory then its subdirectories
+  depth-first (children from os.scandir with is_dir(follow_symlinks=False));
+  select() descends one component at a time, matching directories only when
+  components remain, deduping double-'**' results via a seen set.
+
+EDGE CASES & ERROR HANDLING
+- Fewer than 2 files, or all files the same size: exactly one folder.
+- Two chunks may produce the same folder name (same rounded range); mkdir is
+  exist_ok so both map to one folder.
+- A failed move is reported and skipped, never aborting the run; a
+  non-positive '--num-folders' is not guarded (division by zero).
+- Folders are created before any move, so a distribution failure leaves the
+  empty folders in place.
+
+NON-FUNCTIONAL
+- Moves (not copies) via shutil.move with unique_path collision avoidance;
+  deterministic order (sizes sorted, first-seen dedupe); plain prints to
+  stdout, warnings to stderr."""
 
 from __future__ import annotations
 import argparse

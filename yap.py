@@ -1,12 +1,242 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Auto-lint .py and .ipynb files with autoflake, isort and black.
+r"""PROMPT: yap.py (prog "clean-py"), an auto-linter CLI that runs
+autoflake, isort and black over .py/.pyi files and structurally cleans .ipynb notebooks
+(magic stripping, cell dedupe, output clearing, metadata stripping) with check/diff/backup,
+caching, git-aware filtering, watch mode and rich-console reporting.
 
-CLI entry point; runs the three tools over files or directories using
-a thread pool.
+PURPOSE & SCOPE
+- Single-file CLI, description "Auto-lint .py and .ipynb files with autoflake, isort and black".
+- Hard deps: black (DEFAULT_LINE_LENGTH, FileMode, NothingChanged, format_file_contents), loguru
+  (logger), rich (Console at module level; Table/Progress imported lazily), and the shared
+  sibling helper module dh (atomic_write(path, text, encoding=...)).
+- Optional deps with graceful degradation, probed at import time via try/except: black
+  TargetVersion (_HAS_TARGET_VERSION), tomllib then tomli (tomllib may end up None), pathspec
+  (_pathspec may be None), watchdog Observer/FileSystemEventHandler (_HAS_WATCHDOG;
+  FileSystemEventHandler falls back to object). autoflake and isort are imported lazily inside
+  the cleaning function; jupyter/nbconvert and git are invoked as subprocesses only when needed.
+- Python 3.11+; Termux env-python shebang first line.
 
-"""
+FUNCTIONAL REQUIREMENTS - CLI SURFACE (build_parser)
+- Positional path (nargs="*", Path, default None): file(s) or director(y/ies) to clean
+  (default: current directory, recursive).
+- --stdin: read source from stdin, write cleaned result to stdout.
+- --py, --ipynb, --autoflake, --isort, --black: argparse.BooleanOptionalAction, default True.
+- --verbose; -q/--quiet; --no-color.
+- --line-length (int, default black.DEFAULT_LINE_LENGTH); --skip-string-normalization;
+  --skip-magic-trailing-comma; --target-version (default None); --isort-profile (default
+  "black"); --autoflake-remove-unused-variables (BooleanOptionalAction, default True);
+  --autoflake-ignore-init-module-imports (flag, default False).
+- --check (do not write; fail if changes needed); --diff (print unified diff); --backup;
+  --backup-suffix (default ".bak"); --fail-fast.
+- --clear-output (store_true, default True) with inverse --keep-output (store_false, same dest);
+  --strip-magics (store_true, default True) with inverse --keep-magics; --dedupe-cells and
+  --drop-empty-cells (BooleanOptionalAction, default False); --strip-metadata;
+  --normalize-outputs; --strict-cell-errors; --skip-header.
+- --add-trailing-newline (BooleanOptionalAction, default True); --remove-trailing-newline
+  (flag); --respect-fmt-off (BooleanOptionalAction, default True).
+- -j/--jobs (int, default cpu_count()); --no-parallel; --cache (BooleanOptionalAction, default
+  False); --include (default None); --exclude (append, default []); --respect-gitignore;
+  --follow-symlinks (BooleanOptionalAction, default False); --max-depth (int); --extensions
+  (default ".py,.pyi,.ipynb", comma-separated string); --notebook-version (int);
+  --config (dest config_path, Path); --profile (default "default"); --stats (dest show_stats);
+  --json-report; --progress; --list-files; --show-unchanged; --error-format (default "plain",
+  "github" emits "::error file={path}::{message}" workflow commands); --require-changes;
+  --since (git revision); --watch; --linters (append, external commands run after cleaning);
+  --doctor.
+- cli(argv=None) parses sys.argv[1:] (or the given list) and calls main(**vars(namespace)),
+  returning 0 unless main raises SystemExit; __main__ guard raises SystemExit(cli()).
+
+FUNCTIONAL REQUIREMENTS - MAIN FLOW (main)
+- main must accept keyword arguments mirroring every CLI flag above with the same defaults (the
+  parser namespace is splatted in); it returns None, signalling outcomes via SystemExit.
+- --doctor prints a rich table "clean-py doctor" with Component/Version rows: clean-py 0.2.0,
+  black, isort, autoflake (their __version__ or "?"), pathspec (version or "missing"), tomllib,
+  watchdog, TargetVersion ("available"/"missing"), then returns.
+- No paths and no --stdin implies [Path()] (cwd). Every path must exist or print "[red]Error:
+  Path '{p}' does not exist[/red]" (rich markup) and exit 1.
+- Config assembly order: CLI values -> Config dataclass (string_normalization = not
+  skip_string_normalization; magic_trailing_comma = not skip_magic_trailing_comma; parallel =
+  not no_parallel; extensions = comma-split stripped tuple); then the --profile overrides are
+  applied via dataclasses.replace (PROFILES below); then a config file (explicit --config, else
+  the first pyproject.toml / .clean-py.toml / clean-py.toml found walking the first path's
+  parents) contributes every key that is an existing Config attribute.
+- --stdin: clean the stdin text through the code pipeline and write it to stdout, then return.
+- Discovery: files are collected from all paths (see ARCHITECTURE); extension filtering also
+  drops .py/.pyi when --no-py and .ipynb when --no-ipynb.
+- --since REV intersects the discovered files with "git diff --name-only --diff-filter=ACMR
+  REV" run in the first path (missing git or failing command yields no files -> "[dim]No changed
+  files since revision[/dim]" and a clean exit when not quiet).
+- --list-files prints each discovered file and returns.
+- Processing loop over discovered files: .py/.pyi -> clean_py; .ipynb -> JSON-validated first
+  (invalid JSON prints "[red]Error: Invalid notebook format in {f}[/red]", counts an error,
+  optionally emits the github error, re-raises only with --fail-fast) then clean_ipynb; other
+  suffixes are skipped. Each file records scanned; a content change counts changed, otherwise
+  unchanged ("[dim]Unchanged: {f}[/dim]" with --show-unchanged when not quiet). Errors print
+  "[yellow]Warning: Unable to clean {f}: {e}[/yellow]", count as errors, feed the github error
+  format, print a traceback with --verbose, and re-raise only with --fail-fast (which exits 1).
+- With --progress a rich Progress bar (Spinner, description, Bar, TaskProgress columns, task
+  "Cleaning") advances per file; otherwise each file logs "Cleaning file: %s" at info level
+  unless quiet.
+- --watch: requires watchdog ("[red]watchdog is required for --watch[/red]", exit 1); runs the
+  full pass once, then schedules a recursive Observer on each path (parent dir for plain files)
+  whose handler ignores directories and non-configured extensions, prints "[dim]Change detected:
+  {src}[/dim]" and reruns the pass on any event; prints "[green]Watching for changes (Ctrl+C to
+  stop)...[/green]"; Ctrl+C stops and joins the observer.
+- --cache: keys are "{path}:{mtime_ns}:{size}"; already-cleaned keys are loaded from
+  {tempfile.gettempdir()}/clean-py-cache.json and skipped; successfully processed keys are saved
+  back (sorted JSON, atomic) after the run.
+- --linters runs each linter command with every processed file ("{linter} {path}", subprocess),
+  printing captured stdout/stderr on nonzero exit; a nonzero linter exit bumps the error count.
+- Summary: a rich "Summary" table (Metric/Value: Scanned, Changed, Unchanged, Errors) prints
+  with --stats or, by default, when not quiet and neither --diff nor --check.
+- --json-report PATH atomically writes {"scanned", "changed", "unchanged", "errors", "files":
+  [{"path", "status", "error"?}...]} as indent=2 JSON.
+- Exit codes: 0 success (final "[green]Cleaning completed successfully![/green]" when not
+  quiet); 1 for a missing path, a raised processing error, --check with any changed file
+  ("[red]{n} file(s) need formatting[/red]"), or --require-changes with zero changes ("[red]No
+  changes made[/red]"); 2 when errors occurred or a linter failed ("[yellow]Cleaning completed
+  with some warnings.[/yellow]").
+
+FUNCTIONAL REQUIREMENTS - CODE CLEANING
+- clean_python_code(source, config, is_notebook_cell=False): when config.respect_fmt_off and
+  the source contains the formatter-disable marker "# yapf: disable", return the source
+  unchanged. Notebook-cell mode runs only black (format_file_contents, fast=True, NothingChanged
+  suppressed). File mode runs, in order: autoflake.fix_code(expand_star_imports=True,
+  remove_all_unused_imports=True, remove_duplicate_keys=True, remove_unused_variables=
+  config.autoflake_remove_unused_variables, ignore_init_module_imports=
+  config.autoflake_ignore_init_module_imports) when enabled; isort.code(profile=
+  config.isort_profile, line_length=config.line_length) when enabled; black
+  format_file_contents(fast=True, mode=FileMode) when enabled. The FileMode is built from the
+  config: line_length, is_pyi=False, string_normalization, magic_trailing_comma, and
+  target_versions={mapped enum} when --target-version maps to a black TargetVersion
+  (TARGET_VERSIONS maps lowercased names py33..py313 that exist on the enum).
+- clean_py: read utf-8; --skip-header splits a leading shebang ("#!") or coding comment
+  ("# -*- coding:" / "# coding:") line out of the cleaned body (first newline wins, header kept
+  verbatim including its newline); the final text gets newline normalization: --remove-trailing-
+  newline strips all trailing newlines, else (default --add-trailing-newline) exactly one
+  trailing newline; empty sources are left alone.
+- create_file(file_path, contents, config): no-op returning False when the existing content
+  equals the new; with --backup copies the current file to "{name}{suffix}{backup_suffix}"
+  first; with --check or --diff nothing is written (--diff prints a unified diff via difflib
+  with fromfile/tofile both str(path), rendered through the console without markup/highlight)
+  and True is returned; otherwise the file is touched and written atomically (utf-8), returning
+  True.
+
+FUNCTIONAL REQUIREMENTS - NOTEBOOK CLEANING
+- clean_ipynb: with clear_output (default on) first runs "jupyter nbconvert
+  --ClearOutputPreprocessor.enabled=True --inplace {file}" (check=True), warning "Unable to
+  clear outputs for %s: %s" on any failure; then loads the JSON.
+- --dedupe-cells drops later cells whose joined source duplicates an earlier cell; --
+  drop-empty-cells keeps only cells whose source text has more than 2 non-space characters.
+- Each code cell is cleaned (in a multiprocessing.dummy thread pool of config.jobs when
+  parallel and jobs > 1, else serially): source list joined; magics removed when enabled (every
+  line starting with "%" or "?" is dropped, empty lines dropped, rest joined with "\n"); the
+  remaining text goes through the notebook-cell cleaning path; the result is stored back as a
+  list of lines each suffixed "\n" except the last (a single trailing empty line removed
+  first); --normalize-outputs empties "outputs" and nulls "execution_count". Cell errors are
+  logged ("Error cleaning cell: %s") and the cell kept unless --strict-cell-errors re-raises.
+- --strip-metadata keeps only "kernelspec" and "language_info" in the notebook metadata and
+  removes "id" from every cell; --notebook-version N overwrites "nbformat_minor".
+- The notebook is re-serialized as json.dumps(indent=1) + "\n" and passed to create_file (so
+  --check/--diff/--backup apply to notebooks too).
+
+PUBLIC INTERFACE
+- Config dataclass fields (defaults): py=True, ipynb=True, autoflake=True, isort=True,
+  black=True, line_length=DEFAULT_LINE_LENGTH, string_normalization=True,
+  magic_trailing_comma=True, target_version=None, isort_profile="black",
+  autoflake_remove_unused_variables=True, autoflake_ignore_init_module_imports=False,
+  check=False, diff=False, backup=False, backup_suffix=".bak", quiet=False, fail_fast=False,
+  clear_output=True, strip_magics=True, dedupe_cells=False, drop_empty_cells=False,
+  strip_metadata=False, normalize_outputs=False, strict_cell_errors=False, skip_header=False,
+  add_trailing_newline=True, remove_trailing_newline=False, respect_fmt_off=True,
+  jobs=cpu_count(), parallel=True, verbose=False, cache=False, include=None, exclude=(),
+  respect_gitignore=False, follow_symlinks=False, max_depth=None, extensions=(".py", ".pyi",
+  ".ipynb"), notebook_version=None.
+- Stats dataclass: scanned/changed/unchanged/errors ints (default 0) and files:
+  list[dict[str, Any]].
+- Top-level functions (exact signatures):
+  - _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]
+  - setup_logging(verbose: bool, quiet: bool, no_color: Any) -> None
+  - _has_fmt_off(source: str) -> bool
+  - _build_file_mode(config: Config)
+  - remove_duplicate_cells(cells: Iterable[Any]); remove_empty_cells(cells: Iterable[Any])
+  - remove_magics(source: str) -> str
+  - clean_python_code(source: str, config: Config, is_notebook_cell: bool = False) -> str
+  - _print_diff(path: Path, old: str, new: str) -> None
+  - _split_header(source: str, config: Config)
+  - _finalize_newlines(source: str, config: Config) -> str
+  - create_file(file_path: Path, contents: Any, config: Config) -> bool
+  - clean_py(py_file_path: Path, config: Config)
+  - clear_ipynb_output(ipynb_file_path: Path) -> None
+  - clean_ipynb_cell(cell_dict: dict[str, Any], config: Config)
+  - clean_ipynb(ipynb_file_path: Path, config: Config)
+  - _matches_exclude(rel: Any, patterns: Iterable[Any]) -> bool; _load_gitignore(root: Path)
+  - discover_files(paths: list[Path], config: Config) -> list[Path]
+  - _cache_key(path: Path) -> str; _load_cache(cache_file: Path); _save_cache(cache_file: Path,
+    keys: Iterable[str]) -> None
+  - load_config_file(path: Path); find_config_file(start: Path) -> Path | None
+  - _git_changed_files(rev: str, root: Path) -> list[Path]
+  - _emit_error_github(path: Path, message: str) -> None; run_doctor() -> None
+  - run_linters(paths: list[Path], linters: Iterable[Any]) -> int
+  - clean_stdin(config: Config) -> None
+  - run_watch(paths: list[Path], runner: Any, config: Config) -> None
+  - build_parser() -> argparse.ArgumentParser
+  - main(<keyword args mirroring every CLI flag, defaults as above>) -> None
+  - cli(argv: list[str] | None = None) -> int
+- Module constants: TARGET_VERSIONS (dict[str, Any], lowercased enum names); PROFILES: "default"
+  -> {}, "strict" -> {line_length 88, string_normalization True, autoflake_remove_unused_
+  variables True, strip_magics True, dedupe_cells True, drop_empty_cells True, strip_metadata
+  True, normalize_outputs True, add_trailing_newline True}, "minimal" -> {autoflake False,
+  isort False, black True, strip_magics False, dedupe_cells False, drop_empty_cells False,
+  clear_output False, strip_metadata False, normalize_outputs False}, "notebook-only" ->
+  {py False, ipynb True}; console = Console(); log = logger.
+
+ARCHITECTURE & ALGORITHMS
+- File discovery (discover_files): direct file arguments pass through; directories are walked
+  with the scandir-based _scandir_glob(root, "*", recursive=True), keeping only regular files
+  whose suffix is in config.extensions, skipping symlinks unless follow_symlinks, enforcing
+  max_depth relative to the root, honoring --exclude (a PurePath.match on the path relative to
+  the root, or a pattern equal to any path component), --include (path.match), and - when
+  respect_gitignore and pathspec is available - a gitwildmatch PathSpec built from the root's
+  .gitignore matched against the posix relative path.
+- Config file loading (load_config_file): TOML via tomllib/tomli; the first non-empty dict
+  found under "tool.clean-py", "tool.clean_py" or "clean-py" sections wins, else the whole
+  file; parse failures warn ("Failed to parse config %s: %s") and yield {}.
+- Logging: loguru to stderr, format "{message}", colorize unless --no-color (which also
+  rebuilds the rich console with no_color=True); level DEBUG/--verbose, ERROR/--quiet, else
+  INFO. All human output besides logs goes through the rich console with explicit markup
+  (e.g. [red], [dim], [green], [yellow]) and markup/highlight disabled for diffs, external
+  linter output and github error lines.
+- Concurrency: notebook cells are cleaned in a thread pool (multiprocessing.dummy.Pool) of
+  --jobs workers; files themselves are processed sequentially (a progress bar or per-file info
+  log drives the loop).
+- The cache lives at {tempdir}/clean-py-cache.json and stores mtime+size keyed paths of
+  successfully processed files.
+
+EDGE CASES & ERROR HANDLING
+- Files whose content would not change are never rewritten (create_file compares first), making
+  repeat runs cheap and --check meaningful.
+- --check/--diff never write; --backup copies before the first modification of an existing
+  file; the backup path uses with_suffix (e.g. .py.bak).
+- Invalid notebooks are detected before cleaning and never crash the run without --fail-fast;
+  jupyter nbconvert failures degrade to a warning and the JSON-based path continues.
+- Cell-level cleaning failures keep the original cell unless --strict-cell-errors.
+- Missing git, watchdog, pathspec, tomllib or TargetVersion each degrade with a message or
+  feature no-op rather than crashing (watch --watch without watchdog exits 1 with a message).
+- Empty sources, header-only files, and notebooks without code cells all pass through the
+  pipeline unchanged where the transforms are no-ops.
+- Non-.py/.pyi/.ipynb files (possible via custom --extensions) are discovered but skipped by
+  the processing dispatch.
+
+NON-FUNCTIONAL
+- Atomic writes for every file mutation, the cache and the JSON report (dh.atomic_write).
+- Deterministic ordering: discovery walks are sorted; the cache file stores sorted keys; the
+  JSON report lists files in processing order.
+- Streaming is per-file (whole files are read); memory use is one notebook or source file at a
+  time plus the cache set.
+- Exit codes: 0 ok, 1 hard failure / check-failed / no-changes-with-require-changes, 2 warnings
+  or linter failures."""
 
 from __future__ import annotations
 import argparse

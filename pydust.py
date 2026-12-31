@@ -1,14 +1,137 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-dust.py — a dependency-free Python implementation of the useful core
-of dust.
+r"""PROMPT: pydust.py, a dependency-free Python clone of dust/du that
+scans directories and renders a sorted, percent-barred tree of disk usage.
 
-Python 3.14+, Linux/POSIX.
-Install as ~/bin/dust and chmod +x.
-Disk usage is measured in allocated blocks by default; -s selects
-apparent size.
+PURPOSE & SCOPE
+- Implement the CLI named "dust" (prog="dust"; description "A more intuitive du: show where
+  disk space is being used."; install target ~/bin/dust). Dependency-free (stdlib only),
+  Python 3.14+, Linux/POSIX. Sizes are allocated blocks (st_blocks * 512, falling back to
+  st_size when st_blocks is missing or zero) unless --apparent-size selects logical size.
+- Shebang (first line above the docstring): the Termux env path
+  /data/data/com.termux/files/usr/bin/env followed by "python".
+- __version__ = "0.1.0" backs --version.
 
-"""
+PUBLIC INTERFACE (exact)
+- @dataclass(slots=True) Entry: path: Path, name: str, is_dir: bool, size: int = 0,
+  files: int = 0, depth: int = 0, parent: "Entry | None" = None, children:
+  list["Entry"] = field(default_factory=list), error: str | None = None; property
+  display_size -> int returns self.size.
+- def allocated_size(st: os.stat_result, apparent: bool) -> int: st.st_size when apparent,
+  else getattr(st, "st_blocks", 0) * 512 or st.st_size.
+- def parse_size(value: str) -> int: argparse type for --min-size. Regex
+  r"\s*(\d+(?:\.\d+)?)\s*([kmgtpe]?i?b?)?\s*" fullmatch, IGNORECASE; no match ->
+  argparse.ArgumentTypeError(f"invalid size: {value!r}"); unit defaults to "b" and lowers;
+  powers map: ""/"b"=1, "k"/"kb"=1000, "m"/"mb"=1000**2, "g"/"gb"=1000**3, "t"/"tb"=1000**4,
+  "ki"/"kib"=1024, "mi"/"mib"=1024**2, "gi"/"gib"=1024**3, "ti"/"tib"=1024**4; a unit the
+  regex accepts but the map lacks (e.g. "p", "e", "pi") -> ArgumentTypeError
+  f"unknown size unit: {unit}"; result int(number * power).
+- def human(size: int, mode: str = "iec") -> str: mode "b" -> f"{size}B". si modes are
+  {"si", "kb", "mb", "gb"} (base 1000, units B/kB/MB/GB/TB/PB); everything else base 1024
+  with B/KiB/MiB/GiB/TiB/PiB. start index {"kb":1,"kib":1,"mb":2,"mib":2,"gb":3,"gib":3}
+  else 0. Divide while value >= base and index < 5. If a start was requested but the value
+  stayed at index 0, print value/(base**start) with the requested unit (e.g. 500 -> "0.5kB");
+  otherwise f"{value:.1f}{units[index]}" once divided, or raw f"{size}B" at index 0.
+- def build_parser() -> argparse.ArgumentParser with ArgumentDefaultsHelpFormatter and the
+  full flag set listed under CLI SURFACE.
+- def read_paths(args: argparse.Namespace) -> list[Path]: start from positional paths; when
+  --files0-from or --files-from names a source ("-" means stdin.buffer), split it on NUL
+  bytes or newlines respectively and append Path(os.fsdecode(chunk)) for every non-empty
+  chunk; return the list or [Path()] when empty.
+- def compile_patterns(items: list[str], option: str) -> list[re.Pattern[str]]: re.compile
+  each; re.error -> SystemExit(f"dust: invalid {option} regex: {exc}").
+- def scan_root(root_path: Path, args: argparse.Namespace,
+  includes: list[re.Pattern[str]], excludes: list[re.Pattern[str]],
+  seen_inodes: set[tuple[int, int]], root_dev: int | None) -> Entry: see SCANNING.
+- def flatten(root: Entry, max_depth: int | None) -> Iterator[Entry]: iterative pre-order
+  DFS; yield each node; descend into a directory's children (pushed reversed for natural
+  order) when max_depth is None or node.depth < max_depth.
+- def render_tree(roots: list[Entry], args: argparse.Namespace) -> None: see RENDERING.
+- def main() -> int: see CLI SURFACE.
+
+CLI SURFACE (exact argparse)
+- Positional paths: nargs="*", type=Path, help "directories/files to scan (default: .)".
+- -p/--full-path; -s/--apparent-size ("use logical file sizes instead of allocated
+  blocks"); -n/--number-of-lines (int, default None, metavar N, "maximum displayed
+  entries"); -d/--depth (int, default None, metavar N, "maximum directory depth");
+  mutually exclusive -D/--only-dir and -F/--only-file; -r/--reverse ("show smallest
+  entries first"); -o/--output-format with choices ("si","b","kb","kib","mb","mib","gb",
+  "gib") and default "iec" (the default value is intentionally outside choices); -X/
+  --ignore-directory (append, metavar NAME, "ignore matching file/directory name
+  (repeatable)"); -x/--limit-filesystem ("do not cross filesystem boundaries"); -b/
+  --no-percent-bars; -B/--bars-on-right ("put bars after the path"); -i/--ignore-hidden;
+  -c/--no-colors; -C/--force-colors; -f/--filecount ("count files instead of bytes"); -z/
+  --min-size (type=parse_size, default 0, metavar SIZE, "omit entries smaller than SIZE");
+  -e/--filter (append, metavar REGEX, "include paths matching regex"); -v/--invert-filter
+  (append, metavar REGEX, "exclude paths matching regex"); -L/--dereference-links ("follow
+  symbolic links to directories"); -R/--screen-reader ("plain output with depth column");
+  --skip-total ("omit total row"); -j/--json ("emit JSON"); --files-from FILE ("read
+  newline-separated paths from FILE ('-' for stdin)"); --files0-from FILE ("read
+  NUL-separated paths from FILE ('-' for stdin)"); --collapse (append, metavar NAME, "do
+  not descend into matching directory names"); --version printing f"%(prog)s {__version__}".
+- main(): parser.error("--depth must be >= 0") / parser.error("--number-of-lines must be
+  >= 0") for negative values; compile --filter as includes and --invert-filter as excludes;
+  read_paths OSError -> parser.error(str(exc)); scan every path (expanduser first) passing
+  one shared seen_inodes set; -j emits JSON, else render_tree; return 0.
+
+SCANNING (scan_root invariants)
+- Stat the root (stat with --dereference-links, else lstat); on OSError print
+  f"dust: {root_path}: {exc}" to stderr and return a non-dir Entry with error set. A
+  non-directory root returns immediately (files=1). With --limit-filesystem the root's
+  st_dev becomes the boundary device.
+- Iterative post-order traversal with an explicit stack of (entry, expanded) so deep trees
+  never hit the recursion limit; on the second visit, parent size/files become the sum of
+  children. scandir failures set node.error and stop that subtree's descent.
+- Per child, in order: skip names listed in --ignore-directory (exact name match) and,
+  with --ignore-hidden, names starting with "."; stat with follow_symlinks only under
+  --dereference-links; symlinks count as non-directories unless dereferenced; with
+  --limit-filesystem skip different st_dev; when dereferencing, dedupe directories by
+  (st_dev, st_ino) via a visited set (also seeded with the root).
+- Filtering, in order: compute size; if includes exist and no pattern matches the string
+  path, skip files but KEEP directories (so matching descendants survive); if any exclude
+  pattern matches, skip files only (directories are never excluded by -v); skip non-dirs
+  with size < --min-size.
+- Hardlink accounting: when NOT apparent-size, NOT filecount, NOT dereference-links and
+  the child is a regular file, look up (st_dev, st_ino) in the shared seen_inodes set:
+  already seen -> size 0, else record it. (The min-size filter above ran on the original
+  size.)
+- --collapse: directories whose name matches are not pushed for traversal and get
+  files reset to 0; they still contribute their own metadata size.
+
+RENDERING (render_tree)
+- Colors: enabled when --force-colors or (stdout is a tty and not --no-colors), and never
+  with --screen-reader; --no-colors always disables. Palette ANSI codes 36, 32, 33, 35, 34
+  indexed by min(node.depth, 4); reset "\033[0m".
+- Row collection: flatten each root with args.depth; skip the root row itself when it is a
+  directory; apply --only-dir/--only-file; drop entries with size < --min-size.
+- Sort by files (--filecount) or size, largest first unless --reverse. Limit rows to
+  --number-of-lines when given (clamped >= 0), else max(1, terminal lines - 4) using
+  shutil.get_terminal_size((80, 24)).
+- Name column width: max displayed path/name length (default 10), clamped to
+  [10, max(10, terminal columns - 34)].
+- Per row: percent = amount/root totals * 100 (0.0 when the root totals 0); path text
+  replaces newlines with a literal backslash-n; --screen-reader prefixes f"{depth:>3} ";
+  bar length max(0, min(30, round(percent/100*30))) from character chr(9608) (a full
+  block), colorized when colors are on and the bar is non-empty; size text is
+  f"{amount:,}" under --filecount else human(amount, --output-format); percent text
+  f"{percent:5.1f}%" and graph f"[{bar:<30}]" are both empty under --no-percent-bars.
+- Default row: print(f"{depth}{size_text:>9} {pct:>6} {graph:<40} {path}"); --bars-on-right
+  row: print(f"{depth}{size_text:>9} {path:<{width}} {pct:>6} {graph}").
+- Unless --skip-total, after the rows print one line per root:
+  f"{'TOTAL':>9} {'':>6} {'':<40} {root.path}".
+
+JSON OUTPUT (-j)
+- Recursively dump every root as {"path", "name", "type": "directory"|"file", "size",
+  "files", "depth", "error", "children": [...]}, json.dump to stdout with
+  ensure_ascii=False and indent=2, followed by a newline.
+
+EDGE CASES & NON-FUNCTIONAL
+- Unreadable/unstattable paths print "dust: <path>: <error>" to stderr and never abort the
+  run; main() always returns 0.
+- Zero-size or empty trees render no rows; percent of an empty root is 0.0.
+- The __main__ guard wraps raise SystemExit(main()) and treats BrokenPipeError (e.g.
+  piping to head) as success: close stdout suppressing OSError, exit 0.
+- Performance model: single-pass os.scandir, O(N) time, O(N) memory for the Entry tree;
+  no threads, no subprocesses."""
 
 from __future__ import annotations
 import argparse

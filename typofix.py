@@ -1,9 +1,144 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Detect (and optionally fix) typos in file and directory names
-recursively.
+"""PROMPT: typofix.py, a recursive filename typo detector/fixer CLI.
 
-"""
+PURPOSE & SCOPE
+- Implement typofix.py, a single-file Python 3.11+ CLI (Linux/Termux, stdlib plus optional
+  spell-check backends) that walks a directory tree, spell-checks the words inside file and
+  directory names, reports suspected typos with suggestions, and with --fix renames them
+  (deepest paths first). Symlinks are never followed or renamed.
+- Constants: WORD_RE = re.compile(r"[A-Za-z]+"); BATCH = 128 (entries per worker task);
+  DEFAULT_SKIP_DIRS = {".git", ".hg", ".svn", ".idea", ".vscode", ".venv", ".mypy_cache",
+  ".pytest_cache", ".tox", "__pycache__", "node_modules", "venv", "env", "build", "dist"}.
+
+SPELL BACKENDS (duck-typed: unknown(word) -> bool, suggest(word) -> str | None)
+- class PySpellBackend: name = "pyspellchecker"; __init__(self, custom_words, lang) imports
+  spellchecker.SpellChecker and loads custom words into word_frequency; unknown ->
+  bool(self._spell.unknown([word])); suggest -> self._spell.correction(word).
+- class HunspellBackend: name = "hunspell"; __init__ tries cyhunspell.Hunspell(lang,
+  hunspell_data_dir=<dir of the .dic>) and on ImportError falls back to hunspell.HunSpell(
+  dic, aff) (missing both -> ImportError "hunspell backend needs 'cyhunspell' or 'hunspell'
+  (pip install cyhunspell)"); both expose .spell/.suggest bound as _check/_suggest.
+  _find_dictionary(lang) is a staticmethod scanning, in order: env HUNSPELL_DICT_DIR,
+  $PREFIX/share/hunspell (Termux PREFIX), /usr/share/hunspell, /usr/share/myspell for an
+  existing {lang}.dic plus {lang}.aff pair; missing -> FileNotFoundError "no Hunspell
+  dictionary '{lang}' found; set HUNSPELL_DICT_DIR or install a hunspell dictionary
+  package". unknown -> not self._check(word); suggest -> first purely alphabetic suggestion
+  lowercased, else None.
+- class SymSpellBackend: name = "symspellpy"; __init__ builds symspellpy.SymSpell(
+  max_dictionary_edit_distance=2, prefix_length=7), loads the bundled dictionary file
+  frequency_dictionary_en_82_765.txt located via importlib.resources.files("symspellpy")
+  with term_index=0, count_index=1, and adds each custom word with
+  create_dictionary_entry(word.lower(), 1); verbosity Verbosity.TOP; unknown -> not
+  lookup(word, TOP, max_edit_distance=0); suggest -> lookup(word, TOP,
+  max_edit_distance=2)[0].term or None.
+- BACKENDS = {name: class} registry; make_backend(name, custom_words, lang) ->
+  BACKENDS[name](custom_words, lang).
+
+WORKER STATE & ANALYSIS
+- Module globals _backend = None and _custom = frozenset(); _init_worker(name,
+  custom_words, lang) builds the backend once per pool worker and sets _custom to the
+  lowercased frozenset of custom words (process pools call it as the initializer).
+- _match_case(original, fixed): all-upper -> fixed.upper(); leading capital ->
+  fixed.capitalize(); otherwise unchanged.
+- analyze(entry): entry is (path_str, is_dir); stem = full name for directories else
+  Path.stem; iterate WORD_RE over the stem; tokens shorter than 3 characters, custom words
+  (case-insensitive), known words, and words whose suggestion is falsy or equals the
+  lowercased token are skipped; for each remaining token append the inter-word text, then
+  the case-matched suggestion, tracking the last match end; return (path_str, issues,
+  new_name) where issues is a list of (original_token, suggestion) and new_name joins the
+  rebuilt stem plus the original suffix for files (None when no issues).
+- analyze_batch(batch): [analyze(entry) for entry in batch]; the unit of work submitted to
+  the pool.
+
+PROGRESS & WALKING
+- @dataclass Stats: dirs, files, symlinks, skipped_dirs: int = 0; skipped_names:
+  collections.Counter (field default_factory).
+- class Progress: __init__(self, root, verbose) initializes stats, checked/total = 0, hits
+  = [], current = "-", discovering = True, start = time.monotonic(), tty =
+  sys.stderr.isatty(), _last_draw = 0.0. rel(self, path_str) renders paths relative to root
+  (falling back to the input string). log(self, message): clear the status line on a tty
+  (writing CR + ESC "[K"), print the message to stderr, redraw. status(self, force=False):
+  tty only, throttled to 0.1 s unless forced; renders
+  "[{elapsed:6.1f}s] dirs {d} files {f} | checked {c}/{t} | typos {h} | {rate:,.0f}/s{eta}
+  | skip links {l} dirs {sd} | now: {current}" where eta is f" eta {secs:,.0f}s" once
+  discovery finished and rate > 0; truncate to terminal width minus 1 (default (100, 20))
+  with a "..." suffix; write CR + ESC "[K" + text and flush. finish(): clear the line.
+- iter_entries(directory, prog, no_dirs, skip_dirs): recursive generator over
+  directory.iterdir(); symlinks counted and skipped (verbose: "skip symlink: {rel}");
+  directories starting with "." or named in skip_dirs are counted (skipped_names counter)
+  and skipped (verbose: "skip dir: {rel}"); other directories count in stats.dirs and yield
+  (str(child), True) unless no_dirs, then recurse; files count in stats.files and yield
+  (str(child), False).
+- make_pool(workers, name, custom_words, lang, main_backend) -> (pool, mode): prefer
+  ProcessPoolExecutor(max_workers=workers, initializer=_init_worker, initargs=(name,
+  custom_words, lang)) probed with pool.submit(len, []).result(); on OSError,
+  NotImplementedError or PermissionError fall back to ThreadPoolExecutor(max_workers=
+  workers) with the module-global _backend set to main_backend (threads share it); mode is
+  "processes" or "threads".
+
+CLI SURFACE (exact argparse; description "Detect typos in filenames recursively and
+optionally fix them."; formatter_class=argparse.RawDescriptionHelpFormatter)
+- epilog is a multi-line string with exactly these lines (in order): "examples:",
+  "  %(prog)s                              report typos under the current directory",
+  "  %(prog)s --fix                        rename files and directories to fix typos",
+  "  %(prog)s -b hunspell --lang en_GB     use Hunspell with British English",
+  "  %(prog)s -b symspellpy -j 4           use symspellpy with 4 workers",
+  "  %(prog)s ~/src --no-dirs -v           verbose, files only",
+  "  %(prog)s --words kubectl,tmux         treat project-specific terms as valid", then a
+  blank line, "backends: pyspellchecker (default, pure Python), hunspell (native
+  dictionaries),", "          symspellpy (pure Python, fastest lookup).", "symlinks are
+  never followed or renamed.", "exit status: 0 if no typos were found (or all were fixed),
+  1 otherwise, 2 on setup error.".
+- positional root: nargs="?", default=".", type=Path, help "directory to scan (default:
+  current directory)".
+- -b/--backend: choices=sorted(BACKENDS), default="pyspellchecker", help "spell-checking
+  engine (default: pyspellchecker)".
+- --lang: default "en_US", help "dictionary language, used by hunspell (default: en_US)".
+- --fix: store_true, help "rename files with suggested corrections".
+- --no-dirs: store_true, help "ignore directory names".
+- -j/--workers: type=int, default=None, help "parallel workers (default: CPU count)".
+- --words: default="", help "comma-separated words to treat as valid".
+- --skip-dir: action="append", default=[], metavar="NAME", help "additional directory name
+  to skip (repeatable)".
+- -v/--verbose: store_true, help "log skips and typos as they are found".
+
+MAIN FLOW (main() -> int)
+- Resolve root; non-directory -> parser.error(f"not a directory: {root}"). custom_words =
+  comma-split --words (stripped, non-empty); skip_dirs = DEFAULT_SKIP_DIRS | --skip-dir.
+- Build the main backend; ImportError/FileNotFoundError -> stderr f"error: backend
+  '{args.backend}' unavailable: {exc}", return 2.
+- Build Progress and the pool (mode string recorded); max_pending = (args.workers or 4) *
+  4. Verbose start line: "scanning {root} with backend {args.backend} ({mode})".
+- Pipeline: entries accumulate into batches of BATCH; each submit() pushes
+  analyze_batch to the pool, tracks the future plus its first path in an order deque and
+  bumps prog.total. Backpressure: while pending futures >= max_pending, collect(0.2);
+  collect(0) after every submit. collect(timeout) waits with FIRST_COMPLETED, and per
+  completed batch increments prog.checked, appends hits (verbose: "typo: {rel}
+  [{bad -> good, ...}]"), trims finished entries off the order deque and updates
+  prog.current to the oldest in-flight batch's first path, then prog.status().
+- After the walk: discovering = False; drain pending with collect(0.1); final forced
+  status; prog.finish(); pool.shutdown().
+- Summary to stdout: f"Backend {args.backend} ({mode}). Scanned {s.dirs} dirs and
+  {s.files} files in {elapsed:.2f}s ({rate:,.0f}/s)." then f"Skipped {s.symlinks}
+  symlink(s) and {s.skipped_dirs} directorie(s)" (no newline), appended with f"
+  [{name x count, ... top 5}]" when any directories were skipped, else a bare newline.
+- Hits sorted; none -> "No filename typos found." and return 0. Otherwise print one line
+  per hit f"{rel}  [{bad -> good, ...}]  => {new_name}", then a blank line and
+  f"{len(hits)} name(s) with possible typos.".
+- Without --fix: print "Run with --fix to apply the suggested renames." and return 1.
+- With --fix: apply renames sorted by Path(path).parts descending (deepest first, so
+  parent renames never invalidate child paths); existing targets are skipped with stderr
+  f"skip (target exists): {rel}"; otherwise Path.rename; print f"Renamed {fixed},
+  skipped {skipped}." and return 0 when nothing was skipped else 1.
+- Entry point: "if __name__ == '__main__': sys.exit(main())".
+
+EDGE CASES & NON-FUNCTIONAL
+- Directory names are checked only when they do not start with "." and are not skipped;
+  tokens under 3 letters and custom words never count as typos; suggestions keep the
+  original casing pattern; non-word characters and suffixes are preserved verbatim;
+  bounded memory via batch backpressure; process pools preferred with a thread fallback on
+  restricted platforms (Termux/Android semaphores); tty-gated single-line progress with
+  0.1 s redraw throttle; deterministic report (hits sorted)."""
 
 from __future__ import annotations
 import argparse

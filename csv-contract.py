@@ -1,15 +1,205 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-csv-contract — catch silent changes in recurring CSV exports.
+r"""PROMPT: csv-contract.py, a CLI that learns a JSON "contract" (schema,
+types, formats, ranges, null rates) from a known-good CSV export and later checks recurring CSV
+files against it, reporting drift findings at breaking/warning/info severities.
 
-Usage:
-    csv-contract init FILE --contract CONTRACT.json [--sample N]
-    [--update] [--accept COL ...] csv-contract check FILE [FILE ...]
-    --contract CONTRACT.json [--json] [--fail-on LEVEL] Exit codes: 0
-    = ok, 1 = warnings (if fail-on warning), 2 = breaking
+PURPOSE & SCOPE
+- Single-file CLI, prog "csv-contract", description "Catch silent changes in recurring CSV
+  exports by learning a contract from a known-good file."; -v/--version prints
+  "csv-contract 1.0.0" (VERSION = "1.0.0").
+- Two subcommands (required choice): init (learn/refresh a contract) and check (verify files).
+- Stdlib core (argparse, csv, dataclasses, datetime, decimal, hashlib, json, re, pathlib,
+  collections.Counter, typing) plus third-party charset_normalizer, imported inside
+  detect_encoding when called. Python 3.11+; Termux env-python shebang first line.
 
-"""
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND init
+- Arguments: file (positional, reference CSV); --contract/-c (required, output JSON path);
+  -s/--sample (int, default 5000 = DEFAULT_SAMPLE, max rows sampled for stats);
+  -u/--update (flag, deliberately update an existing contract); -a/--accept (nargs="*",
+  default [], column names accepted as intentional changes - parsed into a lowercased set but
+  currently not applied to the output); -f/--force (flag, overwrite an existing contract).
+- Missing input file prints "error: file not found: {path}" to stderr and returns 2.
+- When the contract path already exists: without --update or --force print "error: {path}
+  already exists. Use --update to revise deliberately, or --force to overwrite." to stderr and
+  return 2. With --update (or --force) the contract is simply rebuilt from the file and
+  overwritten (the previously stored contract is loaded but not merged).
+- Writes the contract JSON with json.dumps(..., indent=2) plus a trailing newline, creating
+  parent directories. Success messages on stdout: "Wrote {contract_path}  ({rows:,} rows,
+  {columns} columns, encoding={enc}, delimiter={delim!r})" for a fresh contract (two spaces
+  after the path) or "Updated contract {contract_path} from {file} ({rows:,} rows, {columns}
+  columns)" for --update. Returns 0.
+
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND check
+- Arguments: files (nargs="*", default ["."], CSV files, glob patterns or directories,
+  directories scanned recursively for *.csv); --contract/-c (required); -S/--sample (int,
+  default 5000); -j/--json (machine-readable output); -F/--fail-on (choices breaking, warning,
+  never; default breaking).
+- Missing contract prints "error: contract not found: {path}" to stderr and returns 2; no
+  matching files prints "error: no input files matched" and returns 2. File arguments are
+  de-duplicated by resolved path; non-file arguments are treated as directories when they exist
+  as such, else as glob patterns evaluated from the current directory.
+- Text output per file: "=== {path} ===" header when more than one file; "OK {chr(0x2014)} no
+  drift detected" (em dash) when there are no findings; otherwise one line per finding, sorted
+  by descending severity, formatted "{SEVERITY:<width}}  {message}" where SEVERITY is the
+  uppercased severity and width the longest severity string; a blank line between files.
+- --json output: a list of {"file", "findings": [{"severity", "message", "column"}, ...]}
+  objects - the bare object when there is exactly one file - printed as indent=2 JSON.
+- Exit codes: 0 when nothing reaches the threshold; with --fail-on never always 0; with
+  --fail-on warning: 1 when the worst severity is exactly warning, 2 when any breaking finding;
+  with --fail-on breaking (default): 2 when any breaking finding, else 0.
+
+FUNCTIONAL REQUIREMENTS - CONTRACT CONTENT (build_contract)
+- Reading a CSV (collect_column_values_streaming): read the first 65536 bytes (HEADER_PROBE_
+  BYTES) to detect encoding via charset_normalizer (from_bytes(...).best()) with fallbacks
+  utf-8-sig, utf-8, latin-1, cp1252 (first that decodes; else utf-8); detect the dialect from
+  the decoded head; detect header presence; hash the whole file with sha256; then stream the
+  file once with csv.reader (text mode, newline=""), counting every row but storing at most
+  `sample` values per column. A header row yields stripped header names; without a header the
+  names are column_{i} and the first row counts as data. Short rows are padded with "" to the
+  header width; long rows truncated.
+- Dialect detection: csv.Sniffer().sniff(head, delimiters=",;\t|"); on csv.Error a hand-rolled
+  scorer over the first 50 non-empty lines picks the delimiter whose per-line field count
+  (delimiter occurrences + 1) is most stable, scored stability * modal field count (ties keep
+  the earlier candidate, default ","). Both paths produce a dialect with quotechar '"',
+  doublequote True, escapechar None, skipinitialspace False, lineterminator "\n", quoting
+  QUOTE_MINIMAL. Header detection is csv.Sniffer().has_header with a True fallback.
+- Per column (position order): canonical name = header stripped and lowercased, or
+  column_{position} when blank; type via infer_column_type; nullable = null rate > 0;
+  null_rate rounded to 6 decimals; distinct_sample = distinct/total rounded to 4; max_length =
+  longest non-null raw value; range (min/max as floats) for numeric columns; sample_values =
+  first 5 non-null raw values; header_seen = the raw header. Contract-level fields: version,
+  source_file (str(path)), encoding, delimiter, has_header, row_count (total rows), file_hash
+  (sha256 hex), created = UTC now formatted "%Y-%m-%dT%H:%M:%SZ".
+- ColumnContract dataclass fields (exact): column: str; position: int; type: str; nullable:
+  bool; null_rate: float; format: dict | None = None; range: dict | None = None;
+  distinct_sample: float = 0.0; date_format: str | None = None; header_seen: str = "";
+  max_length: int = 0; sample_values: list[str] = field(default_factory=list).
+- Contract dataclass fields: version, source_file, encoding, delimiter, has_header, row_count,
+  file_hash, columns: list[ColumnContract], created: str = ""; to_dict() emits exactly the keys
+  version, source_file, encoding, delimiter, has_header, row_count, file_hash, created and
+  columns (via dataclasses.asdict); from_dict(cls, d) reconstructs with per-field defaults
+  (version VERSION, source_file "", encoding "utf-8", delimiter ",", has_header True,
+  row_count 0, file_hash "", created "").
+
+FUNCTIONAL REQUIREMENTS - TYPE INFERENCE
+- is_null: a stripped value equal to "" or one of null, none, na, n/a, #n/a, nan
+  (case-insensitive).
+- Booleans: every non-null value (stripped, lowercased) in {true, 1, yes, y, t} or {false, 0,
+  no, n, f} -> type "boolean".
+- Separator detection (detect_decimal_separators): over stripped values with a leading sign and
+  parenthesized negatives removed, count dot/comma presence and which separator appears last;
+  when the dot dominates as last separator (more than the comma and at least half the values)
+  the result is (".", "," if any comma else None), symmetrically for commas; dots only ->
+  (".", None); commas only -> (",", None); else (None, None).
+- Sign convention: collect "parens" (parenthesized negatives), "leading" (leading -), or
+  "leading_plus"; a single convention records that name, multiple record "mixed"; stored in the
+  column format dict as sign_position.
+- normalize_number: strip, parenthesized -> negative, drop a leading + or -, remove the
+  thousands separator, replace a non-dot decimal separator with ".", restore a leading "-".
+- Integers: every non-null value must normalize to a Decimal with integral value; values with a
+  leading zero (length > 1, not all zeros) are rejected as integers (zip-code/ID protection)
+  unless they contain the decimal separator; a column that passes try_integer but contains any
+  leading-zero value falls through to decimal.
+- Decimals: every non-null value must normalize to a parseable Decimal -> type "decimal".
+- Dates: DATE_FORMATS tried in order, requiring 100% of non-null values to parse with the same
+  format; "%T" or "%H" in the winning format -> "datetime", else "date"; the format is stored
+  as date_format. DATE_FORMATS order: %Y-%m-%d, %Y/%m/%d, %Y.%m.%d, %d-%b-%Y, %d/%b/%Y,
+  %d %b %Y, %b %d, %Y, %d-%m-%Y, %d/%m/%Y, %d.%m.%Y, %m-%d-%Y, %m/%d/%Y, %m.%d.%Y,
+  %Y-%m-%dT%H:%M:%S, %Y-%m-%d %H:%M:%S, %Y-%m-%dT%H:%M:%S%z, %Y-%m-%d %H:%M:%S%z,
+  %Y-%m-%dT%H:%M:%SZ.
+- All-null columns are typed "string". Numeric columns carry a format dict with decimal_sep,
+  thousands and sign_position when detected; nothing else does.
+
+FUNCTIONAL REQUIREMENTS - DRIFT CHECK (check_file)
+- Row count: relative delta vs the contract; |delta| > 20% is a warning, > 5% an info, message
+  "row count {old:,} {chr(0x2192)} {new:,} ({delta:+.1%})" (rightwards arrow), only when the
+  contract row count is positive.
+- Column set: contract columns absent by name are breaking "column \"{header_seen}\" removed" -
+  unless the header at the same position is a name not in the contract, which reports breaking
+  'column "{old}" renamed to "{new}"'; columns present now but not in the contract are info
+  'new column "{header}" (position {pos})'.
+- Per surviving column (matched by canonical name, else by position when not already claimed):
+  - was non-nullable and now has nulls -> breaking 'column "{h}" was non-nullable, now
+    null_rate={rate:.2%}'; null rate up more than 10 percentage points -> warning 'column
+    "{h}" null_rate {old:.2%} {chr(0x2192)} {new:.2%}'.
+  - type change: integer<->decimal is a warning, anything else breaking; message 'column "{h}"
+    type {old} {chr(0x2192)} {new}'.
+  - date format replaced by a different one -> breaking 'column "{h}" format changed
+    {example_old} ({label_old}) {chr(0x2192)} {example_new} ({label_new})' where example dates
+    render date(2026, 10, 3) through the format and labels map %Y-%m-%d* to ISO, %d* to DY,
+    %m* to MDY, anything containing %b to Mon, else the raw format; losing a date format (no
+    new one, new type not date/datetime) -> breaking 'column "{h}" lost date format {fmt}'.
+  - decimal separator change (both present) -> breaking 'column "{h}" decimal separator
+    {old!r} {chr(0x2192)} {new!r}'; sign convention change (both present, new not "mixed") ->
+    breaking 'column "{h}" sign convention {old} {chr(0x2192)} {new}'.
+  - numeric range: when the contract recorded a range and the new type is numeric, count
+    sampled values outside [min, max] after normalization; more than 0.1% -> warning 'column
+    "{h}" range [{lo}, {hi}] violated on {pct:.1%} of sampled rows'.
+  - max string length growing beyond 1.5x the recorded max AND more than +20 chars -> info
+    'column "{h}" max length {old} {chr(0x2192)} {new}'.
+- Finding is a dataclass (severity: str, message: str, column: str | None = None) whose
+  to_dict() emits {"severity", "message", "column"}; SEVERITY_ORDER = {"info": 0, "warning":
+  1, "breaking": 2}.
+
+PUBLIC INTERFACE
+- Top-level functions (exact signatures):
+  - _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]
+  - detect_encoding(raw: bytes) -> str; detect_dialect(sample_text: str) -> csv.Dialect;
+    has_header(sample_text: str, dialect: csv.Dialect) -> bool
+  - is_null(value: str) -> bool; strip_thousands(s: str, thousands: str | None) -> str;
+    try_boolean(values: list[str]) -> bool
+  - detect_decimal_separators(values: list[str]) -> tuple[str | None, str | None]
+  - normalize_number(s: str, decimal_sep: str | None, thousands: str | None) -> str
+  - try_integer(values: list[str], decimal_sep: str | None, thousands: str | None) -> bool;
+    try_decimal(values: list[str], decimal_sep: str | None, thousands: str | None) -> bool
+  - try_date_format(values: list[str]) -> str | None
+  - infer_column_type(values: list[str]) -> tuple[str, dict[str, Any]]
+  - compute_range(values: list[str], col_type: str, fmt: dict | None) -> dict | None;
+    max_string_length(values: list[str]) -> int; distinct_ratio(values: list[str]) -> float
+  - file_sha256(path: Path, limit: int | None = None) -> str
+  - open_csv(path: Path, encoding: str | None = None, dialect: csv.Dialect | None = None) ->
+    tuple[TextIO, csv.Dialect, str, bool]
+  - iter_rows(path: Path, sample: int | None = None, encoding: str | None = None, dialect:
+    csv.Dialect | None = None) -> tuple[list[str], Iterator[list[str]], str, csv.Dialect, bool,
+    int]
+  - collect_column_values(path: Path, sample: int | None = DEFAULT_SAMPLE) -> tuple[list[str],
+    list[list[str]], str, str, bool, int, str]
+  - collect_column_values_streaming(path: Path, sample: int | None = DEFAULT_SAMPLE) ->
+    tuple[list[str], list[list[str]], str, str, bool, int, str]
+  - build_contract(path: Path, sample: int = DEFAULT_SAMPLE) -> Contract
+  - check_file(path: Path, contract: Contract, sample: int = DEFAULT_SAMPLE) -> list[Finding]
+  - _fmt_label(fmt: str) -> str; _example_date(fmt: str) -> str
+  - cmd_init(args: argparse.Namespace) -> int; cmd_check(args: argparse.Namespace) -> int
+  - main(argv: Sequence[str] | None = None) -> int
+- Constants: VERSION = "1.0.0"; DEFAULT_SAMPLE = 5000; HEADER_PROBE_BYTES = 65536;
+  MIN_ROWS_FOR_STATS = 1; DATE_FORMATS (ordered list above); BOOLEAN_TRUE = {true, 1, yes, y,
+  t}; BOOLEAN_FALSE = {false, 0, no, n, f}; BOOLEAN_SET = their union; SEVERITY_ORDER.
+- __main__ guard: raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Missing files, an existing contract without --update/--force, a missing contract, and no
+  matching inputs are all stderr errors with exit code 2; invalid JSON in the contract
+  propagates as an exception.
+- Empty CSV: no header and no rows yields empty headers, zero columns, zero rows.
+- Headerless files get synthetic column_N names and the first row is data; ragged rows are
+  padded/truncated to the header width.
+- Ambiguous dialects and header detection fall back deterministically ("," delimiter, header
+  assumed present).
+- Leading-zero numerics stay strings/integers rather than being silently reformatted; European
+  and Anglo decimal conventions are distinguished by column-wide consistency.
+- The row-count comparison is skipped for zero-row contracts; range violations only warn when
+  they exceed 0.1% of sampled non-null values.
+
+NON-FUNCTIONAL
+- Streaming design: one pass per file, at most `sample` values retained per column, full-file
+  sha256 computed in 1 MiB chunks; the legacy collect_column_values helper (built on iter_rows)
+  exists alongside the streaming path used by init/check.
+- Determinism: findings sorted by descending severity; identical inputs produce identical
+  contracts except the created timestamp.
+- Contract JSON is human-readable (indent=2) and round-trips through Contract.from_dict.
+- Exit codes: 0 ok, 1 warnings reached --fail-on warning threshold, 2 breaking findings or
+  usage errors."""
 
 from __future__ import annotations
 import argparse

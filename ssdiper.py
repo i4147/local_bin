@@ -1,5 +1,166 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+"""PROMPT: ssdiper.py clusters files by ssdeep fuzzy-hash similarity.
+
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI that walks target directories (or accepts single
+  files), computes ssdeep context-triggered piecewise hashes (CTPH), compares all file pairs,
+  groups files whose pairwise similarity exceeds a threshold into transitive clusters
+  (union-find), optionally moves each cluster into a numbered folder, and writes a JSON and
+  an HTML report plus a stdout summary.
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux/Android).
+- Stdlib: argparse, ctypes, datetime as dt, html, json, os, shutil, sys, time;
+  "from __future__ import annotations". No other third-party import at module level.
+
+PUBLIC INTERFACE (exact)
+- FUZZY_MAX_RESULT_LENGTH = 103 (fuzzy.h buffer size for a hash string).
+- def _load_libfuzzy(): try ctypes.CDLL on every combination of search dirs
+  ["/data/data/com.termux/files/usr/lib", "" (bare name -> system loader),
+  "/data/data/com.termux/files//home/.local/lib", <script dir>/lib,
+  <script dir>/lib/.fuzzy/lib] and names ["libfuzzy.so.2", "libfuzzy.so",
+  "libfuzzy.dylib", "fuzzy.dll"]; first success returns the CDLL; when all fail raise
+  OSError("libfuzzy not found. Install it (e.g. 'apt install libfuzzy-dev') or build
+  ssdeep from source and place libfuzzy.so.2 in ./lib/ next to this script."). The
+  script dir is os.path.dirname(os.path.abspath(__file__)).
+- class _Ssdeep: uniform hash/compare facade. __init__(self): try to import the ssdeep
+  Python package; on success set mode "package"; on ImportError fall back to
+  _load_libfuzzy() and configure prototypes fuzzy_hash_filename(c_char_p, c_char_p) ->
+  c_int and fuzzy_compare(c_char_p, c_char_p) -> c_int, mode "ctypes". hash_file(self,
+  path): package mode -> ssdeep.hash_from_file(path); ctypes mode -> 103-byte string
+  buffer, call fuzzy_hash_filename(path.encode("utf-8", "surrogateescape"), buf),
+  return None on non-zero rc else buf.value.decode("ascii", "replace"). compare(self,
+  h1, h2): package -> int(ssdeep.compare(h1, h2)); ctypes -> int(fuzzy_compare(
+  h1.encode("ascii"), h2.encode("ascii"))). mode property exposes "package" or "ctypes".
+- class UnionFind: __init__(self, n) builds parent = list(range(n)); find(self, x) walks
+  with path-halving (parent[x] = parent[parent[x]]) until root; union(self, a, b) links
+  the larger root index under the smaller (parent[max] = min).
+- SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"};
+  REPORT_PREFIX = "ssdeep_report.".
+- def collect_files(root): os.walk(root) pruning SKIP_DIRS from dirnames in place; take
+  sorted filenames per directory, skipping names starting with REPORT_PREFIX; keep only
+  regular non-symlink files; return the full list sorted.
+- def scan_and_hash(files, hasher): per file record dict with keys "path" and "orig"
+  (both os.path.abspath), "name" (basename), "size" (os.path.getsize when it exists,
+  else None), "ssdeep" (hash_file result; OSError while hashing -> None), and
+  "hash_seconds" (round(time.time() - t0, 4) around the hash call).
+- def compare_pairs(recs, hasher, threshold): all i < j pairs, skipping records with
+  falsy hashes; keep {"a": recs[i]["path"], "b": recs[j]["path"], "similarity": score}
+  when score > threshold (strictly greater).
+- def build_clusters(recs, matches, min_cluster): union-find over record indices keyed
+  by path; groups by find(i); groups with len >= min_cluster become clusters (member
+  indices sorted, clusters sorted by descending size); remaining groups contribute their
+  first member to singletons. Returns (clusters, singletons).
+- def move_clusters(recs, clusters, root, dry_run, do_move): no-op returning [] when
+  do_move is False. Otherwise, for cluster number c starting at 1: folder =
+  os.path.join(root, str(c)); create it with os.makedirs(exist_ok=True) unless dry_run;
+  move each member via shutil.move into the folder under its basename; on destination
+  collision pick the first free "{stem}_{k}{ext}" name (k from 1); each move appends
+  {"from": src, "to": dst, "dry_run": dry_run} and, when actually moved, also
+  "moved": True and updates recs[i]["path"] to the destination.
+- def write_json_report(out_dir, payload): write json.dump(payload, indent=2,
+  ensure_ascii=False) to os.path.join(out_dir, "ssdeep_report.json") (REPORT_PREFIX +
+  "json"), encoding utf-8; return the path.
+- HTML_TEMPLATE: a module-level single-quoted triple HTML template (used with
+  str.format, so all literal braces doubled). It must render a responsive HTML5 page
+  titled "ssdeep similarity report" with inline CSS (system font stack, cards grid,
+  bordered tables, score coloring, badge and note styles) and these placeholders:
+  {generated}, {threshold}, {engine}, {n_files}, {n_hash_fail}, {n_pairs}, {n_matches},
+  {n_clusters}, {n_moved}, {move_note}, {clusters_html}, {matches_html}, {files_rows}.
+  Structure: header "ssdeep Similarity Report" with subtitle "Generated {generated}"
+  followed by a middle-dot entity, "threshold > {threshold}" bold, "engine: {engine}";
+  six stat cards labeled "files hashed", "hash failures", "pairs compared",
+  "matches > {threshold}", "clusters found", "files moved"; the move_note; a "Clusters"
+  section ({clusters_html}); a "Matching pairs (similarity > {threshold})" section
+  ({matches_html}); an "All files & fuzzy hashes" table with columns #, File, Size,
+  ssdeep hash, Cluster ({files_rows}); and a footer explaining CTPH scores 0-100 (use
+  HTML entities for the dash range) with the configured threshold.
+- def score_class(s): "high" when s >= 50 else "mid".
+- def build_html_report(payload): map each record index to its 1-based cluster number by
+  matching record["original_path"] against cluster file lists. clusters_html: per
+  cluster a div with head "Cluster {n}", a badge "{count} files", the cluster folder
+  (mono, escaped), and a table (File / Original location / Size) with sizes as
+  "{size:,} B"; when no clusters, a paragraph "No clusters above the threshold.".
+  matches table (File A / File B / Similarity) with pair endpoints displayed as record
+  names when they match an original_path, similarity cell classed by score_class; when
+  empty, a paragraph "No pairs exceeded the threshold.". files table rows: 1-based
+  index, escaped name, "{size:,} B", escaped ssdeep hash or "FAILED", cluster "#n" or
+  an mdash entity. n_moved = moves with "moved" truthy. move_note (only when moves
+  exist): a note div "<b>{mode} {count} file(s)</b> into cluster folders:" with mode
+  "would move" when payload["dry_run"] else "moved", followed by a <ul> of the first 50
+  moves as list items "<code>{from}</code>" then a right-arrow entity then
+  "<code>{to}</code>", plus a final "and {n - 50} more" item (with a hellipsis entity)
+  when more than 50 moves. All user-provided strings passed through html.escape.
+  Returns HTML_TEMPLATE.format(...) with all placeholders filled.
+- def write_html_report(out_dir, payload): write build_html_report(payload) to
+  os.path.join(out_dir, "ssdeep_report.html"), encoding utf-8; return the path.
+- def main(argv=None): see CLI section. Entry guard: sys.exit(main()).
+
+CLI SURFACE (argparse inside main)
+- description="ssdeep similarity check: cluster files with fuzzy similarity above a
+  threshold and report."
+- "targets": nargs="*", default=["."], metavar="TARGET", help "director(y/ies) or
+  file(s) to scan (default: .)".
+- -t/--threshold: type=int, default=25, help "similarity threshold; files with score >
+  threshold are grouped (default: 25)".
+- -m/--min-cluster: type=int, default=2, help "minimum files to form a cluster folder
+  (default: 2)".
+- -o/--out: default=None, help "output directory for reports (default: target dir)".
+- -n/--no-move: store_true, help "do not move files into cluster folders".
+- -d/--dry-run: store_true, help "show planned moves without touching files".
+
+MAIN FLOW & OUTPUT
+- Validate threshold in 0..100 (inclusive); otherwise print "error: threshold must be
+  0..100" to stderr and return 2.
+- Construct _Ssdeep(); an OSError from engine setup prints "error: {e}" to stderr and
+  returns 3. engine string: "python ssdeep package (package)" in package mode, else
+  "libfuzzy via ctypes".
+- Per target (rc accumulates 2 on failures, continues with the next target):
+  - directory -> root = abspath(target), files = collect_files(root);
+    single file -> root = dirname(abspath(target)) or ".", files = [abspath(target)];
+    missing -> "error: no such file or directory: {target}" to stderr, rc = 2, continue.
+  - Time the scan; recs = scan_and_hash(files, hasher); pairs = n*(n-1)//2 (count of
+    candidate pairs, reported even when hashes failed); matches = compare_pairs(...);
+    clusters, singletons = build_clusters(recs, matches, args.min_cluster); moves =
+    move_clusters(recs, clusters, root, args.dry_run, do_move=not args.no_move);
+    elapsed = round(seconds, 3).
+  - out_dir = abspath(args.out) if args.out else root; os.makedirs(out_dir,
+    exist_ok=True).
+  - payload dict keys exactly: "generated" (dt.datetime.now().strftime("%Y-%m-%d
+    %H:%M:%S")), "target" (root), "threshold", "cluster_rule" ("similarity > threshold
+    (union-find transitive)"), "engine", "dry_run", "moved_files" (not args.no_move),
+    "scan_seconds", "pairs_compared", "summary" {"files", "hash_failures", "matches",
+    "clusters", "files_moved"}, "clusters" (list of {"cluster": n (1-based),
+    "folder": basename of the directory of the first member's CURRENT path (after any
+    moves), "files": [original paths]}), "matches", "moves", "files" (list of {"name",
+    "original_path", "path", "size", "ssdeep"}).
+  - Write both reports, then print to stdout, in order: "[ssdeep] engine   : {engine}",
+    "[ssdeep] target   : {root}", "[ssdeep] files    : {n} hashed, {fail} failed,
+    {pairs} pairs compared ({elapsed}s)", "[ssdeep] threshold: > {threshold}",
+    "[ssdeep] matches  : {matches}  clusters: {clusters}  moved: {moved}" plus
+    " (dry run)" when dry-run, "[ssdeep] JSON     : {path}", "[ssdeep] HTML     :
+    {path}".
+- Return rc (0 when every target processed).
+
+EDGE CASES & ERROR HANDLING
+- Missing ssdeep package AND missing libfuzzy: engine setup error, exit 3.
+- Unreadable/unhashable files: recorded with ssdeep None, counted as hash failures,
+  never crash the run; failed hashes are excluded from pair comparison.
+- Name collisions inside a cluster folder: automatic "{stem}_{k}{ext}" renaming.
+- Dry run: no directories created, no files moved; the moves list and reports still
+  produced with dry_run flags.
+- --no-move: clustering and reports still produced; moves list empty.
+- Existing report files (ssdeep_report.*) are skipped during collection so reruns do
+  not hash their own output.
+
+NON-FUNCTIONAL
+- Pairwise comparison is O(n^2) hash comparisons; files are hashed once each. Cluster
+  grouping is near-linear via union-find. No file writes outside out_dir and the
+  cluster folders under root.
+- Moves happen only after all comparisons for a target; each target is processed
+  independently with its own reports written into its out_dir.
+- JSON report uses ensure_ascii=False (UTF-8 paths preserved); HTML escapes all
+  user data."""
+
 from __future__ import annotations
 import argparse
 import ctypes

@@ -1,31 +1,297 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-pkgsingle -- turn a Python package into ONE .py file.
-Stdlib only.
+r"""PROMPT: azia.py - pkgsingle, flatten a Python package into one .py file.
 
-pkgsingle.py PACKAGE_DIR [-o out/pkg.py] [--bundle] [--verify] [...]
+PURPOSE & SCOPE
+- Implement azia.py, a stdlib-only Python 3.11+ tool published under the prog name
+  "pkgsingle" (description "Consolidate a Python package into one .py file.",
+  __version__ = "1.0.0") that consolidates a multi-module package directory into a
+  single importable .py file. Two strategies: flatten (default; real AST merge into
+  one namespace with scope-aware collision renaming, import-execution-order
+  emission, hoisted external imports, embedded data files, lazy sys.modules
+  proxies) and bundle (verbatim embed of every file plus a tiny extractor that
+  unpacks to a temp dir). Extras: merged-file input, docstring stripping, six and
+  os.path modernization passes, and a subprocess-based verify mode.
 
-Two strategies (distilled from the eight earlier consolidate*
-scripts):
+FUNCTIONAL REQUIREMENTS - CLI
+- main(argv: list[str] | None = None) -> int builds the parser:
+  - package: nargs="?", type=Path, help "package directory (contains __init__.py)".
+  - -f/--merged-file (type=Path, "read '# File: <path>' sectioned dump instead");
+    -o/--output (type=Path, "output file (default: ./output/<pkg>.py)"); -b/
+    --bundle ("verbatim embed + extractor instead of flattening"); -s/--strip
+    ("(bundle) re-emit sources through ast (drops comments)"); -n/--no-docstrings;
+    -m/--modernize (metavar="PASSES", "comma list: six,ospath"); -e/
+    --exclude-tests; -N/--no-data ("do not embed non-.py files"); -v/--verify
+    ("import original and result in fresh processes and compare"); -F/--force
+    ("overwrite an existing output file"); -S/--stdout; -q/--quiet; -V/--version
+    (action="version", version=f"pkgsingle {__version__}").
+- warn(msg) collects into a list and prints "warning: {msg}" to stderr unless
+  --quiet; all diagnostics go to stderr, generated code to stdout/file.
+- Root selection: -f wins (load_merged), else package.resolve(); neither ->
+  ap.error("give a PACKAGE directory or -f MERGED_FILE"). The root must contain
+  __init__.py; otherwise, when it is a directory containing exactly one non-hidden
+  non-SKIP_DIRS child package, descend into that child, else raise Error f"{root}
+  is not a package (no __init__.py); pass the package directory itself". The final
+  directory name must be an identifier (Error f"package directory name {name!r}
+  is not a valid identifier").
+- discover(root, args.exclude_tests, warn); --no-data drops embedded data;
+  root.name missing from mods -> Error "no __init__.py module found".
+- opts dict: {"strip": args.strip, "strip_docstrings": args.no_docstrings};
+  --modernize adds opts["transform"] = make_modernizer(args.modernize).
+- Output text: --bundle -> build_bundle(...), else Flattener(...).build(); always
+  syntax-checked with compile(text, f"{root.name}.py", "exec") before anything is
+  written. Error -> "error: {exc}" on stderr, exit 2.
+- --stdout writes the text and exits 0. Otherwise out = (args.output or
+  Path("output") / f"{root.name}.py").resolve(); an existing target without
+  --force -> "error: {out} exists (use --force)" and 2; write atomically (tmp
+  sibling named out.name + ".tmp", then os.replace) after mkdir(parents=True);
+  print f"wrote {out} ({len(text):,} bytes, {len(mods)} modules, {len(data)} data
+  files, {len(warnings)} warnings)" to stderr.
+- --verify runs verify(root, out): False or Error -> "verify failed: {exc}" and 1.
+  Success returns 0. Guard: if __name__ == "__main__": raise SystemExit(main()).
 
-flatten (default) Real merge: one namespace, scope-aware collision
-renaming, internal imports rewritten to direct references, modules
-emitted in true import-execution order (so circular /
-partially-initialised imports behave as in CPython), external imports
-hoisted + merged, data files embedded, lazy sys.modules proxies so
-import pkg.sub still works. --bundle Verbatim embed of every file
-+ a tiny importer that extracts to a temp dir.
-Keeps comments, dynamic imports, __file__, plugin discovery -- use
-when flatten warns.
+PUBLIC INTERFACE - DISCOVERY AND INPUT
+- try-import tomllib at module import (None on ImportError); STDLIB =
+  frozenset(getattr(sys, "stdlib_module_names", ()))); BUILTINS =
+  frozenset(dir(builtins)); SKIP_DIRS = {__pycache__, .git, .hg, .svn, .tox, .nox,
+  .venv, venv, env, build, dist, node_modules, .mypy_cache, .pytest_cache,
+  .ruff_cache, .eggs}; TEST_DIRS = {tests, test}; class Error(Exception).
+- @dataclass class Mod: name: str; rel: str; is_pkg: bool; src: str; tree:
+  ast.Module | None = None.
+- def read_py(path: Path) -> str: tokenize.open (PEP 263 encoding aware) + read.
+- def discover(root: Path, exclude_tests: bool, warn) -> tuple[dict[str, Mod],
+  dict[str, bytes]]: walk root recursively (sorted), keeping regular non-symlink
+  files; skip paths whose parent components are in SKIP_DIRS, end with .egg-info/
+  .dist-info, or start with "."; with exclude_tests also skip TEST_DIRS parents,
+  test_* names and conftest.py; never take .pyc/.pyo/.pyi, dotfiles or py.typed;
+  .py files become modules named pkg + dotted stem (__init__.py means the package
+  itself; non-identifier stems warn "skipping non-importable file {rel}"); every
+  other file becomes a data blob keyed by its /-joined relative path.
+- def load_merged(path: Path) -> Path: split a merged dump on headers matching the
+  regex ^#[ \t]*File:[ \t]*(.+?)[ \t]*$ (MULTILINE); no headers -> Error "no
+  '# File: <path>' headers found in merged file"; each section body loses one
+  leading newline and is written under a mkdtemp(prefix="pkgsingle_merged_")
+  directory; when all entries share one top directory that contains __init__.py
+  the package root is tmp/top, else tmp/<ident(stem) or "merged">; return the
+  package root path.
+- def console_scripts(root: Path, pkg: str) -> list[tuple[str, str, str]]: scan
+  root.parent and root.parent.parent for pyproject.toml (project.scripts and
+  tool.poetry.scripts via tomllib when importable) and setup.cfg
+  ([options.entry_points] console_scripts); keep (name, module, func) triples
+  whose module is the package or a submodule and whose func (":" target, "[...]"
+  and attribute suffixes stripped) is non-empty.
 
-Extras: console_scripts / __main__ handling, -f merged.txt input
-with '# File: path' headers, --strip, --modernize six,ospath,
---verify.
-Flatten uses ast.unparse so comments are not preserved (docstrings
-are).
+PUBLIC INTERFACE - AST HELPERS AND REWRITER
+- def ident(text: str) -> str: \W runs to "_", fallback "x", "_" prefix when it
+  starts with a digit.
+- def is_docstring(st) -> bool (Expr of str Constant); def is_main_guard(st) ->
+  bool (If comparing __name__ == "__main__" in either order).
+- def all_arg_names(a: ast.arguments) -> set[str]: posonly + args + kwonly +
+  vararg + kwarg names.
+- def alias_locals(imp) -> set[str]: asname or first dotted segment, "*" skipped.
+- def walk_scope(stmts) -> (names, imps, glob, nonl): names bound directly in one
+  scope - Name Store/Del, def/class names, except-handler names, match
+  capture/rest names, walrus targets inside comprehensions - while skipping
+  nested function/class/lambda scopes; imports returned separately; global and
+  nonlocal declarations collected.
+- def imports_outside_functions(stmt): all Import/ImportFrom nodes not nested in
+  function/async-function/lambda bodies, in source order.
+- def fix_empty(tree): append ast.Pass() to every empty body list; def norm(res):
+  None -> [], list passthrough, single value wrapped; def name_node(n, store=False)
+  -> ast.Name.
+- class Rewriter(ast.NodeTransformer), constructed Rewriter(C: "Flattener", mk:
+  str): rewrites one module's statements into the flat namespace. Scope stack of
+  (kind, names) covering functions (bindings + args + nonlocals minus globals),
+  classes (bindings only), lambdas (args) and comprehensions (targets); shadowed()
+  consults it (class scopes invisible except the innermost). Top-level def/class
+  and module-level except names are renamed through C.final; global statements are
+  rewritten through C.final. visit_Name: shadowed names untouched; Store/Del
+  renamed via final; __name__ becomes the module-key constant unless keep_name or
+  the root module; __file__ becomes a call _module_file(<rel>) when data files are
+  embedded, else warns once f"{mk}: uses __file__, which now points at the
+  consolidated file (try --bundle)"; internal references resolve to flattened
+  variables ("def" targets) or module proxies; external renames via C.ext_rename.
+  visit_Attribute rewrites pkg.sub.attr chains whose base resolves to an internal
+  module. visit_Import/visit_ImportFrom drop top-level imports (they are hoisted
+  into the header), convert nested internal imports into assignments from module
+  proxy variables, keep nested external imports (renaming unaliased first
+  segments), drop __future__ imports, and warn once on nested star imports
+  ("star import inside a function/class cannot be flattened").
+- def strip_docstrings(tree): drop the first statement of every function/class
+  body when it is a docstring (module docstrings handled elsewhere).
 
-"""
+PUBLIC INTERFACE - FLATTENER
+- @dataclass class Info: mod: Mod; defs: dict; imports: dict; stars: list; hoist:
+  list; top_ids: set; future: set (field defaults via field(default_factory=...)).
+- class Flattener with __init__(self, root: Path, mods, data, opts, warn): pkg =
+  root = root.name; main_key = f"{pkg}.__main__"; state dicts info/final/
+  ext_rename/ns_var/owner/used plus root_all, root_all_bad, entry, items,
+  _warned. Key methods:
+  - warn_once(msg); is_internal(dotted); from_base(mk, node) (relative import
+    level resolution against the module path; absolute imports flagged internal
+    when the module is the package or a submodule); short(mk) (identifier built
+    from the sub-package path with __main__ -> main, "root" for the package);
+    unique(base) (suffix _2, _3, ... on collision).
+  - analyze(): ast.parse every module (SyntaxError -> Error f"syntax error in
+    {m.rel}: {exc}"); record top-level bindings, import registrations and hoists.
+  - resolve(m, name, seen=None, allow_sub=False) -> ("def", flat_name) | ("mod",
+    module_key) | None: transitive resolution through import chains (cycle-safe
+    via seen), star imports, and optional submodule lookup.
+  - allocate(): reserve the runtime names (sys, types, _LazyModule, get_resource,
+    list_resources, resource_path, _module_file, _materialize, _RES_TEXT, _RES_BIN,
+    _ROOT_CHILDREN, _NS_ALL, _res_dir, _b64, _os); allocate hoisted external
+    imports (identical imports shared, conflicts renamed via ext_rename to unique
+    f"{local}_{short(mk)}"); then per module, keep each top-level name when it is
+    free and not a non-root dunder and not a builtin, else rename to
+    f"{lead}{short(mk)}_{name.lstrip('_')}" (leading underscores preserved);
+    finally ns_var[mk] = unique("_m_" + ("root" for the package else short(mk))).
+  - process(): per module, drop the leading docstring, rewrite statements; __all__
+    statements (is_all_stmt: assignments/augments to __all__ or __all__.
+    extend/append calls) are captured (capture_all literal-evaluates string
+    lists on the root module, marking dynamic ones bad); if __name__ == "__main__"
+    guards and executable statements of the __main__ module are routed to the
+    entry list with __name__ preserved; everything else becomes (deps, nodes)
+    items where stmt_deps extracts internal import dependencies.
+  - emission_order(): depth-first walk from the package module (parents before
+    children, dependency modules emitted before the statements needing them),
+    then any remaining modules alphabetically with __main__ last, producing
+    (module_key, statements) chunks.
+  - header_imports(): the merged hoisted external imports as three sorted groups
+    - from __future__ import ..., stdlib, third-party - with star imports kept
+    verbatim ("from X import *") and renamed aliases rendered with " as ".
+  - resources_code(): when data files exist, emit the runtime helpers - imports
+    base64 as _b64 and os as _os, dicts _RES_TEXT (utf-8 text without NUL bytes)
+    and _RES_BIN (base64), _res_dir = None, list_resources() (sorted union),
+    get_resource(name, encoding=None) (str for text, bytes for binary, encoding
+    converts), _materialize() (mkdtemp(prefix="pkgsingle_"), atexit rmtree,
+    writes every resource), _module_file(rel) and resource_path(name).
+  - ns_code(): the _LazyModule(types.ModuleType) proxy class (__getattr__ over a
+    name map and child-module map, __dir__, __path__ = [] for packages) plus one
+    assignment per module binding its proxy variable.
+  - tail_code(): public API - exports from the root __all__ when statically
+    known, else public_names(root) plus star-import publics; unresolved entries
+    are dropped with a warning unless they are hoisted imports; renamed exports
+    get alias assignments; emit "__all__ = " + repr(exports), a _ROOT_CHILDREN
+    map of direct submodules, module-level __getattr__/__dir__, and an
+    "if __name__ == <pkg>:" block registering every proxy in sys.modules via
+    setdefault.
+  - entry_text() -> (banner, nodes) | None: prefer the __main__ module's entry
+    statements, then the root module's, then a console script (emitted as
+    "raise SystemExit(<flat func>())"), then other modules' guards (warning
+    "several modules have '__main__' guards; using {first}"); the nodes are
+    wrapped in an if __name__ == "__main__" test; banner is the line
+    "# entry point: {pick}".
+  - build() -> str: analyze, allocate, process, emission_order, entry_text; keeps
+    the root module docstring; warns "some modules use __future__ imports and
+    some do not; applied to the whole file now" on mixed usage; assembles via
+    _assemble.
+  - _assemble: unparse each part through ast.unparse after applying optional
+    docstring stripping and the transform, fix_empty and fix_missing_locations;
+    parts in order: root docstring (or the fallback docstring text "Single-file
+    build of ``{pkg}`` (generated by pkgsingle)."), import header groups, a
+    "# ---- runtime helpers ----" banner plus ns_code, optionally a
+    "# ---- embedded data files ----" banner plus resources_code, one
+    "# ---- {pkg}/{rel} ----" banner per chunk, a "# ---- public API ----" banner
+    plus tail_code, and the entry block; join non-empty parts with blank-line
+    runs of three newlines and end with one newline. When a transform introduced
+    Path( usages but no "from pathlib import ... Path" line exists, insert
+    "from pathlib import Path" before the first "import sys" line.
+
+PUBLIC INTERFACE - MODERNIZERS, BUNDLE, VERIFY
+- def make_modernizer(passes: str) -> Callable[..., Any]: comma-separated pass
+  names restricted to "six" and "ospath" (unknown -> Error f"unknown modernize
+  pass {bad}; valid: six, ospath"); the returned transform runs OsPath first,
+  then SixUse after SixImports.
+- class SixImports(ast.NodeTransformer): rewrites six.moves.* imports per
+  SIX_MOVES (six.moves.urllib.request -> urllib.request, ... , builtins-valued
+  targets dropped); drops "import six" and "from six import ...".
+- class SixUse(ast.NodeTransformer): six.PY2/six.PY3 -> bool constants; six.
+  text_type/binary_type/class_types/integer_types/string_types -> str/bytes/type/
+  int/str; six.iteritems/iterkeys/itervalues(x) -> x.items()/keys()/values();
+  six.u(x) -> x.
+- class OsPath(ast.NodeTransformer): os.path.join(a, b, ...) -> Path(a).
+  joinpath(b, ...); single-argument os.path.X(a) rewritten per OSP_PROP
+  {dirname -> parent, basename -> name} and OSP_METH {exists, isdir -> is_dir,
+  isfile -> is_file, islink -> is_symlink, abspath/realpath -> resolve,
+  expanduser, remove/unlink -> unlink, stat, mkdir}; os.makedirs(a) ->
+  Path(a).mkdir(parents=True); os.path.getsize(a) -> Path(a).stat().st_size;
+  calls with keywords or starred arguments are left alone.
+- BUNDLE_TEMPLATE: a module-level template string (placeholders @@NAME@@,
+  @@ENTRY@@, @@FILES@@) whose runtime extracts the embedded files into a
+  mkdtemp(prefix="pkgsingle-") directory (atexit rmtree), loads the package via
+  importlib.util.spec_from_file_location on its __init__.py; run as __main__ (or
+  __mp_main__) it inserts the temp root on sys.path and either runpy-runs the
+  package (entry ("main",)), calls the console-script function (entry ("func",
+  module, func)), or raises SystemExit("package " + name + " has no __main__.py
+  or console script"); imported under its own name it loads into sys.modules
+  (with an alias when imported under a different name).
+- def build_bundle(root: Path, mods, data, opts, warn) -> str: files dict maps
+  each module's relative path to ("t", src) - re-emitted through ast.unparse
+  when opts["strip"] (applying strip_docstrings and the transform first) - and
+  each data file to ("t", utf-8 text without NULs) or ("b", base64); missing
+  __init__.py -> Error "package has no __init__.py"; entry ("main",) when
+  __main__.py is embedded, else the first console script as ("func", module,
+  func), else None; the output is repr(root docstring) or the fallback text
+  "Bundle of package.", a comment line "# Generated by pkgsingle --bundle
+  (verbatim embed of {n} modules, {m} data files)", then the template with the
+  placeholders substituted (files rendered as sorted repr pairs).
+- PROBE: a constant probe script executed as "python -c PROBE <pkg> [names...]":
+  imports the module and prints a JSON object mapping each requested (or all
+  public) name to "module", the value's type name, "MISSING" (AttributeError) or
+  "ERR:" + exception type name.
+- def verify(root: Path, out: Path) -> bool: stage out as {pkg}.py inside a
+  TemporaryDirectory; run the probe twice via subprocess (sys.executable,
+  PYTHONPATH set, cwd the temp dir, capture_output, text, timeout 120) - once
+  against the original package parent, once against the stage dir passing the
+  original's names; import failure -> Error f"import of {pkg} failed from
+  {path}:\n{last 1500 chars of stderr}"; compare the kind dicts; print
+  "verify: {n} public names compared", per-mismatch "verify: MISMATCH {k}:
+  original={a} consolidated={b}" and the all-clear "verify: OK (all public names
+  present with the same kinds)" to stderr; return whether all kinds matched.
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob/rglob with identical
+  pattern semantics (*, ?, [...], whole-component **, dotfiles matched, no
+  descent into symlinked dirs); NotImplementedError for patterns starting with
+  "/", ValueError for an empty non-recursive pattern or "**" inside a component;
+  yields nothing when root is not a directory.
+
+ARCHITECTURE & ALGORITHMS
+- Imports: argparse, ast, base64, builtins, configparser, json, os, re, sys,
+  tokenize, dataclasses (dataclass, field), fnmatch.translate, pathlib.Path,
+  typing (TYPE_CHECKING, Any, Callable, Iterable, Sequence), plus the guarded
+  tomllib import. Subprocess/tempfile/importlib are imported lazily where used.
+- Flatten pipeline: discover -> parse (analyze) -> allocate names -> rewrite
+  (process) -> order (dependency-aware DFS) -> assemble (unparse). Circular and
+  partially-initialized imports keep working because modules are emitted in true
+  import-execution order with statement-level dependency splitting.
+- The generated file: module docstring, __future__/stdlib/third-party import
+  groups, lazy-module proxies, optional embedded resources, per-module code
+  blocks, the public API tail and the __main__ entry, so "import pkg" and "import
+  pkg.sub" both keep working.
+- Collision policy: names stay when globally unique; otherwise they get a
+  module-derived prefix; reserved runtime names never collide.
+- Bundle pipeline: verbatim embed (optionally ast re-emitted) + extractor; keeps
+  comments, dynamic imports, __file__ and plugin discovery intact.
+
+EDGE CASES & ERROR HANDLING
+- Syntax errors in any module raise Error "syntax error in {rel}: {exc}" (exit 2).
+- Non-identifier file stems, relative imports beyond the package, unresolvable
+  names/imports and dynamic __all__ each produce one-shot warnings and are
+  skipped/handled gracefully; only structural problems raise Error.
+- Output collision without --force is a hard error; writes are atomic (tmp +
+  os.replace).
+- --verify runs in isolated subprocesses with a 120 s timeout; any mismatch or
+  import failure exits 1.
+- Data files that are not utf-8 (or contain NUL) are embedded base64; text files
+  are embedded as plain strings.
+- Only Error is caught by main; unexpected exceptions surface as tracebacks.
+
+NON-FUNCTIONAL
+- Deterministic output: sorted discovery, deterministic emission and naming.
+- Comments are not preserved in flatten mode (ast.unparse); docstrings are,
+  unless --no-docstrings.
+- Stdlib-only implementation; tomllib used when present (Python 3.11+ has it).
+- Exit codes: 0 success, 2 usage/package errors, 1 verification failure."""
 
 from __future__ import annotations
 import argparse

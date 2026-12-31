@@ -1,74 +1,239 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-sortplan: plan, apply and undo rule-based file organization (Python
-3.12+).
+r"""PROMPT: sortplan.py - plan, apply and undo rule-based file organization.
 
-The standard-library-only core never deletes duplicate content:
-duplicates are moved into a journaled quarantine.
-Optional: python-magic, pypdf and Pillow.
-See python sortplan.py --help and sortplan-demo.py for
-runnable usage.
+PURPOSE & SCOPE
+- Implement sortplan, a single-file Python 3.12+ CLI that organizes files: it classifies files
+  under scan roots with TOML rules, writes a persistent JSON plan of proposed moves plus
+  duplicate-quarantine entries, applies plans with a durable JSONL undo journal, and undoes
+  applies. Duplicate content is never deleted; extra copies are moved to a quarantine.
+- Target platform is Linux/Termux (Android); begin the file with the Termux env-python shebang.
+- Stdlib-only core. Hard import: loguru (a stderr sink is configured at import time but no log
+  records are ever emitted). Optional, imported lazily: python-magic (required by sniff(), so a
+  rule using 'mime' needs it), pypdf and Pillow (only inside the metadata subprocess worker).
 
-Configuration: TOML [general] accepts root, min_age_days (default
-1), and on_conflict (rename, skip, conflicts_dir).
-Each [[rule]] has name, dest and match.
-The match table supports glob, ext, filename (regex), mime, min_size,
-max_size and text (PDF first-page regex); all conditions are ANDed.
-Rules are first-match-wins, in file order.
-Glob and ext accept strings or lists.
-Regex named groups and {year}, {month}, {day}, {ext} are destination
-placeholders.
-Date comes from the filename/captured year, then supported metadata,
-then mtime; partial dates may borrow fields from lower-priority
-sources, as labeled in plan.
-Metadata readers use killable processes; a timeout can return no
-metadata.
-The budget does not bound disk I/O, hashing, libmagic, process startup
-or cleanup.
-Filename/content metadata parsing is best-effort, not a security
-sandbox.
+CLI SURFACE (argparse, subparsers with dest='command'; the parser sets no description/epilog)
+- plan ROOT ...: roots nargs='*' metavar ROOT default ['.']; flags --config, --recursive,
+  --follow-symlinks, --keep choices ('oldest','newest','shallowest') default 'oldest',
+  --max-inspect-ms int default 200, --json, --state-dir default str(DEFAULT_STATE).
+- dedupe ROOT ...: the same scan options plus --by choices ['content'] default 'content'.
+- apply: --plan (required), --yes flag default False.
+- undo: --last flag default False, --plan-id default None, --json flag default False,
+  --state-dir.
+- explain FILE ...: file nargs='+'; --config (required), --max-inspect-ms int default 200,
+  --json flag default False.
+- Exit codes: 0 success; 1 when apply/undo finished but its result 'errors' list is non-empty;
+  2 on any escaping OSError, ValueError, RuntimeError, KeyError, TypeError or
+  tomllib.TOMLDecodeError (stderr line 'sortplan: {exc}') and when no subcommand is given.
+- plan/dedupe build one independent plan per root, printed sequentially; with --json they print
+  json.dumps(plan, indent=2, ensure_ascii=True), otherwise print_plan(plan). apply/undo always
+  print json.dumps(result, indent=2). explain prints one JSON object per file and adds key
+  'destination' (str(destination(path, result))) only when a rule matched.
 
-Plans hash all eligible bytes (including files later left unsorted),
-so neither a fixed five-second limit nor fast hashing of tens of
-gigabytes can be guaranteed.
-Duplicate copies go into state/quarantine and use disk space until
-independently removed; deleting them destroys the ability to undo.
-Default state is ~/.sortplan; use the same --state-dir for undo.
-Planning writes state only.
+PUBLIC INTERFACE - pin every top-level name and signature exactly as follows
+- VERSION: int = 1; DEFAULT_STATE = Path.home() / '.sortplan'; CHUNK: int = 1024 * 1024.
+- ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,80}$'); DATE_RE = a compiled regex matching
+  (19xx|20xx) then month then day separated by '-', '_', '.' or space (module constant,
+  unused at runtime but part of the surface).
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  os.scandir-based drop-in for Path.glob/rglob; same semantics (*, ?, [...], whole-component
+  '**', dotfiles matched, '**' never enters symlinked dirs); rejects absolute patterns
+  (NotImplementedError), empty non-recursive patterns (ValueError) and non-component '**'.
+- absolute(path: str | Path) -> Path: Path(path).expanduser().resolve().
+- safe_id(value: str) -> str: fullmatch ID_RE else ValueError('invalid plan id').
+- utc_now() -> str: dt.datetime.now(dt.UTC).isoformat(timespec='seconds') with '+00:00'
+  replaced by 'Z'.
+- digest(path: Path) -> str: sha256 hex of regular-file bytes streamed in CHUNK blocks, or of
+  os.fsencode(os.readlink(path)) for a symlink.
+- fingerprint(path: Path) -> dict[str, Any]: lstat; kind 'symlink' or 'file' (any other type
+  raises ValueError 'not a regular file: {path}'); hash; lstat again and raise RuntimeError
+  'file changed while hashing: {path}' when (st_dev, st_ino, st_size, st_mtime_ns) differ;
+  return keys 'sha256', 'size', 'mtime_ns', 'kind'.
+- same_content(path: Path, item: Mapping[str, Any], *, mtime: bool = False) -> bool:
+  fingerprint and compare kind, size and sha256 (plus mtime_ns when mtime); False on any
+  OSError/ValueError/RuntimeError.
+- size_value(value: str | float) -> int: reject bool and negative numbers; strings must
+  fullmatch (case-insensitive) r'\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB|KIB|MIB|GIB|TIB)?\s*';
+  decimal units are powers of 1000, *IB units powers of 1024, default unit B.
+- load_config(path: str | Path | None) -> dict[str, Any]: tomllib.load when a path is given,
+  else {'general': {}, 'rule': []}; validate general.on_conflict in ('rename', 'skip',
+  'conflicts_dir') default 'rename' and min_age_days non-negative default 1; each rule needs
+  str name, str dest and a non-empty dict match with keys drawn only from 'glob', 'ext',
+  'filename', 'mime', 'min_size', 'max_size', 'text'; compile 'filename'/'text' as regexes
+  and validate sizes via size_value. general.root is never read by the code.
+- sniff(path: Path) -> str: begins with 'import magic' (so python-magic must be installed
+  whenever sniff runs); read the first 4096 bytes and map magic prefixes to MIME: b'%PDF-' ->
+  application/pdf; PNG signature -> image/png; b'\xff\xd8\xff' -> image/jpeg; b'\x7fELF' ->
+  application/x-executable; b'MZ' -> application/x-dosexec; b'PK\x03\x04' -> application/zip;
+  b'ustar' at bytes 257:262 (only when len > 262) -> application/x-tar; b'ID3' -> audio/mpeg.
+  For b'BZh', b'\x1f\x8b' or b'\xfd7zXZ\x00' decompress at most 512 bytes (bz2, zlib with
+  wbits=31, lzma with memlimit 16 MiB) to detect a tar header, else return application/x-bzip2,
+  application/gzip or application/x-xz (also the fallback when decompression fails). Then use
+  magic.from_buffer(data, mime=True) unless it is empty or 'application/octet-stream'; final
+  fallback 'application/octet-stream'.
+- _metadata_worker(path: str, conn: Any) -> None: child-process body; imports
+  xml.etree.ElementTree, zipfile, PIL.Image and pypdf.PdfReader locally; extracts: .pdf ->
+  'date' from metadata /CreationDate and 'text' from page 0 extract_text() truncated to 100000
+  chars; .jpg/.jpeg/.png/.tif/.tiff/.webp -> EXIF tag 36867 (fallback: IFD 34665 lookup);
+  .docx/.xlsx/.pptx -> docProps/core.xml (entry at most 1000000 bytes) element whose tag ends
+  with '}created'; .mp3 -> hand-rolled ID3v2.3/v2.4 reader over the first 262144 bytes finding
+  TDRC/TYER frames (v2.4 synchsafe sizes; encoding byte selects latin-1/utf-16/utf-16-be/
+  utf-8, trailing NULs stripped); swallow all extraction errors; conn.send(result) then
+  conn.close().
+- metadata(path: Path, budget_ms: int) -> tuple[dict[str, str], str]: when budget_ms <= 0 or
+  the lowercase suffix is not one of .pdf .jpg .jpeg .png .tif .tiff .webp .docx .xlsx .pptx
+  .mp3 return ({}, 'not inspected'); otherwise a 'spawn' multiprocessing Process runs
+  _metadata_worker with a duplex=False Pipe; parent.poll(budget_ms / 1000) -> received dict
+  with 'inspected', timeout -> ({}, 'inspection timed out'), launch failure -> ({},
+  'inspection unavailable: {ExceptionTypeName}'); finally close both ends and terminate then
+  kill a still-alive child.
+- parsed_date(value: str) -> dict[str, str]: find r'(19\d{2}|20\d{2})[-:_. ]?(\d{2})[-:_. ]?(\d{2})'
+  and validate via dt.date -> {'year': 4-digit, 'month': 2-digit, 'day': 2-digit}; a value that
+  is exactly a 4-digit year -> {'year': ...}; otherwise {}.
+- _values(value: Any) -> list[str]: a str becomes a one-item list; an all-str list passes
+  through; anything else raises ValueError.
+- classify(path: Path, config: Mapping[str, Any], budget_ms: int) -> dict[str, Any]: first
+  matching rule in config order wins; conditions inside one rule are ANDed, evaluated
+  cheapest-first: glob (fnmatch.fnmatchcase on the file name, any pattern), ext (lowercase
+  suffix without leading dot), min_size/max_size (vs lstat size), filename (re.search on the
+  name; non-None named groups captured), mime (sniff lazily), text (re.search on the metadata
+  first-page text; named groups captured). Date fields: filename date first (date_source
+  'filename'); a captured group 'year' that is exactly 4 digits overrides the year
+  ('rule capture'); missing fields borrow from embedded metadata via date = {**extracted,
+  **date} ('embedded metadata'); mtime fills the rest ('mtime fallback', or ' (missing fields
+  from mtime)' appended when the primary source was partial). Return keys: rule, dest_template,
+  groups, date, date_source, mime, inspection, matched; when nothing matched: rule None,
+  groups {}, reason 'no matching rule', mime, inspection.
+- destination(path: Path, result: Mapping[str, Any]) -> Path: fields = {'ext': lowercase
+  suffix without dot or 'no-extension'} + date fields + capture groups; every value must be a
+  str other than '', '.', '..' containing no '/', '\' or NUL (ValueError 'unsafe template
+  value for {key}'); render the dest template with str.format_map (format errors ->
+  ValueError 'bad destination template: {exc}'); return absolute(rendered) / path.name.
+- available(path: Path, reserved: set[str]) -> bool: False when the case-folded path string is
+  in reserved, the path exists or is a symlink, or the parent listing holds a case-fold-equal
+  name; FileNotFoundError in the parent -> True.
+- suffix_name(name: str, n: int) -> str: insert ' (n)' before the suffix, truncating the stem
+  so the encoded component fits 255 bytes; empty stem -> ValueError.
+- choose_destination(target: Path, policy: str, reserved: set[str], state: Path, plan_id: str)
+  -> Path | None: take the target when available (reserving its case-folded form); policy
+  'skip' -> None; policy 'conflicts_dir' retargets to state/conflicts/{plan_id}/{name}; then
+  numbered ' (n)' candidates n = 1..99999; exhaustion -> RuntimeError 'too many naming
+  collisions'.
+- scan(root: Path, recursive: bool, follow_symlinks: bool, state: Path) -> Iterator[Path]:
+  ValueError 'not a directory: {root}' when root is not a directory; entries sorted by
+  (name.casefold(), name); skip the state directory itself and any entry named '.sortplan';
+  yield regular files; yield symlinked files only when follow_symlinks; recurse into real
+  subdirectories only when recursive; never descend symlinked directories; skip OSError rows.
+- _atomic_json(path: Path, obj: Any) -> None: tempfile.mkstemp(prefix='.plan-', dir=parent),
+  json.dump(obj, indent=2, ensure_ascii=True) plus a trailing newline, flush + fsync,
+  os.replace onto the target, sync_dir(parent), unlink tmp on failure.
+- sync_dir(path: Path) -> None: best-effort fsync of an O_RDONLY|O_DIRECTORY fd; ignore OSError.
+- build_plan(root: str | Path, config: Mapping[str, Any], *, state: str | Path =
+  DEFAULT_STATE, recursive: bool = False, follow_symlinks: bool = False, keep: str = 'oldest',
+  budget_ms: int = 200, dedupe_only: bool = False, now: float | None = None) -> dict[str, Any].
+- append_record(journal: Path, record: Mapping[str, Any]) -> None: one compact JSON line
+  (separators (',', ':'), ensure_ascii) appended via os.open(O_WRONLY|O_CREAT|O_APPEND,
+  0o600), full-write loop (short write -> OSError 'short journal write'), fsync, sync_dir.
+- read_records(journal: Path) -> list[dict[str, Any]]: tolerate only an incomplete final line
+  (no trailing newline); any other bad line -> ValueError 'corrupt journal at line {n}'.
+- repair_journal_tail(journal: Path) -> None: truncate a torn final record or append the
+  missing newline; fsync.
+- make_destination_dirs(path: Path, journal: Path) -> None: for missing ancestors, shallowest
+  first: 'mkdir_intent' record, mkdir (FileExistsError tolerated for directories), then
+  'mkdir_created' record + sync_dir of the parent.
+- move_noreplace(src: Path, dst: Path, expected: Mapping[str, Any]) -> None: see ALGORITHMS.
+- _journal_path(state: Path, plan_id: str) -> Path: state / 'journals' / (safe_id(plan_id) +
+  '.jsonl').
+- _apply_plan_unlocked(plan_path: str | Path, *, yes: bool = False, fail_after: int | None =
+  None) -> dict[str, Any]; _undo_plan_unlocked(plan_id: str, *, state: str | Path =
+  DEFAULT_STATE) -> dict[str, Any].
+- operation_lock(state: Path, plan_id: str) -> @contextlib.contextmanager yielding None:
+  flock(LOCK_EX|LOCK_NB) on state/locks/{safe_id(plan_id)}.lock (0o600); held lock ->
+  RuntimeError 'another operation is using this journal'.
+- apply_plan(plan_path: str | Path, *, yes: bool = False, fail_after: int | None = None) ->
+  dict[str, Any]: validate yes, load the plan, lock, delegate to _apply_plan_unlocked.
+- undo_plan(plan_id: str, *, state: str | Path = DEFAULT_STATE) -> dict[str, Any]: lock then
+  delegate to _undo_plan_unlocked.
+- last_plan_id(state: str | Path = DEFAULT_STATE) -> str: newest state/journals/*.jsonl by its
+  'begin' record started_ns (ties by filename); none -> FileNotFoundError 'no journals found'.
+- print_plan(plan: Mapping[str, Any]) -> None; make_parser() -> argparse.ArgumentParser;
+  main(argv: Sequence[str] | None = None) -> int; logger configured via logger.remove() then
+  logger.add(sys.stderr, level=os.environ.get('LOGURU_LEVEL', 'INFO'), format with
+  '{time:HH:mm:ss}' green, '{level: <8}' and '{message}' level-colored).
+- Guard: if __name__ == '__main__': raise SystemExit(main()).
 
-Apply requires --yes, exclusively creates a journal, and fsyncs each
-intent before a move.
-Same-filesystem hardlink+unlink and cross-device exclusive copy avoid
-the overwrite race in os.rename/shutil.move; source and output are
-hashed before source removal.
-Undo refuses changed content and never overwrites.
-If both paths exist after an interrupted copy/link, manual review is
-required.
-An interruption after creating a directory but before logging its
-creation may leave an empty directory.
-Hardlink+unlink temporarily adds a link.
-These steps are not transactions against other programs modifying the
-same files; run on a quiescent tree.
-Network/unusual filesystems and power-loss durability vary.
-Undo restores file bytes, paths and mtime, not original inode, atime,
-owner, ACLs, xattrs, hard-link relationships or every directory
-timestamp.
-Symlink opt-in moves the link itself; relative links may not resolve
-at their new path.
-The journal and plan contain full paths and hashes; protect them from
-tampering.
-Case-insensitive collisions are conservatively checked at planning and
-apply, but case-fold races cannot be prevented on case-sensitive
-filesystems.
+ALGORITHMS & INVARIANTS
+- build_plan: resolve root and state; equal -> ValueError 'state directory cannot be the scan
+  root'; keep not in ('oldest','newest','shallowest') -> ValueError 'invalid keep policy';
+  budget_ms < 0 -> ValueError 'inspection budget must be nonnegative'. plan_id = UTC strftime
+  '%Y%m%dT%H%M%SZ' + '-' + uuid.uuid4().hex[:8]. Scan; entries younger than min_age_days are
+  recorded in 'skipped' with reason 'younger than min_age_days'; fingerprint the rest (errors
+  also go to 'skipped'). Group candidates with kind 'file' by (size, sha256); groups of two or
+  more are duplicates; sort members by keep policy ('oldest' (mtime_ns, path), 'newest'
+  (-mtime_ns, path), 'shallowest' (relative-path depth, path)); first member kept, others
+  quarantined to state/quarantine/{plan_id}/{path relative to root} and excluded from rule
+  classification. Remaining candidates (unless dedupe_only) are classified; matched files get
+  destination(); a target equal to the source is unsorted with reason 'already at destination';
+  choose_destination may yield a conflict-suffixed name (move flag 'conflict' True) or, under
+  policy 'skip', unsorted reason 'destination collision (skip)'; classification/destination
+  errors land in 'unsorted' with the exception text. Plan dict keys: version, id, created,
+  root, state_dir, moves, duplicates, unsorted, skipped, keep, recursive, follow_symlinks,
+  plan_path. Move dicts: src, dst, sha256, size, mtime_ns, kind, rule, details (the classify
+  result), conflict. Persist with _atomic_json to state/plans/{plan_id}.json; planning writes
+  nothing else. Duplicate dicts: keep, copies, reclaimable_bytes.
+- apply: _apply_plan_unlocked requires yes (PermissionError 'apply requires explicit --yes');
+  plan['version'] must equal VERSION (ValueError 'unsupported plan version'); create the
+  journal exclusively with os.open(O_CREAT|O_EXCL|O_WRONLY, 0o600) + fsync + sync_dir so a
+  plan can only be applied once; 'begin' record carries plan_id, absolute plan_path and
+  started_ns = time.time_ns(). Per move: both paths must be absolute (ValueError 'plan paths
+  must be absolute'); same_content(src, item, mtime=True) else error 'source missing or
+  changed since planning'; available(dst, set()) else error 'destination now exists; re-plan';
+  make_destination_dirs; write-ahead 'move' record (ts, op, index, src, dst, sha256, size,
+  mtime_ns, kind, rule, conflict); move_noreplace; then 'moved' or 'move_error' record.
+  End with 'apply_end' (completed, errors); return {'plan_id', 'journal', 'completed',
+  'errors'}. fail_after is a test hook that raises RuntimeError 'simulated interruption' after
+  that many completed moves (immediately when <= 0).
+- move_noreplace: mkdir dst.parent; dst must be free (FileExistsError 'destination exists:
+  {dst}'); prefer os.link(src, dst, follow_symlinks=False); on EXDEV/EPERM/EACCES/ENOTSUP/
+  EOPNOTSUPP fall back: symlink -> os.symlink(os.readlink(src), dst) + best-effort utime
+  restore; regular file -> exclusive O_WRONLY|O_CREAT|O_EXCL fd mode 0o600, copy with
+  shutil.copyfileobj in CHUNK blocks, flush + fsync, shutil.copystat, verify
+  same_content(dst, expected), and unlink dst on any failure. Before unlinking the source,
+  verify same_content(src, expected, mtime=True) and same_content(dst, expected) (RuntimeError
+  'source or destination changed during move; both retained'); then unlink src and sync_dir
+  both parents.
+- undo: repair_journal_tail, read_records, iterate 'move' records in reverse: src present and
+  dst absent -> count 'already' when identical, else error 'original path exists but differs;
+  refusing'; both present -> error 'both paths exist; manual resolution required'; both
+  absent -> error 'both paths missing'; dst modified -> error 'destination modified; refusing
+  to undo'; otherwise journal 'undo_intent' (src and dst swapped), move_noreplace(dst, src,
+  item-with-current-mtime), os.utime restoring the original mtime_ns, 'undone' record.
+  Afterwards rmdir (never force) exactly the directories recorded as mkdir_created, newest
+  first, ignoring errors. Append 'undo_end' (restored, already, errors); return {'plan_id',
+  'restored', 'already', 'errors'}.
+- print_plan output, exactly: 'WOULD MOVE ({n} files, {total} bytes)'; one line per move
+  '  {dst!r} <- {src!r} [{rule}; date={details[date_source]}]'; 'DUPLICATES ({n} groups;
+  {bytes} bytes in extra copies; quarantined, not reclaimed)'; per group '  keep {keep!r};
+  quarantine {copies!r}'; 'UNSORTED ({n}); SKIPPED ({n})'; per unsorted '  {path!r}: {reason
+  or "unsorted"}'; per skipped '  skipped {path!r}: {reason}'; finally 'Apply: python
+  sortplan.py apply --plan {plan_path!r} --yes'.
 
-CLI examples (state defaults to ~/.sortplan): python sortplan.py plan
-~/Downloads --config sort.toml python sortplan.py apply --plan
-~/.sortplan/plans/PLAN_ID.json --yes python sortplan.py undo --last
-python sortplan.py dedupe ~/Downloads --by content --keep oldest
-python sortplan.py explain ~/Downloads/example.pdf --config sort.toml
+EDGE CASES & ERROR HANDLING
+- Non-regular, non-symlink entries fail fingerprint (ValueError) and are skipped with the
+  exception text; symlinks are hashed by target string and never join duplicate groups.
+- Undo without --last or --plan-id passes plan_id None into safe_id -> TypeError, caught by
+  main as exit 2 with the 'sortplan: {exc}' stderr line.
+- min_age_days compares mtime against the planning-time now (injectable via build_plan(now=)).
+- Journal corruption other than a torn final line is fatal (ValueError); a torn tail is
+  repaired before undo appends.
+- KeyboardInterrupt is not caught anywhere; it propagates with a traceback.
 
-"""
+NON-FUNCTIONAL
+- Deterministic scan order and case-fold collision checks; plans and journals are written
+  atomically with fsync-before-replace ordering and write-ahead intents before every action;
+  hashing streams 1 MiB chunks; metadata parsing is bounded (4096 magic bytes, 512 decompressed
+  bytes, 256 KiB ID3, 100000 chars of PDF text, 1 MiB core.xml) and isolated in a killable
+  subprocess under a wall-clock budget; filenames are never passed through a shell."""
 
 from __future__ import annotations
 import argparse

@@ -1,5 +1,300 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+r"""PROMPT: prettier.py - pure-Python single-file Prettier-style formatter.
+
+PURPOSE & SCOPE
+- Implement prettier.py, a zero-dependency (stdlib only) reimplementation of the
+  Prettier code formatter for JavaScript/TypeScript, JSON/JSONC/JSON5, CSS/SCSS/LESS,
+  HTML, Vue SFC, Markdown/MDX, GraphQL and YAML, exposing both a Prettier-like CLI and
+  a small library API. Python 3.11+, single file, Termux/Linux friendly.
+- __version__ = "1.1.0".
+
+FUNCTIONAL REQUIREMENTS - CLI
+- argparse (prog="prettier", description="A pure-Python, single-file reimplementation
+  of the Prettier code formatter.", add_help=True); build via _build_parser().
+- Positional files: nargs="*", help "Files, glob patterns or directories to format."
+- Flags, exactly: -w/--write (store_true, "Edit files in-place."); -c/--check
+  (store_true, "Check if files are formatted (exit 1 if not)."); -l/--list-different
+  (store_true, "List files that differ (and exit 1)."); --parser (str, help "Parser to
+  use (babel, typescript, json, css, html, markdown, graphql, yaml, ...)."); --config
+  (metavar="PATH", "Path to a JSON config file (e.g. .prettierrc)."); --no-config
+  (store_true); --ignore-path (metavar="PATH", default=None, "Path to a
+  .prettierignore-style file (default: .prettierignore)."); --no-ignore (store_true);
+  --print-width (type=int, default=None, metavar="WIDTH", "Line width (default: 80).");
+  --tab-width (type=int, default=None, metavar="WIDTH", "Tab width (default: 2).");
+  --use-tabs; --single-quote; --no-semi and --semi (both dest="semi", store_false/
+  store_true, parser set_defaults(semi=None)); --trailing-comma (choices ["none",
+  "es5","all"], default=None); --no-bracket-spacing and --bracket-spacing (dest=
+  "bracket_spacing", set_defaults(bracket_spacing=None)); --bracket-same-line
+  (store_true, "Put the > of a multi-line tag at the end of the previous line.");
+  --end-of-line (choices ["lf","crlf","cr","auto"], default=None); --color (choices
+  ["always","never","auto"], default="auto"); --no-error-on-unmatched-pattern;
+  --stdin-filepath (metavar="PATH"); --version (action="version",
+  version=f"prettier {__version__}").
+- Behavior of main(argv: list[str] | None = None) -> int:
+  - Colors on when --color always, or auto and sys.stderr.isatty(); _Color holds
+    dim/red/reset ANSI escapes ("\x1b[2m","\x1b[31m","\x1b[0m") or empty strings.
+  - base = Options() with --no-config, else load_config(args.config); CLI flags
+    override via _options_from_args (only non-None values, dataclasses.replace).
+  - No positional files: if stdin is a tty print parser help and return 0; else read
+    stdin, format with path=args.stdin_filepath for inference, write result to stdout;
+    ValueError -> "[error] {exc}" on stderr, exit 2.
+  - --write together with --check or --list-different -> "[error] --write cannot be
+    combined with --check or --list-different." on stderr, exit 2.
+  - File set = resolve_paths(args.files, load_ignore_patterns(args.ignore_path,
+    not args.no_ignore)). Empty set: exit 0 with --no-error-on-unmatched-pattern,
+    else "[error] No files matched the given path(s)." on stderr, exit 2.
+  - format_files() ValueError (unknown parser) -> "[error] {exc}" on stderr, exit 2.
+  - --write: rewrite each changed file (write_text utf-8) and print
+    "{path}{dim} {ms}ms{reset}" (ms = f"{r.elapsed * 1000:.0f}"); return 0.
+  - --list-different: print the path of every changed file; return 1 if any else 0.
+  - --check: print "Checking formatting...", then "{red}[warn]{reset} {path}" per
+    changed file; with differences print "{red}[warn]{reset} Code style issues found
+    in {n} file(s). Run Prettier with --write to fix." (unit "file" when n == 1);
+    otherwise print "All matched files use Prettier code style!"; return 1 if any
+    change else 0.
+  - Default: print formatted text to stdout; with multiple results separate entries
+    by a blank line and a "# --- {path} ---" header line; return 0.
+- Guard: if __name__ == "__main__": raise SystemExit(main()).
+
+FUNCTIONAL REQUIREMENTS - CONFIG, IGNORE, PATHS
+- load_config(config_path: str | None) -> Options: read the given file, else the
+  first existing of _CONFIG_NAMES = (".prettierrc", ".prettierrc.json",
+  "prettier.config.json", ".prettierrc.json5"); parse JSON (invalid -> "[error]
+  Invalid config file {cand}: {exc}" on stderr, SystemExit(2)); map camelCase keys
+  via _CONFIG_KEY_MAP {printWidth, tabWidth, useTabs, singleQuote, trailingComma,
+  semi, bracketSpacing, bracketSameLine, endOfLine, insertPragma, parser} to
+  snake_case Options fields; drop keys that are not Options field names.
+- load_ignore_patterns(ignore_path, use_ignore) -> list[str]: empty when not
+  use_ignore; default file ".prettierignore"; per line: strip, skip blanks and "#"
+  comments, rstrip("/").
+- _is_ignored(path, patterns): posix-path fnmatch, basename fnmatch, "/**"-suffixed
+  patterns match by prefix, and any parent directory matched by fnmatch or exact
+  name (gitignore-like).
+- resolve_paths(args: list[str], patterns: list[str]) -> list[Path]: arguments
+  containing any of "*?[" are glob-expanded (magic-free directory prefix kept as
+  base, pattern matched non-recursively, files only, sorted by str); directories are
+  walked recursively keeping only files whose lowercase suffix is in EXT_PARSERS and
+  whose path contains no ALWAYS_IGNORED_DIRS component; plain files are added
+  directly; deduplicate by str(path); ignored paths never added.
+- ALWAYS_IGNORED_DIRS = {"node_modules", ".git", ".hg", ".svn", "dist", ".tox",
+  ".venv", "__pycache__"}; DEFAULT_IGNORE_FILE = ".prettierignore".
+
+PUBLIC INTERFACE - LIBRARY API
+- @dataclass(frozen=True) class Options: print_width: int = 80; tab_width: int = 2;
+  use_tabs: bool = False; single_quote: bool = False; trailing_comma: str = "es5";
+  semi: bool = True; bracket_spacing: bool = True; bracket_same_line: bool = False;
+  end_of_line: str = "lf"; insert_pragma: bool = False; parser: str | None = None;
+  plus def with_parser(self, parser: str | None) -> "Options" (returns self when
+  parser is None or unchanged, else a replaced copy).
+- class FormatResult with __slots__ ("path","parser","original","formatted",
+  "elapsed"), __init__(self, path: Path, parser: str, original: str, formatted: str,
+  elapsed: float) and @property changed -> bool (original != formatted).
+- EXT_PARSERS: dict[str, str] mapping suffixes to parsers: .js .jsx .mjs .cjs ->
+  babel; .ts .mts .cts .tsx -> typescript; .json .jsonc .json5 -> json; .css -> css;
+  .scss -> scss; .less -> less; .html .htm -> html; .vue -> vue; .md .markdown ->
+  markdown; .mdx -> mdx; .graphql .gql -> graphql; .yml .yaml -> yaml.
+- def infer_parser(path: str | os.PathLike[str] | None) -> str | None (suffix map,
+  lowercased).
+- def resolve_parser(text: str, options: Options, path: str | None = None) -> str:
+  options.parser wins, then infer_parser(path), then _infer_from_text (empty text ->
+  "json"; leading "{"/"[" -> "json"; "<" -> "html"; "#" or "*" -> markdown; "-" ->
+  yaml; else "babel").
+- def format_for_parser(parser: str, text: str, options: Options) -> str: dispatch
+  through _PARSERS; unknown parser raises ValueError f"Unknown parser '{parser}'.
+  Supported: {', '.join(sorted(_PARSERS))}".
+- def format(text: str, options: Options | None = None, path: str | None = None)
+  -> str: resolve parser, format, then _normalize_newlines (end_of_line "auto" picks
+  crlf when "\r\n" occurs in the first 8000 chars else lf; all modes first collapse
+  "\r\n"/"\r" to "\n"; crlf re-expands, cr replaces with "\r").
+- def format_file(path, options=None) -> str and def check(path, options=None) ->
+  bool: read utf-8; check compares format() output to the original bytes-as-text.
+- def format_files(paths: list[Path], options: Options) -> list[FormatResult]: per
+  file read utf-8, resolve parser, time with time.perf_counter(); non-ValueError
+  exceptions print "[error] Failed to format {p}: {exc}" to stderr and fall back to
+  the original text; ValueError propagates.
+- Per-language entry points, all (text: str, options: Options) -> str and all ending
+  with exactly one "\n": format_json, format_js, format_css, format_html, format_vue,
+  format_markdown, format_graphql, format_yaml. _PARSERS registers them under json/
+  jsonc/json5, babel/babel-flow/flow/typescript, css/scss/less, html, vue, markdown/
+  mdx, graphql, yaml.
+
+FORMATTING SEMANTICS - JSON (format_json)
+- Parse with json.loads; on ValueError retry after _strip_comments_and_trailing
+  (stateful scanner removing // and /* */ comments outside strings and trailing
+  commas before "}" or "]").
+- Render via _json_render: empty dict/list as "{}"/"[]"; flat collections whose
+  inline form (dicts as "{ k: v, ... }", lists as "[ a, b ]", spaces inside braces)
+  fits max(print_width, 20) stay inline; otherwise one entry per line, entries
+  indented one level, closing brace at parent level; commas on every entry except
+  the last unless trailing_comma == "all". Keys printed with json.dumps(str(k),
+  ensure_ascii=False); scalars null/true/false else json.dumps(ensure_ascii=False).
+
+FORMATTING SEMANTICS - CSS/SCSS/LESS (format_css)
+- Tokenize into ws/comment ("/*...*/" and "//...")/string (quote-aware with
+  backslash escapes)/at-rule ("@" + alnum/-/_ run)/punct (characters in
+  _STRUCT = set('{};:(),>+~[]{}"'))/word tokens.
+- Render top level: comments on their own line; a "selector {" header (selectors
+  normalized: ", " between selectors, " > " around child combinators, no space
+  inside parens, single spaces collapsed) then the body indented one level, then
+  "}" at the selector level; nested blocks recurse; at-rule statements ("@...")
+  pass through with ": " spacing and "( " after the name; plain declarations render
+  as "prop: value;" with _format_value collapsing whitespace, ", " after commas,
+  "(...)" without inner padding; properties starting "--" keep their raw value.
+
+FORMATTING SEMANTICS - HTML (format_html) AND VUE (format_vue)
+- Tokenizer events: text, comments ("<!--" ... "-->"), doctype ("<!" ... ">"), end
+  tags ("</" ... ">"), start tags (quote-aware scan to ">"; parsed by
+  _START_TAG_RE r"<\s*([A-Za-z][A-Za-z0-9:-]*)(.*)$" with DOTALL), and raw blocks:
+  non-self-closing script/style/pre/textarea tags capture everything up to their
+  case-insensitive closing tag.
+- Constants: VOID = {area, base, br, col, embed, hr, img, input, link, meta, param,
+  source, track, wbr}; INLINE = {a, abbr, b, bdi, bdo, br, cite, code, data, dfn,
+  em, i, kbd, mark, q, rp, rt, ruby, s, samp, small, span, strong, sub, sup, time,
+  u, var, wbr, img, input, label, button, select, option, textarea, output,
+  progress, meter}; RAW_BLOCKS = {script, style, pre, textarea};
+  WHITESPACE_SENSITIVE = {pre, textarea}.
+- Tag normalization (_format_tag): VOID or "/"-terminated tags close with " />"
+  else ">"; attributes re-split with _ATTR_RE (regex matching one attribute name
+  optionally followed by "=" and a double-quoted, single-quoted or unquoted value,
+  i.e. the character class run [^\s=/]+ then an optional group of \s*=\s* and one of
+  a double-quoted string, a single-quoted string or a [^\s>]* run) and joined by
+  single spaces after the tag name.
+- Layout: doctype and comments on their own lines; block start tags push a stack and
+  indent by len(stack); INLINE tags and their text buffer on one line (flushed as a
+  single stripped segment); stray end tags close any open ancestors first; text runs
+  have [\t\r\n ]+ collapsed to one space; raw blocks: the opening tag, then for
+  pre/textarea the body verbatim with edge blank lines trimmed, for others each
+  non-blank body line trimmed and indented one level, then the closing tag.
+- format_vue: split SFC into (template|script|style) blocks by regex pairs; template
+  -> format_html, style -> format_css, script -> format_js; each block re-emitted as
+  "<kind>\n" + body formatted and indented one level + "\n</kind>"; unknown block
+  kinds and header/footer content are dropped; with no blocks fall back to
+  format_html.
+
+FORMATTING SEMANTICS - JAVASCRIPT/TYPESCRIPT (format_js)
+- lex(text) -> list[tuple[str, str]] tokens: comments ("//..." to end of line,
+  rstripped; "/*...*/"), strings ("...", '...', and template literals with ${}
+  brace tracking), keywords vs idents (KEYWORDS set: as async await break case catch
+  class const continue debugger default delete do else enum export extends false
+  finally for from function get if implements import in instanceof interface let new
+  null of return set static super switch this throw true try typeof undefined var
+  void while with yield type namespace declare readonly abstract public private
+  protected keyof infer is satisfies), numbers (digits with optional exponent sign),
+  regex literals (when the previous token is an operator or the chars = ( [ { , : ;
+  ! & | ? => return), the "?:" punct pair, multi-char OPERATORS tried in order
+  (>>>=, ===, !==, **=, <<=, >>=, &&=, ||=, ??=, ..., >>>, <=, >=, =>, ==, !=, &&,
+  ||, ++, --, +=, -=, *=, /=, %=, &=, |=, ^=, **, <<, >>, ?., ??), then single
+  punct chars from "(){}[];,:.><=+-*/%&|^!~?@".
+- _build_tree folds tokens into _Leaf(text) and _Group(open, is_object, is_block)
+  nodes; "()" "[]" "{}" pairs collapse into single leaves; a "{" group is an object
+  when the previous token is in _OBJECT_TRIGGERS = {"=", "(", "[", ",", ":",
+  "return", "import", "export", "const", "let", "var", "=>"} unless that token is
+  ")" or one of else/catch/finally/do/try/function/class/extends/"=>"; otherwise it
+  is a block. Strings are pre-converted by _fmt_string: with --single-quote a double
+  quoted string whose body has no '"' becomes single quoted.
+- _render_block emits lines: line comments on their own line; ";" terminates the
+  current line (kept only when options.semi; without semi, lines that are exactly
+  ";" are dropped); blocks print "{" at the current position, recurse one level
+  deeper, and continue after "}"; after a block, glue tokens _GLUE = {"else",
+  "catch", "finally", "while"} attach to the closing brace; groups (arrays, objects,
+  parens) render inline via _join_tokens/_js_space when the joined text fits
+  max(options.print_width, 20), contains no newline and no "//"; otherwise the open
+  bracket ends the line, each item goes on its own line one level deeper, separated
+  by commas, with a trailing comma on the last item when trailing_comma != "none"
+  (objects/arrays) or == "all" (parens). _js_space decides inter-token spaces (no
+  space before closing brackets, after "(" "[" ".", "!", after "{" when opening
+  expressions; space around operators from _OPERATOR_CHARS = set("=+-*/%&|^!~<>?"),
+  after keywords in _SPACE_AFTER = {if for while switch catch with return throw case
+  typeof void do else try finally class function new export import extends delete in
+  of instanceof as from yield await const let var infer async get set this true
+  false null}, etc.); statements starting with _STMT_START tokens {function const
+  let var class if for while switch try do else finally throw return break continue
+  debugger import export case default async interface type namespace enum static
+  abstract public private protected readonly} begin a fresh line after a value.
+- Output is stripped; empty input formats to "\n".
+
+FORMATTING SEMANTICS - MARKDOWN, GRAPHQL, YAML
+- format_markdown: fenced regions (``` or ~~~ opener, closed by a line starting
+  with the same marker) pass through untouched; headings normalized to "#"*n + " "
+  + text; list lines (regex r"^(\s*)([-*+]|\d+[.)])\s+(.*)$") re-joined as indent +
+  marker + " " + inner (a "#" run inside a list item is collapsed to "#" + text);
+  at most one blank line, inserted between block/heading/list transitions; trailing
+  blank lines removed.
+- format_graphql: tokenizer (whitespace skipped, "#" comments, strings, $variables,
+  punct "{}();,:[@"); brace depth drives indentation; "(" / "[" raise a paren depth
+  so commas stay on one line; words at paren depth 0 inside a block start a new
+  line; joining uses _gql_space (no space before ")]},.!" and after "([{.!@$",
+  space after ",", after ":" values, around "=", space before "(" only after
+  query/mutation/subscription/fragment/on).
+- format_yaml: per line: comments preserved; scalar lines (regex r"^(\s*)([^#][^:
+  \n]*?):\s*(.*)$") become "{indent}{key}: {value}" (or "{key}:{' ' + value}" when
+  the value starts with "#", bare "{key}:" when empty); dash items
+  r"^(\s*)([-+?])\s+(.*)$" become "{indent}{dash} {value}"; everything else rstrips;
+  runs of blank lines collapse to one; trailing blanks removed.
+
+ARCHITECTURE & ALGORITHMS
+- Stdlib only: argparse, dataclasses (dataclass, replace), fnmatch (+ fnmatch.translate
+  for the glob helper), json (imported as _json), os, re, sys, time, pathlib.Path,
+  typing (TYPE_CHECKING, Any, Iterable, Sequence; collections.abc.Iterator under
+  TYPE_CHECKING). No third-party imports anywhere.
+- All formatters are token-stream -> line-renderer pipelines; no AST is built for
+  JS (token tree of leaves/groups instead); every formatter returns text whose only
+  newline is the final one, and the public format() applies end-of-line conversion
+  once at the end.
+- Indentation via _indent(options, level): "\t".repeat(level) with --use-tabs, else
+  " " * options.tab_width per level.
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob/rglob with identical
+  pattern semantics (*, ?, [...], whole-component **, dotfiles matched, no descent
+  into symlinked dirs); raises NotImplementedError for patterns starting with "/",
+  ValueError for an empty non-recursive pattern or "**" inside a component; yields
+  nothing when root is not a directory. Used for directory walking and glob
+  expansion.
+- Helper groups (exact signatures for the load-bearing ones):
+  - CSS: _css_tokenize(text), _join(tokens), _find_matching(tokens, start,
+    open_char, close_char), _format_value(value_text, options), _format_selector(
+    selector_text, options), _render_top/_render_item/_render_body/_emit_statement/
+    _print_decl.
+  - HTML: _find_tag_end(text, i) (quote-aware), _parse_start_tag(raw) -> dict |
+    None, _format_tag(raw, options), _normalise_text(text), _html_tokenize(text),
+    _split_sfc(text), _wrap(kind, body, formatter, options).
+  - JS: _is_regex_start(tokens), _prev_is_value(prev), _is_operator(v), _js_space(
+    prev, tok), _build_tree(toks, options=None), _flatten(node, out), _join_tokens(
+    toks), _inline(node), _split_children(children), _render_inline_item(item),
+    _render_block(nodes, level, options, width), _fmt_string(val, options); classes
+    _Leaf(text) and _Group(open_char, is_object=False, is_block=False) with
+    __slots__.
+  - JSON: _strip_comments_and_trailing(text), _json_inline(value, options,
+    trailing), _json_atomic(value), _json_render(value, level, options,
+    print_width, trailing), _json_is_flat(value).
+  - Registry/API helpers: _infer_from_text(text), _normalize_newlines(text,
+    options), _has_magic(s), _expand_magic(pattern), _is_ignored(path, patterns),
+    _options_from_args(args, base), _format_stdin(options, stdin_filepath) -> int.
+- Timing: FormatResult.elapsed measured with time.perf_counter() around format().
+
+EDGE CASES & ERROR HANDLING
+- Unknown --parser value only fails at format time with exit 2 (ValueError path);
+  inference never raises.
+- Files that cannot be read as utf-8 raise; files whose formatter crashes keep their
+  original content with a stderr note ("[error] Failed to format {p}: {exc}").
+- --check and -l are read-only; --write only touches files whose content changes.
+- Unmatched glob with --no-error-on-unmatched-pattern exits 0 silently.
+- Config files with unknown keys silently drop them; invalid JSON is a hard exit 2.
+- Empty input: stdin formats to "\n" (json parser by inference); an empty file set
+  is an error unless suppressed.
+- Lexer tolerates unterminated strings/comments/regexes (scan to end of input).
+
+NON-FUNCTIONAL
+- Deterministic, side-effect-free formatting: same input + options give identical
+  output; only --write and config reading touch the filesystem.
+- Output always ends with exactly one newline before end-of-line conversion.
+- No recursion-depth-sensitive algorithms beyond the token-tree renderers; single
+  pass per file; performance is linear-ish in input size (regex/token loops, no
+  backtracking parsers).
+- CLI mirrors upstream prettier flag names and exit codes (1 = differences, 2 =
+  errors) so it can be a drop-in in scripts and editors."""
+
 from __future__ import annotations
 import argparse
 from dataclasses import dataclass, replace

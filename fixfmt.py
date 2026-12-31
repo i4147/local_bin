@@ -1,81 +1,241 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-reformat_python -- restore indentation to a flattened Python source
-file.
+r"""PROMPT: fixfmt.py re-indents a flattened Python source file.
 
-Some tools (bad formatters, mail transports that strip leading
-whitespace, copy/paste through markdown, editors with a broken "trim
-whitespace" filter) produce a "flattened" Python file: every logical
-statement is still present and in the right *order*, but all leading
-whitespace has been removed.
-Such a file can no longer be parsed by Python, because the block
-structure is gone.
+PURPOSE & SCOPE
+- Standalone CLI (shebang "#!/data/data/com.termux/files/usr/bin/env
+  python", "from __future__ import annotations", Python 3.11+) that
+  reconstructs the indentation of a Python file whose leading
+  whitespace was stripped (bad formatters, mail transports, markdown
+  copy/paste). Statements survive in order; only the block structure is
+  gone. Reconstruction works on the token level and uses two oracles:
+  CPython's parser (validity) and a scope checker (no name read before
+  it is bound).
+- Depends on the sibling module dh for atomic_write(path, text,
+  encoding="utf-8") -- an atomic text write (temporary file in the
+  target directory, then os.replace); provide an equivalent helper when
+  the sibling is unavailable. loguru is imported and configured at
+  module import exactly as: logger.remove(); logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"),
+  format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>"). No logging calls are made.
+- __version__ = "1.0.0". Constants: TERMINATORS = {return, raise,
+  break, continue, pass}; CLAUSE_KEYWORDS = {else, elif, except,
+  finally, case}; DEFINITION_KEYWORDS = {def, class}; LOOP_KEYWORDS =
+  {for, while}; INDENT_UNIT = 4 spaces; _WINDOW = 40; _REGION_SIZE =
+  60; _REGION_DECISIONS = 10 (tuning knobs, kept as module constants);
+  _TYPE_ALIAS_RE = r"^(\s*)type\s+([A-Za-z_]\w*)\s*=\s*(.+)$".
 
-This script reconstructs the indentation.
-It works on the *token* level, so it never has to guess whether a
-piece of text is a string, a comment or code.
+CLI SURFACE (build_parser() -> argparse.ArgumentParser, description
+"Restore indentation to a flattened Python source file.")
+- "paths": nargs="*", type=Path, default=[], help "Python file(s) or
+  directories to process (default: current directory, recursive)".
+- "-o/--output": type=Path, default=None, help "write the result to
+  this file instead of stdout".
+- "-i/--in-place": action="store_true", help "overwrite the input file
+  with the result".
+- "-n/--no-validate": action="store_true", help "skip the final
+  ast.parse() check" -- accepted for CLI compatibility; validation is
+  built into reformat() and always runs.
+- "-v/--version": action="version", version=__version__.
+- main(argv=None) -> int: sources = collect_files(args.paths or
+  [Path()]); empty -> parser.error("no Python source files found");
+  --output with more than one source -> parser.error("-o/--output
+  requires a single input file"). Per source: read text (utf-8);
+  result = reformat(text); ReformatError -> print "error: {exc}" to
+  stderr and return 1 (remaining files are not processed). Write with
+  atomic_write(source, result, encoding="utf-8") for --in-place,
+  atomic_write(output, ...) for --output, else sys.stdout.write.
+  Return 0. Guard: "if __name__ == '__main__':
+  raise SystemExit(main())".
+- collect_files(paths: list[Path]) -> list[Path]: directories expand to
+  the sorted .py files found by _scandir_glob(path, "*.py",
+  recursive=True); plain files pass through; missing paths print
+  "warning: path not found: {raw}" to stderr; deduplicate by resolved
+  path.
+- _scandir_glob(root, pattern, *, recursive=False): drop-in
+  replacement for Path.glob()/Path.rglob() (same fnmatch component
+  semantics, whole-component "**", dotfiles matched, no descent into
+  symlinked directories) built on os.scandir; raises
+  NotImplementedError for patterns starting with "/" and ValueError for
+  an empty non-recursive pattern.
 
-How it works ------------
+PUBLIC INTERFACE
+- class ReformatError(Exception) -- the source cannot be re-indented.
+- def reformat(source: str) -> str -- full pipeline (below); raises
+  ReformatError("cannot tokenize input: {exc}") when tokenization
+  fails and ReformatError("could not find an indentation that produces
+  valid Python") when no parseable layout is found.
+- def _logical_lines(source: str) -> list[LogicalLine]; def
+  _finalise(ll: LogicalLine) -> None; def render(lines: Sequence[
+  LogicalLine], levels: Sequence[int]) -> str; def render_with_map(
+  lines, levels) -> tuple[str, list[int]]; def _sanitize(source: str)
+  -> str; def check_syntax(source: str) -> SyntaxError | None; def
+  undefined_names(source: str) -> list[tuple[str, int]]; def
+  analyse(source: str) -> tuple[SyntaxError | None, list[tuple[str,
+  int]]].
+- class LogicalLine (dataclass, slots): physical (1-based line numbers),
+  texts, tokens (comments/NL excluded), opens_block, inline_suite,
+  verbatim (physical lines inside multi-line strings); properties head
+  (first token string), is_code (bool(tokens)), is_decorator (first
+  token is OP "@").
+- class Frame (dataclass, slots): level, keyword, header_level=0,
+  opened_at=-1, terminated=False, filled=False, from_clause=False,
+  chain (defaults to keyword), chain_closed=False.
+- class Indenter(lines) with run(nested, clause_of, sibling, escaped)
+  -> list[int]; internal classification and look-ahead helpers
+  (_is_clause, _is_terminator, _keyword_of, _try_has_handlers,
+  _chain_is_continued, _handle_decorator, _handle_clause,
+  _matching_frame).
+- Scope oracle: class _Scope (names/globals/nonlocals with parent
+  chain) and class _ScopeChecker (walks the AST; run(tree) -> list of
+  (name, lineno) read-before-bind problems).
+- Search helpers: _clause_candidates(lines, indenter, index),
+  _clauses_after(lines, indenter, index), _region(lines, levels, start,
+  end) (renders lines start..end as a standalone program, rebased;
+  retained helper), _depth(levels), _escape_candidates(lines, indenter,
+  levels).
 
-1.
-The file is tokenised with :mod:`tokenize`.
-Since the file carries no indentation at all, the tokeniser happily
-produces a flat token stream.
+TOKENISATION & LOGICAL LINES
+- Tokenize with tokenize.generate_tokens over io.StringIO(source).
+  Skip INDENT/DEDENT/ENCODING; stop at ENDMARKER. Track bracket depth
+  for ()[]{}: NEWLINE only ends a logical line at depth 0; NL inside
+  brackets is ignored. An NL at depth 0 closes the current logical line
+  and emits a blank/comment-only line of its own (physical lines
+  already consumed by a previous logical line are not duplicated).
+  COMMENT tokens attach their physical line to the current logical
+  line. A STRING token spanning several physical lines marks all of
+  them verbatim. Every code token appends its physical lines and
+  itself.
+- _finalise classifies each logical line by scanning its tokens at
+  bracket depth 0: opens_block when the last token is ":" at depth 0;
+  inline_suite when a depth-0 ":" occurs before the last token (a
+  one-liner suite).
 
-2.
-Tokens are grouped into *logical lines*.
-A logical line ends at a NEWLINE token; the physical lines in
-between are continuation lines belonging to the same logical line.
-Physical lines that carry no code (blank lines, comment-only lines)
-become logical lines of their own.
+BLOCK-STRUCTURE INFERENCE (Indenter.run)
+- Inputs: "nested" (header indices forced to open a nested suite),
+  "sibling" (headers starting a suite next to the enclosing one),
+  "clause_of" (clause index -> construct index it continues), "escaped"
+  (statements leaving the body of the definition they are written in).
+  A header in neither set defaults to nested (suites only close when
+  provably over). Records: self.decisions (every nested/sibling choice
+  point), clause_targets, clause_parents, owners, owner_keywords.
+- Blank/comment lines take the current level. Clause lines go through
+  _handle_clause: the target frame is the one named by clause_of, or
+  the innermost open frame that accepts the clause keyword and whose
+  header level is below every frame above it (_matching_frame with
+  _accepts_clause: except/finally -> try; elif -> if/elif; else ->
+  if/elif/for/while; case -> match); every frame above it is closed;
+  the clause sits at target.header_level and opens a fresh frame
+  (from_clause=True, chain inherited, chain_closed for else/finally).
+  No matching frame -> the clause is treated as a plain statement.
+- _is_clause: head in CLAUSE_KEYWORDS genuinely starting a statement --
+  "except" always qualifies; else/elif/finally/case are rejected when
+  the second token is an operator other than "(" or ":" (they are then
+  plain names, e.g. a dict key). _keyword_of maps "async" to the
+  following def/for/with.
+- Decorators take the level of the definition they precede; definition
+  frames above are closed first (unless the decorator precedes the
+  first method of a class).
+- def/class: a method is a def that is the first statement of an
+  unfilled class body; any other definition is a decision -- "nested"
+  keeps it inside the enclosing blocks (popping only non-definition,
+  non-sticky frames), otherwise it starts next to the enclosing
+  definition (popping up to and including the innermost definition
+  frame, stopping at sticky frames).
+- Plain block headers after a suite that looks finished (top frame not
+  a definition unless terminated, not an unclosed clause chain, not a
+  try, not sticky, and filled or terminated) are decisions; a header
+  whose enclosing if/elif chain is continued by a later clause
+  (_chain_is_continued) is forced nested (not overridable). Simple
+  statements after a terminated suite, and "escaped" statements inside
+  definitions, are decisions that pop one frame.
+- Terminators: return/raise mark only the innermost frame terminated;
+  break/continue terminate the innermost frame and the frames below it
+  up to (not through) a clause frame, stopping after a loop or
+  definition frame; pass terminates only the innermost frame. A "try"
+  whose forward scan (_try_has_handlers) finds an except/finally
+  before any other clause or definition keeps its suite open.
+- _chain_is_continued(index): forward simulation with a keyword stack
+  (the construct at index marked "*", closed chains marked "!");
+  clause keywords attach to the construct owning the statement before
+  them, skipping definition barriers; True when a clause attaches to
+  the marked construct.
 
-3.
-Every logical line is classified: * *block opener* -- the line ends
-with : at bracket depth zero and is not a one-liner suite (if x:
-return 1). * *clause* -- the line starts with
-else/elif/except/ finally/case and therefore
-continues an enclosing construct. * *terminator* --
-return/raise/break/continue/pass, which end the
-suite they appear in. * *decorator* -- a line starting with @; it
-belongs to the definition that follows it.
+RENDERING & ORACLES
+- render_with_map: for each logical line at its level -- non-code lines
+  render each physical text as "" when blank else INDENT_UNIT*level +
+  text.strip(); code lines render the first physical line at
+  INDENT_UNIT*level + stripped and continuation lines at
+  INDENT_UNIT*(level+1) + stripped; physical lines marked verbatim
+  (inside multi-line strings) are emitted text.rstrip() unchanged; the
+  result joins with "\n" and ends with "\n". The returned map has one
+  entry per rendered line: the index of its logical line.
+- _sanitize rewrites PEP 695 type aliases for pre-3.12 parsers: "type
+  X = expr" becomes "X: object = expr" (regex above, applied per line).
+- check_syntax: ast.parse(source), then ast.parse(_sanitize(source));
+  return None on the first success, else the last SyntaxError.
+  undefined_names parses _sanitize(source) and runs _ScopeChecker.
+  analyse does both with a single parse and returns (error, problems).
+- _ScopeChecker: scope stack of module/function/class/comprehension
+  scopes; module-level bindings are pre-visible everywhere (function
+  bodies run later); builtins come from dir(builtins); global names
+  bind into module_names; nonlocal binds in the nearest enclosing
+  function scope; lambda and comprehension arguments create scopes; a
+  walrus inside a comprehension binds in the enclosing scope; an
+  ast.Name in Load context that no visible scope knows and that is
+  neither a builtin nor a module-level name is recorded as (name,
+  lineno). Assignments, imports, for/with targets, except handler
+  names, function/class definitions and store-context Names bind.
 
-4.
-A stack machine rebuilds the suite nesting.
-The rules mirror the way Python itself decides where a suite ends:
+SEARCH (reformat)
+- attempt_error(): levels = indenter.run(nested, clause_of, sibling,
+  escaped); text + mapping from render_with_map; syntax check. The
+  first syntax error is translated to a logical-line index through the
+  map (failing_index; the error position is compared by that index --
+  further into the file is better).
+- greedy_pass(): loop until the file parses. (a) When the error message
+  contains both "except" and "finally", find the nearest preceding
+  "try" line and try attaching each later candidate clause from
+  _clauses_after via clause_of; keep the first attachment that parses
+  or moves the error further. (b) When the failing line is a clause
+  keyword, try _clause_candidates (the frame's own default target
+  first), same acceptance rule. (c) Walk indenter.decisions in order
+  with a cursor (only decisions at or before the failing index): flip
+  each decision between nested and sibling, keeping the reading that
+  moves the error further; nested is the default. No remaining decision
+  -> give up (ReformatError).
+- scope_pass(): up to 3 rounds. Compute the current layout; if it does
+  not parse, return. best_score = number of undefined names;
+  depth_limit = deepest level + 4. For every decision, try the opposite
+  reading; keep it only when it parses, stays within depth_limit and
+  strictly lowers the score. Then for every _escape_candidates index
+  (the last simple statement of each definition body), try marking it
+  escaped with the same acceptance rule. Stop when a full round
+  improves nothing.
+- Final attempt_error(): a remaining error raises ReformatError;
+  otherwise return render(lines, levels).
 
-* a clause keyword attaches to the innermost matching construct that
-is still open and closes every suite opened inside it; * a terminating
-statement ends the suite it belongs to -- a return only ends the
-block it is written in, the block around it goes on; * a definition
-(def/class) normally lives next to the enclosing definition;
-the exception is a method and a nested function, which the script
-finds by looking at the names; * a block header that follows a
-finished suite starts a new suite next to it.
+EDGE CASES & ERROR HANDLING
+- Untokenizable input raises ReformatError("cannot tokenize input:
+  {exc}").
+- Multi-line strings keep their interior lines byte-identical (only
+  trailing whitespace is stripped); re-indenting them would change the
+  program.
+- A layout that never parses raises ReformatError; the CLI prints
+  "error: {exc}" and exits 1 without touching the remaining files.
+- No output file is ever partially written: -i and -o use atomic_write.
+- Missing input paths warn on stderr and are skipped; empty expansion
+  is a usage error (exit 2 via parser.error).
+- PEP 695 "type" aliases parse on older interpreters via _sanitize.
 
-5.
-A few places in a flattened file are genuinely ambiguous: only the
-original indentation could tell whether a block header belongs to the
-suite above it or opens a nested one, and which construct a clause
-keyword continues.
-The script resolves such places with two oracles:
-
-* CPython's own parser is the ground truth for what is and what is not
-valid Python.
-The alternatives are tried until the file parses; * the *meaning* of
-the program decides the rest.
-A name that is read has to be bound before it is read, in the scope
-that reads it, so the reading that leaves no name unbound is the right
-one.
-The scope checker in this file reports the names that are read too
-early.
-
-6.
-The computed indentation is written back.
-Continuation lines are indented one level deeper than their logical
-line so the result is both parseable and readable.
-
-"""
+NON-FUNCTIONAL
+- Deterministic: no randomness, stable sorts, decisions visited in
+  file order.
+- Performance: the search re-parses the whole file per candidate
+  (quadratic in the number of ambiguities, small constant -- only the
+  first error is examined); analyse parses once for both oracles.
+- The module never evaluates the input; it only parses (ast/tokenize)."""
 
 from __future__ import annotations
 import argparse

@@ -1,5 +1,317 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+"""PROMPT: zfk.py - a stdlib-only unused-import finder/remover CLI.
+
+PURPOSE & SCOPE
+- Implement a single-file Python CLI that scans Python files or directory trees, reports
+  unused imports, and optionally removes them in place with validated, formatting-
+  preserving rewrites. Targets Linux and Termux/Android (shebang
+  "#!/data/data/com.termux/files/usr/bin/env python").
+- argparse prog name is "unused-imports" (the file is named zfk.py); VERSION = "2.0.0".
+- Zero third-party dependencies: stdlib only - argparse, ast, base64, contextlib,
+  difflib, fnmatch, hashlib, io, json, os, re, shutil, stat (imported as stat_module),
+  sys, time, tokenize, dataclasses (asdict, dataclass, field, replace), pathlib,
+  typing (TYPE_CHECKING, Any; collections.abc Iterator/Sequence under TYPE_CHECKING).
+  tempfile and multiprocessing.Pool are imported lazily inside the functions using them.
+- Uses pathlib.Path.walk for discovery, so Python 3.12+ is required in practice.
+
+CLI SURFACE (build_parser() -> argparse.ArgumentParser; exact)
+- ArgumentParser(prog="unused-imports", description=DESCRIPTION, epilog=_EPILOG,
+  formatter_class=argparse.RawDescriptionHelpFormatter).
+- DESCRIPTION: "Find unused imports in Python files and (optionally) remove them:
+  dependency-free (stdlib only), fast ast analysis, hand-built lossless span rewrites,
+  parallel workers, result caching, colored diffs, undo journal."
+- Positional: paths, nargs="*", metavar="PATH", help "Python file(s) and/or directory
+  tree(s); default: '.'".
+- Mutually exclusive mode group, all dest="mode", action="store_const": -d/--dry-run
+  const "dry"; -w/--write const "apply"; -c/--check const "check"; -u/--undo const
+  "undo"; then parser.set_defaults(mode="dry").
+- -D/--diff: argparse.BooleanOptionalAction, default None.
+- -b/--backup: nargs="?", const="", default=None, metavar="DIR".
+- -e/--exclude: action="append", default=[], metavar="GLOB" (repeatable).
+- -n/--no-default-excludes: action="store_true".
+- -i/--include-init: action="store_true".
+- -s/--scan-strings: action="store_true".
+- -j/--workers: type=int, default=DEFAULT_WORKERS, metavar="N".
+- -m/--max-file-size: type=int, default=DEFAULT_MAX_FILE_BYTES, metavar="BYTES".
+- -S/--state-dir: default=STATE_DIR_NAME, metavar="DIR".
+- -C/--cache: argparse.BooleanOptionalAction, default=True.
+- -o/--color: choices=("auto", "always", "never"), default="auto".
+- -q/--quiet: action="store_true"; -E/--debug: action="store_true".
+- -l/--log-file: default=None, metavar="FILE".
+- -v/--version: action="version", version="%(prog)s {VERSION}".
+- _EPILOG (string literal beginning with a newline, shown verbatim by --help; every
+  line below is shifted right by two extra spaces):
+  examples:
+    %(prog)s                        dry-run on the current directory (preview + diff)
+    %(prog)s src/ app.py            report unused imports in a tree and in one file
+    %(prog)s src/ -q --check        CI gate: exit 1 if removable unused imports are found
+    %(prog)s src/ --apply --backup  clean files, keep originals in the backup dir
+    %(prog)s --undo                 revert the most recent --apply session
+    %(prog)s src/ -x 'tests/*' -j 8 scan, skipping tests/, with 8 workers
+
+  exit status:
+    0    no findings (or successfully applied / undone)
+    1    --check found removable unused imports (or --undo had nothing to do)
+    2    errors: unreadable/invalid files, write failures, or no valid targets
+    130  aborted with Ctrl-C
+
+FUNCTIONAL REQUIREMENTS
+- Modes: dry (default; preview with colored diff unless quiet), apply (validated
+  in-place rewrites + undo journal + optional backups), check (report only; CI gate),
+  undo (revert the most recent apply session).
+- main(argv: Sequence[str] | None = None) -> int: parse args; args.workers < 1 ->
+  parser.error("--workers must be >= 1"); args.max_file_size < 1 ->
+  parser.error("--max-file-size must be positive"); show_diff = args.diff when given,
+  else (mode == "dry" and not quiet); excludes = tuple(DEFAULT_EXCLUDES) +
+  tuple(args.exclude), or only user globs when --no-default-excludes; build Config with
+  state_dir=os.path.abspath(args.state_dir), log_level "DEBUG" if --debug else "INFO";
+  setup_logging(...); --backup with mode != "apply" -> warning "--backup is only
+  meaningful with --apply; ignoring it" and the option dropped; mode "undo" ->
+  _run_undo(cfg); targets = _resolve_targets(args.paths or ["."]); no targets -> 2;
+  _scan(...) wrapped in try/except KeyboardInterrupt -> log "interrupted", return 130.
+- __main__ guard: raise SystemExit(main()).
+- Per-file stdout report (quiet mode prints only the error lines and the summary):
+  - error: "{display}  error: {error}" (display bold, "error:" red).
+  - skipped __init__.py: "- {display} (skipped: __init__.py; use --include-init)" dim.
+  - clean: "+ {display} (clean)" dim.
+  - with findings: header "{display}  ({n} removable, {m} skipped)" (display bold,
+    parenthetical dim) then one line per finding:
+    "  line {lineno:>5}  {display}  {detail}" (lineno cyan, import display yellow;
+    detail = red "remove '{bound}'" when fixable, else yellow "skipped: {reason}").
+  - when show_diff is on and a diff exists: blank line, colored diff, blank line.
+- Summary (stdout): blank line, bold "Summary", rows "  {label:<{width}}  {value:>6}"
+  with labels in order "files scanned", "clean files", "__init__.py skipped", "files
+  with unused imports", "unused imports found", "  ... removable", "  ... skipped
+  (informational)", then "files modified" (apply) or "files that would be modified"
+  (dry), then "errors"; width = longest label; errors red when nonzero; the two "  ..."
+  rows yellow when nonzero.
+- Exit codes: 0 ok; 1 check found removable imports, or undo had nothing to do; 2 any
+  file error / missing target / no valid targets; 130 Ctrl-C.
+- Undo final line: "undo: {restored} restored, {unchanged} already at original state,
+  {changed} skipped (changed), {failed} failed"; exit 2 if failed > 0, 1 if
+  restored + unchanged == 0, else 0.
+- Logs go to stderr (leveled, timestamped), never stdout.
+
+PUBLIC INTERFACE (module top level; exact)
+- Constants: VERSION="2.0.0"; STATE_DIR_NAME=".cache"; CACHE_NAME=".cache.json";
+  UNDO_NAME=".undo.json"; JOURNAL_KEEP_SESSIONS=10; DEFAULT_WORKERS=4;
+  DEFAULT_MAX_FILE_BYTES=8*1024*1024; log = Log().
+- DEFAULT_EXCLUDES: tuple[str, ...] = (".git", ".hg", ".svn", "__pycache__",
+  ".mypy_cache", ".pytest_cache", ".ruff_cache", ".afk_cache", ".nox", ".venv", "venv",
+  "env", "node_modules", "build", "dist", ".eggs", "site-packages", ".idea", ".vscode",
+  STATE_DIR_NAME).
+- STR_TYPING_CALLS: frozenset[str] = {"cast", "TypeVar", "ParamSpec", "TypeVarTuple",
+  "NewType", "NamedTuple", "TypedDict", "TypeAliasType"}; TRY_NODES = (ast.Try,
+  ast.TryStar).
+- def color_enabled(mode: str) -> bool - "always" True; "never" False; NO_COLOR in env
+  or TERM == "dumb" False; else sys.stdout.isatty().
+- def setup_logging(level: str, log_file: str | None) -> None - configure the module
+  log with color = sys.stderr.isatty().
+- def display_path(path: str | Path) -> str - path relative to CWD when possible.
+- def print_diff(diff: str, style: Style) -> None - color "--- "/"+++ " bold, "@@" cyan,
+  "+" green, "-" red, context plain.
+- def make_diff(display: str, old: str, new: str) -> str - difflib.unified_diff with
+  keepends, fromfile "a/{display}", tofile "b/{display}".
+- def atomic_write(path: Path, data: bytes) -> None - mkstemp in path.parent (prefix
+  ".{name}.", suffix ".tmp"), write+flush+fsync, chmod to S_IMODE of existing file
+  (fallback 0o644), os.replace; unlink temp on any failure.
+- def sha256_file(path: Path) -> str - SHA-256 streamed in 65536-byte chunks.
+- def decode_source(data: bytes) -> tuple[str, str] - tokenize.detect_encoding (BOM /
+  PEP 263), returns (text, encoding).
+- def analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysis -
+  ast-based findings + StmtEdit list; raises SyntaxError/ValueError/RecursionError.
+- def transform_source(source: str, edits: list[StmtEdit]) -> tuple[str | None,
+  str | None] - span surgery; returns (new_source, None) or (None, error).
+- def validate_result(new_source: str, *, is_init: bool, scan_strings: bool) ->
+  str | None - compile + re-analyze; None when valid.
+- def iter_python_files(targets: Sequence[Path], cfg: Config) -> Iterator[Path] -
+  deduplicated .py discovery honoring excludes.
+- def backup_file(path: Path, backup_root: Path) -> None - copy2 mirroring the
+  absolute path under backup_root.
+- def worker_analyze(path_str: str) -> FileResult - pool entry point; never raises.
+- def build_parser() -> argparse.ArgumentParser; def main(argv: Sequence[str] | None =
+  None) -> int.
+- class Log - minimal leveled logger: LEVELS {"DEBUG":10,"INFO":20,"WARNING":30,
+  "ERROR":40}, colors {"DEBUG":"2","INFO":"36","WARNING":"33","ERROR":"31"};
+  configure(level, file_path, color) uppercases the level (unknown -> 20) and opens an
+  append-mode UTF-8 file sink; messages use "{}" slots filled positionally from *args;
+  every record is stamped time.strftime("%H:%M:%S") and formatted
+  "{stamp} | {name:<8} | {message}"; the file sink is flushed and its OSError swallowed;
+  the stderr line is colored via chr(27) + "[2m{stamp}" + chr(27) + "[0m " + chr(27) +
+  "[{code}m{name:<8}" + chr(27) + "[0m {message}" when color is on; debug/info/warning/
+  error(message, *args) methods.
+- class Style - ANSI wrapper returning chr(27) + "[{code}m{text}" + chr(27) + "[0m" when
+  enabled else plain text; bold 1, dim 2, red 31, green 32, yellow 33, cyan 36.
+- @dataclass(frozen=True, slots=True) Finding: lineno: int; display: str; bound: str;
+  fixable: bool; reason: str | None = None.
+- @dataclass(frozen=True, slots=True) StmtEdit: start: tuple[int, int]; end:
+  tuple[int, int]; aliases: tuple of per-alias ((line,col),(end_line,end_col)) corners;
+  alias_bounds: tuple[str, ...]; drop_all: bool; drop_names: frozenset[str];
+  sole: bool.
+- @dataclass(slots=True) Analysis: findings: list[Finding]; edits: list[StmtEdit];
+  property removable -> count of fixable findings.
+- @dataclass(slots=True) FileResult: path: str; error: str | None = None; findings:
+  list[Finding] = []; new_source: str | None = None; diff: str | None = None;
+  encoding: str = "utf-8"; sha: str = ""; mtime_ns: int = 0; size: int = 0;
+  is_init: bool = False; skipped_init: bool = False (picklable).
+- @dataclass(slots=True) Totals: scanned, clean, with_issues, found, removable,
+  skipped, modified, errors, init_skipped, to_modify (ints, default 0).
+- @dataclass(frozen=True, slots=True) Config: mode: str = "dry" (dry|apply|check|undo);
+  excludes: tuple[str, ...] = (); include_init: bool = False; scan_strings: bool =
+  False; show_diff: bool = False; quiet: bool = False; color: str = "auto"; workers:
+  int = DEFAULT_WORKERS; max_file_size: int = DEFAULT_MAX_FILE_BYTES; state_dir: str =
+  STATE_DIR_NAME; cache_enabled: bool = True; backup: str | None = None; log_file:
+  str | None = None; log_level: str = "INFO".
+- @dataclass(slots=True) CacheEntry: sha: str; mtime_ns: int; size: int; findings:
+  list[Finding].
+- class AnalysisCache: VERSION = 2; __init__(path: Path | None); lookup(path_str) ->
+  CacheEntry | None; store(path_str, sha, mtime_ns, size, findings); drop(path_str);
+  save(); staticmethod _to_entry(raw).
+- @dataclass(slots=True) AppliedFile: path: str; original_b64: str; original_sha: str;
+  new_sha: str.
+- class UndoJournal: __init__(path: Path); classmethod load(path: Path); record(applied:
+  Sequence[AppliedFile]); drop_last(); save().
+- class LineIndex: __init__(source: str); offset(line: int, byte_col: int) -> int;
+  line_start(line: int) -> int; line_end(line: int) -> int.
+- Internal helpers (grouped): _UsageVisitor (usage collection); _collect_exports,
+  _build_parents, _inside_try, _containing_body, _is_sole_statement, _import_display,
+  _alias_bound, _line_texts, _has_noqa (ast helpers); _absorb_backward_semicolon,
+  _absorb_forward_semicolon, _line_of_offset, _is_continuation_gap, _cut_spans,
+  _merge_spans, _collapse_whole_lines (span engine); _is_excluded, _walk_error
+  (discovery); _finding_from_json, _finding_to_json (serialization); _worker_init,
+  _worker_cfg, _analyze_one, _finish_analysis, _run_pool, _resolve_targets,
+  _report_result, _print_summary, _apply_results, _scan, _run_undo (orchestration).
+
+ARCHITECTURE & ALGORITHMS
+- Analysis (analyze_source): ast.parse, then a parent map (id(child) -> parent) and a
+  _UsageVisitor pass. Used names = visitor.used + __all__ exports. Per import node:
+  from __future__ import -> skipped entirely; star import -> one unfixable finding
+  (bound "*", reason "star import (never removed)"); "noqa" (case-insensitive substring
+  on any line from lineno to end_lineno) -> unfixable "marked with # noqa"; any
+  try/try-star ancestor -> unfixable "inside try/except (possible optional import)";
+  is_init and relative from-import (level > 0) -> unfixable "relative re-export in
+  __init__.py"; otherwise each alias whose bound name is unused yields a fixable
+  finding, and one StmtEdit is appended (skipped when the node or an alias lacks end
+  positions). Findings sorted by lineno. Bound name = alias.asname, else for plain
+  Import the first dotted segment, else the alias name.
+- Usage collection (_UsageVisitor): names in Load/Del contexts; global/nonlocal
+  declarations; string annotations (arg annotations, function/async-function returns,
+  AnnAssign annotations) parsed with ast.parse(mode="eval"), falling back to regex
+  [A-Za-z_][A-Za-z0-9_]* over the text on SyntaxError/ValueError/RecursionError; calls
+  whose func is Name or Attribute named "cast" treat arg[0] as an annotation; calls
+  named in STR_TYPING_CALLS treat every arg and keyword value as annotations; with
+  scan_strings, every string constant contributes regex identifiers.
+- Exports (_collect_exports): string constants inside values assigned/aug-assigned/
+  ann-assigned to __all__, plus string constants in args of .append/.extend/.insert
+  attribute calls.
+- Edit engine (no CST library): LineIndex builds per-line start offsets from
+  io.StringIO(source, newline="").readlines(); ast columns are UTF-8 byte offsets, so
+  offset(line, byte_col) encodes the line and decodes the prefix to get a codepoint
+  offset (out-of-range line -> len(text); byte_col <= 0 -> line start).
+- _cut_spans rules per StmtEdit: drop_all and sole -> replace the statement span with
+  "pass" (indent, trailing comment and newline kept); drop_all -> cut the statement
+  span, first absorbing a preceding ";" separator (rstrip of the preceding text ends
+  with ";") and then a following "; " separator only when non-comment code follows on
+  the same line; partial prunes -> for each dropped alias: if the next alias follows
+  with only backslash-escaped newlines between (continuation gap: removing each
+  backslash + optional CR + LF sequence leaves no bare LF), cut from alias start to
+  next alias start; else if a kept alias precedes (search back to the nearest KEPT
+  alias) with a continuation gap, cut from that kept alias's end to this alias's end
+  (strips the dangling comma); else the alias sits alone on its physical line
+  (parenthesized import) -> cut the entire line including comment and terminator.
+- Spans are merged (sorted union of overlapping or touching intervals), then grown:
+  when only whitespace precedes the cut on its line, extend to line start; when only
+  whitespace, a comment, or solely ";" characters follows to line end, extend past the
+  line terminator. _line_of_offset binary-searches the start table. Final application
+  in reverse document order; invalid spans (start < 0, end > len, start > end) are
+  skipped with a debug log.
+- transform_source returns (None, "no edits to apply") for empty edits, (None,
+  "nothing to remove") when no spans survive, (None, "transformation produced no
+  changes") when output equals input, else (new_source, None).
+- validate_result: compile(new_source, "<unused-imports-transformed>", "exec") then
+  re-run analyze_source; must report zero fixable findings; error strings "validation
+  failed (compile): {exc}", "validation failed (re-analysis): {exc!r}", "validation
+  failed: {n} unused import(s) remain after transform".
+- Discovery (iter_python_files): explicit files must have suffix ".py" (warning "not a
+  Python file, skipping: {p}" otherwise) and bypass exclude filtering; directories use
+  Path.walk(on_error=_walk_error) with excluded dirs pruned in flight; dirnames and
+  filenames iterated sorted; dedupe key os.path.normpath(os.path.abspath(str(path)));
+  walk errors logged "walk error: {exc}"; a missing target logs "target not found: {p}".
+- Exclude matching (_is_excluded): name equals a pattern; pattern equals any path
+  component; fnmatch.fnmatchcase of the pattern (trailing "/" stripped) against the
+  relative posix path, the file name, or any component.
+- Cache: JSON at {state_dir}/.cache.json shaped {"version": 2, "entries": {abspath:
+  {"sha", "mtime_ns", "size", "findings": [...]}}}; lookup hits when mtime_ns and size
+  match, else re-hashes the file and refreshes the stored stat fields when the sha
+  matches; save() drops entries for nonexistent files, writes json.dumps(..., indent=1)
+  via atomic_write, only when dirty. Unreadable cache is ignored with a warning.
+- Scan driver (_scan): no files found -> log error "no Python files found under the
+  given targets", exit 2. Cached entries are reused unless they have findings and the
+  mode is apply or show_diff (those force a fresh parse). Pending files analyzed with
+  multiprocessing.Pool(processes=cfg.workers, initializer=_worker_init,
+  initargs=(cfg,)).imap_unordered(worker_analyze, pending, chunk) where chunk =
+  max(1, len(pending) // (cfg.workers * 4)); workers <= 1 runs serially in-process.
+  Successful results (sha set, no error, not skipped_init) are cached. Log "analyzing
+  {n} file(s), {m} served from cache, with {w} worker(s)" or "all {n} file(s) served
+  from cache". Then cache.save(), apply writes when mode is apply, summary, exit code.
+- Worker (_analyze_one): stat -> error "cannot stat file: {exc}"; size > max ->
+  "file exceeds --max-file-size ({n} bytes)"; read + decode -> "cannot read/decode
+  file: {exc}"; sha256 of raw bytes; is_init = filename == "__init__.py" ->
+  skipped_init unless include_init; SyntaxError -> "syntax error (line {n}): {msg}";
+  ValueError/RecursionError/MemoryError -> "cannot parse file: {exc!r}". On success
+  _finish_analysis runs transform_source + validate_result and attaches new_source and
+  (when show_diff) the diff. worker_analyze wraps everything: any exception becomes
+  FileResult(error="internal error: {exc!r}") logged via log.error.
+- Apply (_apply_results): candidates = results with new_source; empty -> log "nothing
+  to write". Per candidate: re-read original bytes ("cannot read {p} before writing:
+  {exc}" on failure), encode new_source with the file's detected encoding ("cannot
+  re-encode {p}: {exc}"), optional backup (failure -> "backup failed for {p}: {exc}",
+  skip), atomic_write ("write failed for {p}: {exc}"); success increments modified,
+  logs "cleaned {p}", appends AppliedFile(path, base64 original, sha256 original,
+  sha256 new) and refreshes the cache entry with empty findings. Backup root = DIR
+  when given else {state_dir}/backup, plus a strftime("%Y%m%d-%H%M%S") subdirectory;
+  after writes log "{n} file(s) written; undo journal updated (--undo reverts)" and
+  "originals backed up under {dir}".
+- Journal: {"sessions": [{"time": strftime("%Y-%m-%dT%H:%M:%S"), "files":
+  [asdict(AppliedFile)...]}...]} at {state_dir}/.undo.json, indent=1, atomic; keep at
+  most JOURNAL_KEEP_SESSIONS sessions (oldest dropped); empty journal -> file removed.
+- Undo (_run_undo): empty journal -> warning "nothing to undo: the journal is empty",
+  exit 1. Last session, per record: file missing -> skip (counted changed, warning
+  "undo: {p} no longer exists, skipping"); current sha256 == recorded new_sha ->
+  atomic_write(base64-decoded original), cache.drop, log "restored {p}"; ==
+  original_sha -> unchanged; else warning "undo: {p} changed since --apply, skipping".
+  Failed restores keep their records in the session (session rewritten with only the
+  failures); otherwise the session is dropped via drop_last.
+
+EDGE CASES & ERROR HANDLING
+- Never touch: __future__ imports, star imports, noqa-marked imports, imports inside
+  try/except, relative re-exports in __init__.py; __init__.py files skipped entirely
+  unless --include-init (counted as init_skipped).
+- Import statements or aliases with missing end positions are left untouched.
+- Sole statement of an indented block is replaced by "pass" instead of being deleted.
+- Semicolon-chained imports: separators are absorbed so no dangling ";" remains, but a
+  decorative trailing ";" or trailing comment is left for whole-line collapse.
+- Per-file failures (missing, oversized, undecodable, unparsable, worker crash) never
+  abort the run; they are counted as errors and force exit code 2.
+- All persistent writes (rewritten files, cache, journal) use atomic_write; undo
+  restores only files whose current sha256 equals the recorded post-apply sha256.
+- KeyboardInterrupt: pool run logs "interrupted - shutting down workers" and re-raises;
+  main catches it, logs "interrupted", returns 130.
+- Encoding: decode honors BOM/PEP 263; re-encode uses the same detected encoding;
+  encode failures are per-file errors. Line splitting for noqa/noqa-like checks uses
+  io.StringIO(source, newline="") so CR-only files behave.
+- display_path falls back to the original string outside the CWD.
+
+NON-FUNCTIONAL
+- Determinism: sorted directory iteration, findings sorted by lineno, spans merged and
+  applied in a fixed order; repeated runs produce identical output.
+- Performance: parallel analysis via imap_unordered with adaptive chunksize; sha256
+  streamed at 64 KiB; O(1) amortized ast-position conversion via LineIndex; cache
+  short-circuits on mtime_ns + size before hashing.
+- Portability: pure stdlib, no subprocesses, no CST dependency; runs on Termux and
+  Linux; colored output auto-disabled on non-TTY, under NO_COLOR, or TERM=dumb."""
+
 from __future__ import annotations
 import argparse
 import ast

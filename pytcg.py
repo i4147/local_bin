@@ -1,9 +1,98 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Save Termux clipboard contents to a file.
+r"""PROMPT: pytcg.py, a Termux CLI that saves the
+termux-clipboard-get contents to a chosen file, prepending an
+extension-appropriate shebang, optionally verifying syntax (ast for Python,
+tree-sitter otherwise), optionally archiving the previous version, and
+always saving atomically.
 
-"""
+PURPOSE & SCOPE
+- Clipboard-to-file saver for Termux/Android (Python 3.11+); needs the
+  termux-clipboard-get helper; tree-sitter packages only for -v on
+  non-Python files.
+
+FUNCTIONAL REQUIREMENTS
+- CLI: description "Save clipboard contents to a file."; positional
+  'filename' help "Destination filename"; '-a/--archive' store_true help
+  "Archive existing file before overwriting"; '-v/--verify' store_true
+  help "Verify syntax before saving".
+- Pipeline order (strict): read clipboard -> drop its first line if it
+  starts with '#!' -> prepend the SHEBANGS entry for the destination
+  extension (lowercased suffix) plus "\n" when one exists -> verify (only
+  with -v, before touching the destination) -> handle an existing
+  destination -> save atomically.
+- Existing destination: not a regular file -> exit "Error: Destination is
+  not a regular file: {path}"; prompt input "{path} already exists.
+  Overwrite it? [y/N]: " - y/yes proceeds, anything else prints
+  "Cancelled. Existing file preserved." and returns, EOF/^C prints
+  "\nCancelled." and returns; with -a the old file is shutil.copy2'd to
+  the archive path and "Archived: {destination}" printed; -a without an
+  existing destination prints "Archive skipped: destination does not
+  exist.".
+- Success: print "Saved: {path}" then "Size: {n:,} bytes" (UTF-8 byte
+  length of the final content).
+
+PUBLIC INTERFACE
+- PREFIX = Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr"));
+  HOME = Path.home(); ARCHIVE_DIR = HOME / "isaac" / "may" / "scripts".
+- SHEBANGS: ".py" -> "#!/data/data/com.termux/files/usr/bin/env python";
+  ".sh" -> "#!" + PREFIX/"bin"/"bash"; ".zsh" -> "#!" + PREFIX/"bin"/
+  "zsh"; ".rs" -> "#!" + HOME/".cargo"/"bin"/"rust-script".
+- LANGUAGES (extension -> tree-sitter name): .sh/.zsh bash, .rs rust,
+  .js/.jsx javascript, .ts typescript, .tsx tsx, .json json, .toml toml,
+  .yaml/.yml yaml, .go go, .c/.h c, .cpp/.cc cpp, .java java, .rb ruby,
+  .lua lua, .html html, .css css.
+- get_clipboard(): lazily import subprocess; run ["termux-clipboard-get"]
+  (capture_output, text, check=True); FileNotFoundError -> exit "Error:
+  termux-clipboard-get not found. Install Termux:API."; CalledProcessError
+  -> exit "Clipboard error: {stderr}"; return stdout.
+- remove_shebang(content): drop the first line when it starts with "#!".
+- verify_python(content): ast.parse; SyntaxError -> exit "Python syntax
+  error at line {lineno}, column {offset}: {msg}".
+- verify_treesitter(content, extension): LANGUAGES lookup (missing ->
+  exit "Error: No Tree-sitter language configured for {extension or
+  'this file'}."); parser via tspack.get_parser(language), falling back to
+  the module-level get_parser on ImportError/LookupError; ImportError ->
+  exit "Tree-sitter is not installed.\nInstall it using:\npip install
+  tspack (or tree-sitter-language-pack)"; other Exception -> exit
+  "Tree-sitter error: {exc}"; parse content.encode("utf-8"); when
+  root.has_error, DFS for the first is_error/is_missing node and exit
+  "{Missing syntax element if is_missing else Syntax error} at line
+  {row+1}, column {col+1}: {node.type}", or exit "Syntax error detected by
+  Tree-sitter." if none found; success prints "Syntax verified
+  ({language}).".
+- verify_content(content, extension): ".py" -> verify_python then print
+  "Python syntax verified."; else verify_treesitter.
+- archive_name(path): mkdir ARCHIVE_DIR (parents, exist_ok); return
+  ARCHIVE_DIR / "{name}.{%Y%m%d_%H%M%S_%f}" (datetime.now()), appending
+  ".{n}" (n from 1) while the destination exists.
+- save_atomically(path, content): lazily import tempfile; mkdir parents;
+  NamedTemporaryFile(mode "w", encoding "utf-8", newline "", dir
+  path.parent, prefix ".{name}.", suffix ".tmp", delete=False); write,
+  flush, os.fsync; chmod 0o755 when content starts with "#!"; os.replace
+  onto path; finally unlink the temp if it still exists.
+- main(): parser + pipeline, returns None; guard raises SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Imports: argparse, ast, contextlib, datetime, os, pathlib, shutil, sys;
+  tree-sitter surface: import tspack and get_parser from
+  tree_sitter_languages, preceded by an identical get_parser import from
+  tree_sitter_language_pack whose binding the later import shadows (keep
+  both import lines in that order).
+- Nothing is written unless verification passed and the user consented.
+
+EDGE CASES & ERROR HANDLING
+- Destination exists but is not a regular file: hard exit, no writes;
+  cancelled prompts leave the destination untouched.
+- OSError from save_atomically: exit "Error saving file: {exc}".
+- Extension without a SHEBANGS entry: saved with no shebang; unknown
+  extension with -v: exit via the LANGUAGES lookup error.
+
+NON-FUNCTIONAL
+- Atomic saves (same-dir temp + fsync + os.replace); executable bit only
+  for shebang'd content; archives preserve metadata (copy2) with
+  timestamped collision-safe names.
+- Shebang '#!/data/data/com.termux/files/usr/bin/env python'."""
 
 from __future__ import annotations
 import argparse

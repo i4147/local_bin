@@ -1,16 +1,167 @@
 #!/data/data/com.termux/files/usr/bin/env python
 # File: ifmt.py
-"""
-Format Python files by flattening multi-line constructs onto single
-lines.
+r"""PROMPT: jfmt.py -- "ifmt", a Python source formatter that
+flattens multi-line constructs onto single lines using a tokenize/AST approach that
+preserves comments, blank lines and block indentation, verifying results by AST
+comparison before writing; single-file CLI for Linux/Termux (shebang
+'#!/data/data/com.termux/files/usr/bin/env python'), Python 3.11+.
 
-Uses a tokenize/AST based approach (similar to rmc.py) that preserves
-the original code structure: comments, blank lines, statement
-boundaries, and block indentation levels are kept intact.
-The result is verified with AST comparison before being written to
-disk.
+PURPOSE & SCOPE
+- Read Python files (or stdin), re-join each logical line with normalized token spacing,
+  hoist interior comments to standalone lines, re-indent blocks to a fixed width, and
+  write the result back only when it differs and passes AST verification.
+- Tool identity: prog "ifmt", __version__ "1.1.0" (--version prints "ifmt 1.1.0").
 
-"""
+FUNCTIONAL REQUIREMENTS
+- Exact argparse surface (build_arg_parser, prog="ifmt"):
+  paths (nargs="*", default [], help "Files or directories to format (defaults to '.'
+  recursively)."); --indent-width (int, default 4); --max-line-length (int, default 120);
+  -w/--write (store_true, default True, in-place editing on by default); -c/--check
+  (store_true, check without modifying); --diff (store_true, print unified diffs without
+  modifying); --color (nargs="?", choices auto|always|never, const "always", default
+  "auto"); --no-color (store_const "never" into dest "color"); --warn-line-length
+  (store_true); -j/--jobs/--max-workers (dest "jobs", int, default 0, 0 = CPU count);
+  -q/--quiet; --exclude (append, default [], metavar GLOB); --extensions (comma
+  separated, default ".py"); --stdin; --backup; --atomic; --fail-fast; --json;
+  --no-verify; --time (dest collect_timing); --list-files; --version.
+- Exit codes: 0 success/no files/all formatted; 1 when any worker error or when --check
+  finds unformatted files; 2 for bad options (--indent-width or --max-line-length < 1,
+  message "[error] --indent-width must be >= 1" style), missing input path, or --stdin
+  combined with positional paths ("[error] --stdin cannot be combined with positional
+  paths").
+- Stdin mode (--stdin): read sys.stdin.buffer fully, format, write bytes to stdout
+  buffer; on error print "[error] stdin: {exc}" to stderr and return 1.
+- Normal mode: discover files; --list-files prints them one per line and exits 0; empty
+  set prints "No Python files found." (unless --quiet/--json) and exits 0.
+- Output per file (non-json): errors as "[error] {path}: {exc}" on stderr; long lines as
+  "[warn] {path}: lines exceeding {N} chars: {n1}, {n2}" on stderr; diffs on stdout.
+  Default mode prints "{path} {ms}ms" for changed files and dim
+  "{path} {ms}ms (unchanged)" otherwise; --check prints "[warn] {path}" only for changed
+  files. Check summary: "[warn] Code style issues found in {n} file(s). Run ifmt with
+  --write to fix." (singular "file" when n == 1) or "All matched files use ifmt code
+  style.". --time adds "Total: {ms}ms across {n} file(s).".
+- --json emits on stdout a json.dumps(summary, indent=2) with keys: version, files (list
+  of {path, changed, error, elapsed_ms (round 3), long_lines, backup_path}),
+  changed_count, error_count, total_ms (round 3); suppresses all other status output.
+
+PUBLIC INTERFACE
+- __version__ = "1.1.0"; DEFAULT_INDENT_WIDTH = 4; DEFAULT_MAX_LINE_LENGTH = 120;
+  DEFAULT_EXTENSIONS = (".py",); ColorMode = Literal["auto", "always", "never"].
+- Try "from dh import SKIP_DIRS"; on ImportError fall back to
+  frozenset({"__pycache__", ".git"}).
+- class VerificationError(RuntimeError).
+- @dataclass(frozen=True, slots=True) FormatterConfig with fields and defaults:
+  indent_width=4, max_line_length=120, write_inplace=True, check_only=False,
+  show_diff=False, warn_line_length=False, color_mode="auto", use_color=False,
+  quiet=False, verify=True, backup=False, atomic=False, exclude=(), extensions=(".py",),
+  fail_fast=False, collect_timing=False.
+- @dataclass(frozen=True, slots=True) FileResult: path: str, changed: bool,
+  elapsed_ms: float = 0.0, error: str | None = None, diff_text: str = "",
+  long_line_numbers: tuple[int, ...] = (), backup_path: str | None = None.
+- ANSI constants _ANSI_RESET/_ANSI_BOLD/_ANSI_DIM/_ANSI_RED/_ANSI_GREEN/_ANSI_YELLOW/
+  _ANSI_CYAN (codes 0m/1m/90m/31m/32m/33m/36m).
+- _supports_color(stream, mode): "always" True, "never" False, auto False when
+  NO_COLOR is set, else stream.isatty().
+- _style(text, ansi, use_color) -> str: wrap with code+reset when color enabled.
+- _colorize_diff_line(line, use_color): bold for ---/+++, cyan for @@, red for lines
+  starting "-", green for lines starting "+", plain otherwise.
+- _is_unary_context(prev_prev, prev) -> bool: True when prev is "~", or prev is "-"/"+"
+  and prev_prev is None, one of ( [ { , : ; =, any OP token, or a NAME keyword other
+  than True/False/None.
+- _is_unpacking_context(prev_prev) -> bool: True when prev_prev is None or one of
+  ( [ { , =.
+- _token_gap(prev_tok, prev_prev, curr_tok) -> str: rules applied in order -- no gap
+  around f-string/template-string token types (FSTRING_*/TSTRING_* when present in the
+  token module); "" before ) ] } , . : ; ; "" after ( [ { . ; " " after , : ;; " "
+  after a keyword NAME; "" before "(" after a non-keyword NAME; "" before "[" after
+  NAME/NUMBER/STRING (non-keyword) or after ) ] }; "" after unary - + ~; "" after * / **
+  in unpacking context else " "; " " when either side is in _SPACED_OPS; " " between
+  adjacent NAME/NUMBER/STRING tokens; " " by default.
+- _join_tokens(tokens) -> str: concatenate token strings inserting _token_gap between
+  consecutive tokens (with two-token lookback).
+- _flatten_source(source: str, indent_width: int) -> str: tokenize via
+  tokenize.generate_tokens(io.StringIO(source).readline); group tokens into logical
+  lines ending at NEWLINE; comments attached mid-line are hoisted as indented lines
+  before the logical line; standalone comments are emitted at the current indent level;
+  NL tokens accumulate pending blank lines (emitted before the next output line) except
+  right after a standalone comment; INDENT/DEDENT adjust the indent level; output is
+  "\n".join(lines) with a trailing "\n" added when the source ends with "\n" or "\r";
+  empty result returns "".
+- verify_formatted_code(original_bytes, formatted_bytes) -> None: ast.parse both bytes
+  (SyntaxError -> VerificationError "Original code failed Python AST parsing: {exc}" /
+  "Formatted code failed Python AST parsing: {exc}"); compare ast.dump of both
+  (mismatch -> "AST mismatch detected between original and formatted code."); then
+  compile(formatted_ast, "<formatted>", "exec", dont_inherit=True, optimize=0) with
+  SyntaxError/ValueError wrapped as "Formatted code failed compilation: {exc}".
+- format_source_bytes(raw_bytes: bytes, config: FormatterConfig) -> bytes: detect
+  encoding with tokenize.detect_encoding, decode, flatten, re-encode in the same
+  encoding; run verify_formatted_code when config.verify.
+- _find_long_lines(formatted_bytes, encoding, max_line_length) -> tuple[int, ...]:
+  1-based numbers of lines whose length exceeds the limit (decode with
+  errors="replace").
+- _atomic_write(path, data): tempfile.mkstemp in the file's directory (prefix
+  ".{name}.", suffix ".tmp"), write/flush/fsync, os.replace over the target; unlink the
+  temp file on failure.
+- _write_output(path, data, config) -> str | None: when config.backup, copy2 to
+  path.with_suffix(suffix + ".bak") and return that path string; then atomic write when
+  config.atomic else path.write_bytes.
+- _process_file_worker(args: tuple[str, FormatterConfig]) -> FileResult: read bytes,
+  format, changed = bytes differ; when changed and show_diff build
+  difflib.unified_diff(orig, new, fromfile="a/{path}", tofile="b/{path}") colorized per
+  line; long lines collected when warn_line_length; write only when changed and
+  write_inplace and not check_only and not show_diff; any exception returns a FileResult
+  with error=str(exc) and changed=False.
+- _is_excluded(path, patterns) -> bool: fnmatch against str(path) or path.name.
+- discover_python_files(inputs, *, extensions=DEFAULT_EXTENSIONS, exclude=()) ->
+  list[Path]: normalize extensions to leading-dot form; empty inputs means Path();
+  missing path raises FileNotFoundError "Input path does not exist: {target}"; files
+  added when not excluded, deduplicated by resolve(); directories walked with os.walk
+  pruning SKIP_DIRS, names ending ".dist-info", and excluded dirs, filenames and
+  dirnames processed sorted; final list sorted by str.
+- _run_stdin_mode(config, stdout_color, stderr_color) -> int as described above.
+- build_arg_parser() -> argparse.ArgumentParser as described above.
+- main(argv: Sequence[str] | None = None) -> int: full orchestration -- validation,
+  stdin mode, discovery, list-files, config assembly (write_inplace = write and not
+  check and not diff; quiet = quiet or json; "Checking formatting..." printed when
+  checking and not quiet), parallel execution via
+  concurrent.futures.ProcessPoolExecutor when more than one file and jobs != 1 with
+  max_workers = min(jobs when jobs > 0 else os.cpu_count() or 1, file count),
+  --fail-fast cancels pending futures after the first error; results sorted by path;
+  reporting and exit code as described above.
+- Guard "if __name__ == '__main__': raise SystemExit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Keyword set _KEYWORDS: all Python soft/hard keywords (False, None, True, and, as,
+  assert, async, await, break, class, continue, def, del, elif, else, except, finally,
+  for, from, global, if, import, in, is, lambda, nonlocal, not, or, pass, raise,
+  return, try, while, with, yield).
+- _SPACED_OPS: + - * / // % ** == != < > <= >= = += -= *= /= //= %= **= & | ^ << >> ->
+  := (space goes on both sides).
+- _SPECIAL_STRING_TYPES: existing token-module names among FSTRING_START/MIDDLE/END,
+  FSTRING_MIDDLE_RAW, TSTRING_START/MIDDLE/END (getattr-guarded for portability).
+- Formatting is purely token-based; AST is used only for verification, never rewriting.
+- Determinism: results sorted by path; discovery sorted; multiprocessing only changes
+  completion order, not output.
+
+EDGE CASES & ERROR HANDLING
+- Worker exceptions never crash the run: they become FileResult.error entries counted
+  for the exit code.
+- NO_COLOR environment variable forces color off in auto mode.
+- Encoding preserved: output re-encoded with the source's detected encoding (PEP 263
+  cookies honored via tokenize.detect_encoding).
+- Files are written only when the formatted bytes actually differ; --diff/--check never
+  write. Backup (.bak) or atomic temp-file+rename writes are opt-in.
+- Empty source flattens to "".
+
+NON-FUNCTIONAL
+- Single file, stdlib only (argparse, ast, contextlib, dataclasses, difflib, fnmatch,
+  io, json, os, pathlib, shutil, sys, time, token, tokenize, typing; concurrent.futures
+  and tempfile imported lazily); optional sibling module "dh" for SKIP_DIRS with inline
+  fallback.
+- Per-file wall time measured with time.perf_counter and reported in milliseconds
+  (rounded for display, 3 decimals in JSON).
+- Parallelism: process pool, one file per task; serial fallback for a single file or
+  jobs == 1."""
 
 from __future__ import annotations
 import argparse

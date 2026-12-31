@@ -1,21 +1,165 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Compare Python environments and dependency snapshots without changing
-them.
+r"""PROMPT: envdiff.py compares Python environments and dependency snapshots.
 
-Supported file inputs: - Requirements-style files with blank lines,
-full-line comments, and exact package==version pins.
-Package extras are accepted and ignored. - Poetry poetry.lock
-files containing a [[package]] array with name and version
-fields.
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI (prog "envdiff") that compares two sides, each
+  being either a virtual environment directory (inspected live via its Python
+  interpreter) or a dependency snapshot file (pinned requirements-style .txt/.in/
+  .requirements, or Poetry poetry.lock), and reports added/removed/version-changed
+  packages plus Python implementation/version differences. Read-only; it presents
+  differences as evidence to investigate, never a diagnosis.
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux).
+- Stdlib: argparse, dataclasses.dataclass, enum.IntEnum, json, os, pathlib.Path, re,
+  sys, typing Any; "from __future__ import annotations"; subprocess imported lazily in
+  the inspector; tomllib (with optional tomli fallback) loaded lazily for Poetry locks.
 
-Requirements options, URLs, editable installs, markers, ranges, and
-other un-pinned requirements syntax are intentionally unsupported.
-This tool reports differences as evidence to investigate; it does not
-determine the cause of a failure.
+PUBLIC INTERFACE (exact)
+- class ExitCode(IntEnum): SUCCESS = 0; INPUT_ERROR = 2; INSPECTION_ERROR = 3.
+- class EnvDiffError(Exception): actionable input or inspection error.
+- @dataclass(frozen=True) PythonInfo: implementation: str; version: str.
+- @dataclass(frozen=True) Snapshot: source: str; packages: dict[str, str];
+  python: PythonInfo | None; limitations: tuple[str, ...].
+- @dataclass(frozen=True) PackageChange: name: str; left_version: str | None;
+  right_version: str | None.
+- @dataclass(frozen=True) Comparison: left: Snapshot; right: Snapshot;
+  added: tuple[PackageChange, ...]; removed: tuple[PackageChange, ...];
+  changed: tuple[PackageChange, ...].
+- _INSPECTION_SCRIPT: str = a raw string containing a small Python program run inside
+  the target interpreter with -I: it imports importlib.metadata, json, platform, sys
+  and prints json.dumps of {"implementation": platform.python_implementation(),
+  "version": ".".join of the first three sys.version_info parts, "packages": [{"name":
+  dist.metadata.get("Name"), "version": dist.version} for every
+  importlib.metadata.distributions() entry]}.
+- _REQUIREMENT_RE = re.compile with pattern ^([A-Za-z0-9][A-Za-z0-9._-]*) followed by an
+  optional extras group (?:\[[A-Za-z0-9._,-]+\])?, then \s*==\s* and the version capture
+  ([^\s;#]+)$ (the pattern is written in the source as adjacent string literals).
+- def normalize_package_name(name: str) -> str: re.sub(r"[-_.]+", "-", name).lower().
+- def _add_package(packages: dict[str, str], name: str, version: str, where: str)
+  -> None: insert under the normalized name; a duplicate after normalization raises
+  EnvDiffError(f"{where}: duplicate package name after normalization: {name!r}").
+- def _parse_requirements(text: str, source: str) -> dict[str, str]: per line
+  (1-based numbering): strip; skip blank lines and full-line "#" comments; strip a
+  trailing comment via re.split(r"\s+#", line, maxsplit=1)[0].strip(); the remainder
+  must fullmatch _REQUIREMENT_RE (extras are matched but ignored); otherwise
+  EnvDiffError(f"{source}:{line_number}: unsupported requirement syntax; expected an
+  exact pin such as 'requests==2.31.0'"). Adds each pin with where
+  f"{source}:{line_number}".
+- def _load_toml_module() -> Any: return tomllib when importable; otherwise try the
+  third-party tomli; when neither is available raise EnvDiffError("Reading poetry.lock
+  on Python 3.10 requires 'tomli'; install it with: python -m pip install tomli").
+- def _parse_poetry_lock(text: str, source: str) -> dict[str, str]: parse with the
+  TOML module (any parse error -> EnvDiffError(f"{source}: invalid TOML: {exc}"));
+  data["package"] must be a list (else EnvDiffError(f"{source}: expected Poetry lock
+  data with one or more '[[package]]' entries")); each entry must be a table
+  (f"{source}: package entry {index} is not a table") with non-empty string "name" and
+  "version" fields (f"{source}: package entry {index} needs non-empty string 'name'
+  and 'version' fields"); added with where f"{source}: package entry {index}".
+- def _read_file(path_text: str) -> Snapshot: the path must be an existing regular
+  file (EnvDiffError "{source}: file does not exist or is not a regular file") and
+  readable as UTF-8 ("{source}: cannot read UTF-8 input: {exc}"). Files named exactly
+  "poetry.lock" (lowercased comparison) parse as "Poetry lockfile"; files with suffix
+  .txt/.in/.requirements (lowercased) parse as "requirements-style file"; anything
+  else raises EnvDiffError("{source}: unsupported file format. Supported formats are
+  pinned requirements-style .txt/.in/.requirements files and Poetry files named
+  exactly 'poetry.lock'."). Returns Snapshot(source=str(path), packages, python=None,
+  limitations=(f"Parsed as {format_name}; Python version and implementation are not
+  recorded in this snapshot.",)).
+- def _interpreter_path(environment: Path) -> Path: candidate executables are
+  Scripts/python.exe then bin/python on Windows (os.name == "nt"), bin/python then
+  Scripts/python.exe elsewhere; first existing file wins; otherwise EnvDiffError(
+  f"{environment}: could not find a Python interpreter (expected bin/python or
+  Scripts/python.exe)").
+- def _subprocess_environment() -> dict[str, str]: pass through only SYSTEMROOT,
+  WINDIR, TEMP, TMP when present in os.environ.
+- def _inspect_environment(path_text: str, timeout: float) -> Snapshot: the directory
+  must exist ("{environment}: virtual environment directory not found"); run
+  [interpreter, "-I", "-c", _INSPECTION_SCRIPT] with check=False, capture_output=True,
+  text=True, timeout, and the allowlisted env. TimeoutExpired -> EnvDiffError(
+  f"{interpreter}: inspection timed out after {timeout:g} seconds"); OSError ->
+  "{interpreter}: could not start interpreter: {exc}"; non-zero exit ->
+  "{interpreter}: inspection failed with exit code {code}: {stderr or 'no error
+  output'}". The stdout JSON must have string "implementation" and "version" and a
+  list "packages" (JSON/Key/Type/Value errors -> "{interpreter}: inspection returned
+  invalid data: {exc}"). Distribution records must be dicts; records without a
+  non-empty string name are skipped; a non-string version raises "{interpreter}:
+  distribution {name!r} has no valid version". Returns Snapshot(source=f"virtual
+  environment: {environment}", packages, python=PythonInfo(implementation, version),
+  limitations=("Package inventory comes from importlib.metadata; editable or otherwise
+  incomplete distribution metadata may not be represented.",)).
+- def _compare(left: Snapshot, right: Snapshot) -> Comparison: added = names only in
+  right (sorted) as PackageChange(name, None, right_version); removed = names only in
+  left as PackageChange(name, left_version, None); changed = common names with
+  different versions as PackageChange(name, left_version, right_version); all sorted
+  by name.
+- def _python_differs(comparison: Comparison) -> bool | None: None when either side
+  lacks PythonInfo, else left != right.
+- def _json_result(comparison: Comparison) -> dict[str, Any]: stable schema: {
+  "schema_version": 1, "inputs": {"left": source, "right": source}, "python":
+  {"left": {"implementation", "version"} or None, "right": ... or None, "differs":
+  bool | None}, "packages": {"added"/"removed"/"changed": lists of {"name",
+  "left_version", "right_version"}}, "summary": {"added", "removed", "changed",
+  "total_differences"}, "hint": "These differences are candidates to investigate; the
+  comparison does not establish that any difference caused a failure.",
+  "limitations": {"left": [...], "right": [...]}}.
+- def _format_text(comparison: Comparison) -> str: lines "Left:  {left source}" (two
+  spaces) and "Right: {right source}"; when both Pythons are known: "Python: left
+  {impl} {ver}; right {impl} {ver}" and "Python difference: yes|no", else "Python:
+  unavailable for file snapshots"; blank line; three sections "Added on right (n):",
+  "Removed on right (n):", "Version changed (n):" each listing "  (none)" or entries
+  ("  {name} {right_version}" for added, "  {name} {left_version}" for removed,
+  "  {name}: {left_version} -> {right_version}" for changed); then a blank line,
+  "Summary: {total} package difference(s) ({a} added, {r} removed, {c}
+  version-changed).", "Hint: Differences are candidates to investigate, not proof of
+  cause.", blank, "Limitations:", and per-side "  {left|right}: {limitation}" lines.
+- def _build_parser() -> argparse.ArgumentParser and def main(argv: list[str] | None
+  = None) -> int; entry guard raise SystemExit(main()).
 
-"""
+CLI SURFACE
+- prog="envdiff", description "Compare Python environments or supported dependency
+  snapshots. Differences are evidence to investigate, not a diagnosis."; subparsers
+  dest="command", required=True.
+- Subcommand "compare" (help "compare two environments or two supported files",
+  description "Each side must specify exactly one of --left-env/--left-file and
+  --right-env/--right-file. Supported files: pinned requirements syntax in
+  .txt/.in/.requirements files, and Poetry poetry.lock.").
+- Left side (mutually exclusive, required): -l/--left-env metavar="PATH" help "left
+  virtual environment"; -L/--left-file metavar="PATH" help "left dependency snapshot".
+- Right side (mutually exclusive, required): -r/--right-env metavar="PATH" help
+  "right virtual environment"; -R/--right-file metavar="PATH" help "right dependency
+  snapshot".
+- -t/--timeout: type=float, default=10.0, metavar="SECONDS", help "maximum time for
+  each interpreter inspection (default: 10)".
+- -j/--json: store_true, help "print schema-versioned JSON only to stdout".
+
+MAIN FLOW & EXIT CODES
+- A non-positive --timeout prints "envdiff: --timeout must be greater than zero" to
+  stderr and returns INPUT_ERROR (2).
+- Load left/right snapshots (env inspection when the -env flag is set, file parsing
+  otherwise) and compare inside one try; EnvDiffError prints "envdiff: {exc}" to
+  stderr and returns INSPECTION_ERROR (3) when either side was an environment,
+  otherwise INPUT_ERROR (2).
+- Output: with -j print json.dumps(result, indent=2, sort_keys=True); otherwise the
+  text report. Both go to stdout. Return SUCCESS (0).
+
+EDGE CASES & ERROR HANDLING
+- Requirements files may contain blank lines, full-line comments, and whitespace-
+  separated trailing comments; options, URLs, editable installs, markers, and version
+  ranges are rejected with the exact unsupported-syntax message. Extras like
+  "pkg[extra]==1.0" are accepted and ignored.
+- Duplicate package names (after normalization) in any input are hard errors naming
+  the location.
+- Missing/unreadable files, unknown formats, missing venv directories, missing
+  interpreters, inspection timeouts, and malformed inspection output are EnvDiffError
+  with the exact messages above.
+- Distributions without a name in metadata are skipped, not errors.
+- File snapshots have python=None, so python.different JSON and the text report say
+  Python is unavailable.
+
+NON-FUNCTIONAL
+- Read-only: never installs, writes, or modifies anything; child interpreters run
+  with -I (isolated) and a minimal env allowlist. JSON output is schema-versioned
+  (1) and key-sorted for stable diffs. Deterministic: all name lists sorted."""
 
 from __future__ import annotations
 import argparse

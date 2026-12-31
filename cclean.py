@@ -1,14 +1,252 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-cclean — command-line code-quality and cleanup tool for Python source
-trees.
+r"""PROMPT: cclean.py, a code-quality and cleanup CLI
+("cclean", version 1.0.0) that scans Python source trees (and optionally
+zip/tar/gz/bz2/xz archives) for a fixed set of hygiene issues, can fix them
+safely in place, and can act as a CI gate.
 
-Scans files and directories recursively for Python sources, reports
-hygiene problems, optionally rewrites them safely, and can act as a CI
-gate.
+PURPOSE & SCOPE
+- Pure-stdlib single file (argparse, ast, bz2, contextlib, dataclasses,
+  difflib, fnmatch, gzip, io, lzma, os, pathlib.PurePosixPath, re, stat,
+  sys, tokenize, typing; tarfile/zipfile/tempfile/concurrent.futures
+  imported lazily). Shebang
+  '#!/data/data/com.termux/files/usr/bin/env python'; Python 3.11+.
+- Three modes: report (default), fix (rewrite files atomically), check
+  (CI gate).
+- Checks implemented (codes): E501 line too long; W291 trailing
+  whitespace; F401 unused import; F403 wildcard import; E722 bare except;
+  W0703 overly broad exception handler; W2901 redundant import alias;
+  B006 mutable default argument; E711 comparison to None; S110 exception
+  handler that only passes.
+- Exit codes: EXIT_OK=0, EXIT_ISSUES=1 (check mode found issues),
+  EXIT_ERROR=2 (processing errors or bad usage).
 
-"""
+CLI SURFACE (argparse, prog="cclean", RawDescriptionHelpFormatter,
+description "Report, fix and gate on Python code-quality issues.", epilog
+EPILOG)
+- Positional paths (nargs="*", default ["."], help "files or directories
+  to process (default: '.')").
+- -m/--mode (choices report|fix|check, default "report", help "operating
+  mode (default: report)"); -j/--jobs (int, default 0, metavar N, help
+  "worker threads (0 = auto)"); -M/--max-line-length (int, default 120,
+  metavar N, help "maximum allowed line length (default: 120)"); -a/
+  --max-file-size (int, default 2 MiB, metavar BYTES, help "skip files
+  larger than this (default: 2 MiB)"); -e/--exclude (repeatable, metavar
+  PATTERN, help "extra exclude glob (repeatable)"); -n/
+  --no-default-excludes ("do not skip .git, __pycache__, venvs, etc.");
+  -A/--archives ("also inspect zip/tar/gz/bz2/xz archives found in
+  trees"); -d/--diff ("fix mode: print a unified diff instead of writing
+  files"); -s/--select (repeatable CODE, "only run these check codes");
+  -i/--ignore (repeatable CODE, "skip these check codes"); -v/--verbose
+  ("extra detail, including skipped files"); -q/--quiet ("only print the
+  summary (and errors)"); -N/--no-color ("disable ANSI colour output");
+  -V/--version printing "<prog> 1.0.0".
+- main(argv) validates via parser.error: --jobs must be >= 0,
+  --max-line-length must be >= 1, --max-file-size must be >= 1.
+- EPILOG constant (raw string shown in --help) contains: an "examples:"
+  section with the seven lines
+    %(prog)s .                                  report issues in the current tree
+    %(prog)s -m fix --diff src/ pkg/mod.py      show the fixes that would be applied
+    %(prog)s -m fix src/                        rewrite files in place (atomic)
+    %(prog)s -m check --max-line-length 88 .    CI gate; exits 1 when issues exist
+    %(prog)s -m report --archives dist.zip      inspect Python files inside an archive
+    %(prog)s -m report --exclude '*/migrations/*' --exclude 'gen_*' .
+    %(prog)s -m report --select F401 --select E722 src/
+  a "checks:" section pairing each code with its short description
+  (E501 line too long, W291 trailing whitespace, F401 unused import, F403
+  wildcard import, E722 bare except, W0703 overly broad exception handler,
+  W2901 redundant import alias, B006 mutable default argument, E711
+  comparison to None, S110 exception handler that only passes), and an
+  "exit codes:" section (0 success, 1 check mode found issues, 2 one or
+  more files could not be processed, or bad usage).
+
+PUBLIC INTERFACE
+- Constants: __version__ = "1.0.0"; PROG = "cclean"; DEFAULT_EXCLUDES
+  tuple of 30 fnmatch patterns: .git, .hg, .svn, .bzr, __pycache__,
+  *.pyc, *.pyo, *.pyd, .mypy_cache, .pytest_cache, .ruff_cache, .cache,
+  .hypothesis, .tox, .nox, .eggs, *.egg-info, .venv, venv, env, .env,
+  virtualenv, node_modules, build, dist, site-packages, .idea, .vscode,
+  .direnv, .pixi; TAR_EXTS = (".tar", ".tar.gz", ".tgz", ".tar.bz2",
+  ".tbz2", ".tar.xz", ".txz"); ZIP_EXTS = (".zip",); SINGLE_EXTS =
+  (".gz", ".bz2", ".xz"); ARCHIVE_EXTS = their concatenation; IDENT_RE =
+  re.compile(r"[A-Za-z_][A-Za-z0-9_]*"); TRY_NODES = (ast.Try,) plus
+  (ast.TryStar,) when the interpreter has it; EXIT_OK=0, EXIT_ISSUES=1,
+  EXIT_ERROR=2.
+- SkipError(Exception): a file cannot or should not be analysed.
+- @dataclass Issue(code: str, lineno: int, message: str, fixable: bool =
+  False).
+- @dataclass Edit(start: int, end: int, new_lines: list[str], code: str =
+  ""): replaces 1-based inclusive line range [start, end].
+- @dataclass FileReport(path: str, status: str = "ok" with values ok |
+  changed | skipped | error, issues: list[Issue] = [], changed: bool =
+  False, diff: str = "", note: str = "").
+- @dataclass Target(kind: str ('file' | 'archive'), path: str, display:
+  str).
+- @dataclass Config(mode="report", jobs=0, max_line_length=100,
+  max_file_size=2*1024*1024, excludes=[], archives=False, show_diff=
+  False, color=True, verbose=False, quiet=False, select=frozenset(),
+  ignore=frozenset()); method enabled(code) -> bool: False when a select
+  set exists and code is not in it; otherwise code not in ignore. Note
+  the CLI overrides max_line_length with its default 120.
+- decode_source(raw: bytes) -> (normalised_text, encoding, newline):
+  NUL byte in the first 8192 bytes -> SkipError("binary file");
+  encoding via tokenize.detect_encoding (fallback "utf-8" on SyntaxError/
+  LookupError); undecodable -> SkipError("cannot decode (<exc>)");
+  newline is "\r\n" / "\r" / "\n" by first match, text is normalised to
+  "\n" line endings.
+- encode_source(text, encoding, newline) -> bytes: re-inserts the newline
+  style when it is not "\n", then encodes.
+- write_source_file(path, text, encoding, newline): atomic write that
+  resolves symlinks via os.path.realpath, writes encoded bytes to a
+  tempfile.mkstemp(dir=real dir, prefix=".cclean-", suffix=".tmp") file
+  with flush + os.fsync, chmods the temp file to the original's
+  stat.S_IMODE, then os.replace; unlinks the temp file on any failure.
+- analyze_source(text, display, cfg) -> (issues, edits): see algorithm
+  section.
+- apply_edits(text, edits) -> str: applies non-overlapping edits sorted by
+  (start, end), skipping any edit whose start precedes the cursor; joins
+  lines with "\n".
+- make_diff(old, new, display) -> str: difflib.unified_diff with
+  keepends, fromfile "a/<display>", tofile "b/<display>", n=3.
+- process_path / process_archive / process_target: per-file and per-
+  archive pipelines returning FileReport(s); discover(paths, cfg) ->
+  (targets, errors).
+- emit(reports, cfg) and emit_summary(reports, cfg): terminal output.
+- build_parser() -> ArgumentParser; main(argv: Optional[Sequence[str]] =
+  None) -> int; __main__ guard wraps SystemExit(main()) and turns
+  KeyboardInterrupt into "interrupted" on stderr with exit 130.
+
+ANALYSIS ALGORITHM (analyze_source)
+- Line checks over text.split("\n"): E501 when len(line) >
+  cfg.max_line_length, message "line too long (<n> > <max>)"; W291 when
+  the line has trailing whitespace: if the line number is part of a
+  multi-line string literal (found by tokenizing; tokenizer errors are
+  ignored) the issue is NOT fixable, message "trailing whitespace inside
+  a string literal (not auto-fixed)"; otherwise a fixable issue plus an
+  Edit replacing the line with its rstripped form.
+- ast.parse; SyntaxError -> SkipError("syntax error at line <n>: <msg>");
+  ValueError/MemoryError -> SkipError("cannot parse: <exc>").
+- Used names: all ast.Name with Load context, plus identifiers
+  (IDENT_RE) found inside string annotation constants (attributes
+  "annotation"/"returns"). Exported names: string constants inside any
+  assignment whose target includes __all__.
+- Imports are collected by a recursive walker that tracks protection:
+  inside a Try whose handler catches ImportError-like errors (bare
+  except, or a name among ImportError, ModuleNotFoundError, Exception,
+  BaseException) the try body's imports are protected; handlers and
+  orelse/finalbody inherit the surrounding protection. RecursionError ->
+  SkipError("source is too deeply nested").
+- Per import statement: skip from __future__ imports; any star alias
+  reports F403 ("wildcard import 'from ... import *'") and stops;
+  protected statements are skipped; a statement whose lines contain
+  "noqa" (case-insensitive) is skipped; otherwise per alias: bound name =
+  asname, or the name for from-imports, or the first dotted component
+  for plain imports; bound names in used/exported are kept, others are
+  unused (F401, message "'<name>' imported but unused" plus " at line
+  <n>" when the statement spans multiple lines, fixable); aliases whose
+  asname equals the name or its first component are redundant (W2901,
+  message "redundant import alias '<name> as <asname>'", fixable).
+- Import edits (_plan_import_edit): never touch statements sharing their
+  last line with other code (trailing text that is not a comment); with
+  nothing kept, delete the whole statement lines; multi-line statements
+  with survivors are report-only; single-line statements are rebuilt as
+  original indentation + "import " or "from <dots><module> import " +
+  comma-joined formatted aliases (redundant aliases printed without "as")
+  + trailing comment text, emitted only when the line actually changes.
+- Other AST checks: bare except -> E722 (fixable) plus an edit rewriting
+  the line's regex ^(\s*)except\s*: to "\1except Exception:" (the edit is
+  planned even when the E722 issue itself is disabled by select/ignore),
+  and S110 when the handler body is exactly [Pass] ("exception handler
+  does nothing but 'pass'"); handlers typed Exception or BaseException ->
+  W0703 "overly broad exception handler ('<name>')" (not for bare
+  except); comparisons using == or != against the None constant -> E711
+  "comparison to None with '<op>' (use 'is' / 'is not')"; function/
+  async-function defaults (positional plus keyword defaults) that are
+  list/dict/set literals or comprehensions, or calls to list/dict/set ->
+  B006 with message "mutable default argument in '<function>()'",
+  reported at the default's own line.
+- Issues are sorted by (lineno, code) before returning.
+
+FILE & ARCHIVE PROCESSING
+- process_path: realpath; stat failure or read failure -> error report
+  "unreadable: <strerror>"; non-regular files -> skipped "not a regular
+  file"; files over max_file_size -> skipped "file too large (<size> >
+  <max> bytes)" (the read is capped at max_file_size + 1 bytes, overflow
+  -> skipped "file too large").
+- _analyze_bytes(raw, display, cfg, write_path): decode/analyse errors
+  become skipped/error reports; in fix mode with edits the new text is
+  produced by apply_edits; when write_path is None (archive member) or
+  show_diff is set the unified diff is attached (verbose adds the note
+  "archive member: changes shown as a diff only"), otherwise the file is
+  rewritten via write_source_file (OSError -> error "write failed:
+  <strerror>").
+- process_archive: kind by lowercase extension (zip via zipfile, tar via
+  tarfile.open "r:*", single compressed file via gzip/bz2/lzma); members
+  are limited to *.py; member paths must be _safe_member_name (non-empty,
+  not absolute, no drive-letter prefix, no ".." component after
+  normalising backslashes) else skipped "unsafe member path"; member size
+  and decompressed size (streamed in 65536-byte chunks, cap
+  max_file_size, exceeding -> SkipError "decompressed data too large")
+  enforced; archive members are never rewritten (diff only); display
+  names are "<archive>!<member>"; archive-level failures become a single
+  error report "archive error: <exc>" (OSError, EOFError, ValueError,
+  BadZipFile, TarError, LZMAError) or skipped report for SkipError.
+- discover(paths, cfg): missing paths -> error "no such file or
+  directory"; directories walked with os.walk(followlinks=False),
+  pruning excluded dirnames and skipping excluded filenames (fnmatch
+  case-sensitive), sorted entries; .py files become file targets,
+  archives (only when cfg.archives) become archive targets; explicit file
+  arguments are archives by extension, else file targets; dedupe by
+  realpath; special files -> error "not a regular file or directory".
+
+OUTPUT
+- Colour helper _c wraps text in "\x1b[<code>m ... \x1b[0m" when enabled;
+  colour is on only when stdout is a tty, --no-color is absent, NO_COLOR
+  is unset and TERM is not "dumb".
+- emit: skipped reports shown only with --verbose (and not --quiet) as
+  "skipped <path>: <note>" (yellow 33); errors always to stderr as
+  "error <path>: <note>" (red 31); issues as a cyan path header then one
+  line per issue "  <lineno right-aligned width 5>  <code width 6>
+  <message>" with a green " [fixable]" tag; diffs printed with per-line
+  colours (+++/--- bold, + green, - red, @@ cyan); changed files without
+  a diff print "fixed <path>" or, in fix mode with --diff, "would fix
+  <path>" (green).
+- emit_summary: blank line then "summary:" (bold) + counts joined with
+  ", ": "<n> file(s) scanned" (ok|changed), "<n> issue(s) found", "<n>
+  file(s) changed" (inserting "would be " when show_diff), "<n> file(s)
+  skipped", plus "<n> file(s) failed" when any errored.
+
+CONCURRENCY & MAIN FLOW
+- main: build Config (excludes = DEFAULT_EXCLUDES + user patterns unless
+  --no-default-excludes); run discovery, printing discovery errors to
+  stderr; no targets -> "no Python files found" on stderr and exit 0
+  (exit 2 when there were discovery errors); otherwise process targets on
+  a ThreadPoolExecutor with workers = jobs or min(32, (os.cpu_count() or
+  1) * 4), clamped to [1, len(targets)]; futures consumed in submission
+  order, each mapping to its target slot, unexpected exceptions becoming
+  error reports "internal error: <exc!r>"; reports flattened, sorted by
+  path, emitted with emit + emit_summary; exit 2 when any error occurred
+  (analysis or discovery), else 1 when mode is check and any issues were
+  found, else 0.
+
+EDGE CASES & ERROR HANDLING
+- Binary files (NUL byte), undecodable files, syntax errors and deeply
+  nested sources are skipped/error reported, never crash the run.
+- Overlapping edits are silently dropped; multi-line imports and imports
+  sharing a line with code are report-only.
+- __future__ imports, wildcard imports (F403 only) and imports inside
+  try/except ImportError are never rewritten.
+- Trailing-whitespace fixes never touch multi-line string literals.
+- Symlinked files are followed for writing (realpath), symlinked
+  directories are not walked.
+
+NON-FUNCTIONAL
+- Atomic in-place rewrites preserving file mode and original encoding and
+  newline style; archives are read-only (diff only).
+- Deterministic output: sorted directory traversal, reports sorted by
+  path, issues sorted by (lineno, code).
+- Memory bounded by max_file_size per file and streamed decompression.
+- No third-party dependencies."""
 
 from __future__ import annotations
 import argparse

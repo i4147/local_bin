@@ -1,22 +1,273 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-A file-first prompt runner and evaluator for Python 3.11+.
+r"""PROMPT: prompt-vault.py, a file-first prompt runner
+and evaluator CLI ("prompt-vault") for Python 3.11+ that stores prompts as
+directories of markdown with YAML metadata, renders a tiny template syntax,
+runs them against ollama/OpenAI-compatible/Anthropic chat APIs, evaluates
+test cases with assertion checks, and versions prompts via Git tags.
 
-Prompt directory layout: prompts/<name>/prompt.md
-prompts/<name>/meta.yaml # optional prompts/<name>/cases/<case>.md
-prompts/<name>/cases/<case>.expected.md # optional
-prompts/<name>/cases/<case>.yaml # optional assertions
+PURPOSE & SCOPE
+- Prompt layout on disk: <root>/<name>/prompt.md (required);
+  <root>/<name>/meta.yaml (optional metadata); <root>/<name>/cases/<case>.md
+  (test input); <root>/<name>/cases/<case>.expected.md (optional exact
+  output); <root>/<name>/cases/<case>.yaml (optional assertions list).
+- prompt.md may start with YAML front matter delimited by --- lines.
+- Template syntax is deliberately minimal: {{name}}, {{name:-default}},
+  {{> include.md}}. No conditionals.
+- Default prompt root ./prompts, default cache .prompt-vault/cache.json.
+- Shebang '#!/data/data/com.termux/files/usr/bin/env python' (Termux).
 
-YAML front matter in prompt.md is optional: --- model:
-ollama:llama3.1:8b-instruct-q4_K_M temperature: 0 max_tokens: 512
-system: You are a helpful assistant. ---
+CLI SURFACE (argparse, prog="prompt-vault", description "Versioned, runnable
+prompts", subparsers dest="command" required=True)
+- Global: -p/--prompts (type=Path, default Path("prompts"), help "prompt
+  root (default: ./prompts)"); -c/--cache (type=Path, default
+  Path(".prompt-vault/cache.json")).
+- list: no flags. run: NAME; -i/--input (required, "input file (or path
+  relative to prompt directory)"); -s/--set (repeatable, metavar
+  NAME=VALUE); -m/--model; -t/--temperature (float); -n/--no-cache;
+  -j/--json. eval: NAME; -M/--models ("comma-separated model specs");
+  -s/--set (repeatable); -T/--temperature (float, default 0.0, help
+  "defaults to deterministic temperature 0"); -C/--concurrency (int,
+  default 2); -N/--no-cache; -b/--baseline ("previous JSON report for
+  snapshot comparison"); -r/--report ("write a report file"); -f/--format
+  (choices json|junit, default json). diff: NAME; -F/--from (dest
+  from_version, required); -o/--to (dest to_version, default "working",
+  help "Git version/tag or working"). promote: NAME; -O/--to (required).
+- main() -> int: parse; if getattr(args, "concurrency", 1) < 1 ->
+  parser.error("--concurrency must be at least 1"); dispatch args.func;
+  VaultError -> "prompt-vault: <msg>" on stderr, exit 2;
+  KeyboardInterrupt -> "prompt-vault: interrupted" on stderr, exit 130.
+  Exit codes otherwise: run 0/1 by assertion pass, eval 0/1, list/diff/
+  promote 0. __main__ guard: raise SystemExit(main()).
 
-Supported template syntax: {{name}}, {{name:-default}}, {{>
-include.md}}.
-There is deliberately no conditional template syntax.
+FUNCTIONAL REQUIREMENTS
+- list: print "No prompts found under <root>" when empty; else one line per
+  prompt: f"{name:24} version={version:14} model={models}" where models is
+  meta "model" or the string "ollama (default)".
+- run: load prompt; input path resolved against prompt directory when not
+  absolute and not existing; -s values parsed as JSON when possible
+  (parse_value); model = -m or meta "model" or "ollama:llama3.1:8b";
+  temperature = -t or float(meta "temperature" or 0). With -j print the
+  full result row as JSON (indent 2); otherwise print the output text then
+  a footer line "[<latency>s; <in> in / <out> out; cached]" ("; cached"
+  only when cached, latency formatted .2f). Exit 0 when all checks pass,
+  else 1. Invalid -s item (no "=" or key not matching
+  [A-Za-z_][A-Za-z0-9_]*) -> VaultError "Expected -s name=value, got
+  <item!r>".
+- eval: models = comma-split -M or [meta "model" or "ollama:llama3.1:8b"];
+  run every (case, model) pair on a ThreadPoolExecutor(max_workers=
+  concurrency); sort rows by (case, model); optional baseline JSON is
+  attached for drift detection; print human summary (or -j prints nothing
+  different: print_results is always called with json_output=False); -r
+  writes a report in json or junit format; exit 1 when any row failed.
+- diff: resolve old prompt text via "git show <name>/<from>:<relative
+  prompt.md path>"; new side is the working-tree prompt.md when
+  to_version == "working", else git ref <name>/<to>. Print "Variables
+  added: ..." / "Variables removed: ..." (comma-joined sorted template
+  variable names found in bodies, "(none)" when empty), a unified diff of
+  both bodies rendered with no values (unresolved {{var}} shown as <var>)
+  with fromfile/tofile set to the refs and lineterm="" ("(no rendered
+  prompt changes)" when empty), and "Front-matter keys changed: <sorted
+  keys whose values differ>".
+- promote: -O value must fullmatch v[0-9A-Za-z._-]+ else VaultError
+  "--to must look like v4 or v4.1"; tag "<name>/<to>" must not already
+  exist (git tag --list) else VaultError "Git tag already exists: <tag>";
+  rewrite meta.yaml "version:" line (regex (?m)^version\s*:.*$ replaced by
+  "version: <to>") or append it; append to CHANGELOG.md (created with
+  header "# Changelog" when missing) a section "\n\n## <to>\n\nPromoted
+  prompt version.\n" (prior content rstripped); run "git tag -a <tag> -m
+  'Prompt <name> <to>'"; print "Created tag <tag>. meta.yaml and
+  CHANGELOG.md are modified but not committed.".
 
-"""
+PUBLIC INTERFACE
+- VaultError(Exception): user-facing error type.
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: drop-in for Path.glob()/rglob() with identical pattern
+  semantics (*, ?, [...], whole-component **, dotfiles matched, ** does
+  not descend into symlinked directories) but implemented with os.scandir
+  so entries are classified without extra stat() calls; absolute patterns
+  raise NotImplementedError("Non-relative patterns are unsupported");
+  empty non-recursive pattern raises ValueError; "**" allowed only as a
+  whole component; non-directory root yields nothing.
+- require_yaml() -> None: VaultError "YAML support requires PyYAML:
+  python -m pip install pyyaml" when PyYAML is missing (imported
+  optionally at module load; module attribute yaml may be None).
+- load_yaml(text: str, where: str) -> dict[str, Any]: yaml.safe_load or
+  {}; parse failure -> VaultError "Invalid YAML in <where>: <exc>";
+  non-mapping -> VaultError "<where> must contain a YAML mapping".
+- split_front_matter(text: str) -> tuple[dict[str, Any], str]: ({}, text)
+  when text does not start with "---"; otherwise match regex
+  \A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$) with re.DOTALL (unclosed
+  -> VaultError "Unclosed YAML front matter in prompt.md"); return (parsed
+  mapping of group 1 with where "prompt.md", remainder after the match).
+- sha(text: str) -> str: sha256 hexdigest of UTF-8 bytes.
+- parse_value(raw: str) -> Any: json.loads when possible, else the raw
+  string.
+- display_value(value: Any) -> str: str unchanged; None -> "null";
+  dict/list/bool/int/float -> json.dumps(ensure_ascii=False); else str().
+- class Renderer: class regexes TOKEN = re.compile(r"{{\s*(.*?)\s*}}",
+  re.DOTALL), INCLUDE = re.compile(r"^>\s*(.+?)\s*$"), VARIABLE =
+  re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?::-([\s\S]*))?$"); __init__(root:
+  Path) stores root.resolve(); render(text, values) -> str; _render(text,
+  values, stack: tuple[Path, ...]) substitutes each {{...}} token:
+  include form "> path" -> path must be relative (absolute -> VaultError
+  "Include paths must be relative"), resolved under root and must satisfy
+  Path.is_relative_to(root) (else "Include escapes prompt directory:
+  <rel>"), cycle via stack checked ("Include cycle detected: <names joined
+  ' -> '>"), read errors become "Cannot read include <rel>: <exc>", and
+  the included file is rendered recursively with the extended stack;
+  variable form -> known name renders display_value(value), unknown name
+  with default renders the default, unknown without default raises
+  VaultError "Missing template variable: <name>"; anything else raises
+  VaultError "Invalid template expression {{<token>}}".
+- @dataclass Prompt: name: str, directory: Path, system: str, body: str,
+  meta: dict[str, Any]; property version -> str(meta.get("version",
+  "unversioned")); property prompt_hash -> sha(system + "\0" + body).
+- discover_prompts(root: Path) -> list[str]: sorted parent directory names
+  of matches for pattern "*/prompt.md"; [] when root missing.
+- load_prompt(root: Path, name: str) -> Prompt: resolved directory must
+  stay under root (else VaultError "Invalid prompt name"); prompt.md must
+  exist (else "Prompt not found: <name> (looked for <path>)"); front
+  matter split; optional meta.yaml loaded; merged = {**meta, **front}
+  (front matter wins); "system" popped from merged as str default "".
+- read_case(prompt, case_path) -> (input_text, expected | None,
+  assertions list): expected read from <stem>.expected.md when present;
+  assertions from case_path.with_suffix(".yaml") key "assertions" (must be
+  a list, else VaultError "<path>: assertions must be a list"); unreadable
+  case -> "Cannot read case <path>: <exc>".
+- load_cache(path) -> dict: JSON file or {} on missing/corrupt.
+- provider_completion(model_spec, system, user, temperature: float,
+  max_tokens: int, stop: list[str] | None = None, timeout: int = 120) ->
+  {"text": str, "usage": {"input", "output"}, "provider": str, "model":
+  str}: provider is the prefix before ":" (default "ollama" when no
+  colon), lowercased. ollama: POST {OLLAMA_HOST or
+  http://localhost:11434}/api/chat (rstrip "/") with model, messages
+  (system first only when non-empty, then user), stream False, options
+  {temperature, num_predict, stop?}. openai/openai-compatible: requires
+  OPENAI_API_KEY (else VaultError "Set OPENAI_API_KEY to use the
+  OpenAI-compatible provider"); POST {OPENAI_BASE_URL or
+  https://api.openai.com/v1}/chat/completions with model, messages,
+  temperature, max_tokens, stop? and Bearer auth. anthropic: requires
+  ANTHROPIC_API_KEY; POST https://api.anthropic.com/v1/messages with
+  model, max_tokens, temperature, system, messages, stop_sequences? and
+  headers x-api-key + anthropic-version 2023-06-01. Unknown provider ->
+  VaultError "Unknown provider in model <spec!r>". HTTPError ->
+  "<provider> HTTP <code>: <body first 1000 chars>"; URLError/TimeoutError
+  -> "Could not reach <provider>: <exc>". Response text: ollama
+  data.message.content (usage prompt_eval_count/eval_count); openai
+  choices[0].message.content (usage prompt_tokens/completion_tokens);
+  anthropic concatenation of content blocks with type "text" (usage
+  input_tokens/output_tokens).
+- estimate_tokens(text) -> int: max(1, round(len(text.split()) * 1.3)).
+- assertion_results(output: str, expected: str | None, assertions: list)
+  -> list[{"type", "passed", "detail"}]: imports jsonschema.validate at
+  call time (missing jsonschema propagates ImportError); an {"type":
+  "exact", "value": expected} check is prepended when expected is not
+  None. Check types: exact (stripped equality, detail "exact output
+  match"); regex (re.search with re.DOTALL, detail "matches /<pat>/");
+  json (json.loads; when "schema" given validate against it via
+  jsonschema; detail "valid JSON" plus " and schema"); length (min
+  default 0, max default inf, detail "length <n> in [<min>, <max>]");
+  keywords (case-insensitive required/forbidden substring lists, detail
+  "missing=[...]; forbidden_present=[...]"); refusal (default phrases
+  ["as an ai", "i can't help", "i cannot help", "i'm unable to help"],
+  passed == whether a marker was found equals bool "should_refuse"
+  default False, detail "refusal markers=[...]; expected refusal=<b>");
+  language (heuristic word lists for en/es/fr/de over words matching
+  [a-zA-Z<192-255>']+ i.e. ASCII letters plus chr(192)-chr(255) plus
+  apostrophe, case-insensitive; unsupported code -> VaultError "Language
+  heuristic supports en/es/fr/de, not <lang>"; passed when at least one
+  indicator word present); unknown type -> VaultError "Unknown assertion
+  type: <kind!r>". KeyError/ValueError/TypeError/json.JSONDecodeError
+  during a check mark it failed with detail "assertion error: <exc>".
+- case_files(prompt) -> list[Path]: sorted *.md in <dir>/cases excluding
+  names ending ".expected.md"; [] when the folder is absent.
+- run_one(prompt, case_path, model, supplied, temperature, use_cache,
+  cache_path) -> row dict with keys prompt, case (stem), model, version,
+  prompt_hash, output, output_hash, assertions, passed (all checks),
+  latency_seconds (round 4; 0.0 when cached), input_tokens, output_tokens,
+  token_counts_estimated, cost, cached. Semantics: values = {**supplied,
+  "input": input_text}; render system (empty string when absent) and body
+  with Renderer(prompt.directory); params = {temperature, max_tokens:
+  int(meta "max_tokens" default 512), stop: meta "stop" default []};
+  cache_key = sha(json.dumps([system, user, model, params, version],
+  sort_keys=True, ensure_ascii=False)); cache hit returns the stored
+  result; on miss call the provider and, when caching, reload + update the
+  cache file under module lock _cache_lock (threading.Lock), creating
+  parent dirs, writing JSON indent 2 ensure_ascii False; usage values
+  falling back to estimate_tokens; cost = (input_tokens *
+  pricing[model].input_per_1k + output_tokens * pricing[model].
+  output_per_1k) / 1000 when meta "pricing" has an entry for the model
+  containing either rate key (defaults 0), else None.
+- snapshot_key(row) -> "<prompt>/<model>/<case>".
+- attach_drift(rows, baseline | None): baseline is a dict, snapshots read
+  from baseline["snapshots"] or the baseline itself; per row set row
+  ["drift"] = bool(old and old != row["output_hash"]) and, when drifting,
+  row["drift_note"] = "Output hash differs from baseline; possible model
+  drift or non-determinism.".
+- save_report(rows, path, fmt): fmt "json" -> {"results": rows,
+  "snapshots": {snapshot_key: output_hash}} as JSON indent 2
+  ensure_ascii False; fmt "junit" -> xml.etree.ElementTree testsuite
+  name="prompt-vault" tests=<sum of len(assertions) or 1 per row>;
+  per row use row["assertions"] or fallback [{"type": "run", "passed":
+  True, "detail": "completed"}]; each check becomes a testcase with
+  classname=<prompt> name="<model>:<case>:<type>" and, on failure, a
+  failure child (message=detail) whose text is the output truncated to
+  2000 chars; serialized with xml_declaration=True, encoding utf-8.
+- print_results(rows, json_output=False): json mode prints the rows as
+  JSON indent 2; otherwise per row print "PASS"/"FAIL" plus " DRIFT" when
+  drifted, then "<prompt> / <model> / <case> (<latency:.2f>s[ cached])";
+  per assertion "  <mark> <type>: <detail>" where mark is chr(10003) when
+  passed else chr(10007); rows without assertions print "  (no assertions
+  configured)".
+- execute_eval(prompt, models, supplied, temperature, concurrency,
+  cache_path, no_cache) -> rows: no cases -> VaultError "No cases found in
+  <dir>/cases"; submit run_one per (case, model) to a
+  concurrent.futures.ThreadPoolExecutor(max_workers=concurrency); return
+  rows sorted by (case, model).
+- git(*args, cwd) -> str: subprocess.run(["git", *args], check=True,
+  text=True, captured), return stdout stripped; OSError/CalledProcessError
+  -> VaultError "Git command failed: <stderr or str(exc)>".
+- prompt_git_path(prompt) -> prompt.directory relative to cwd as posix +
+  "/prompt.md"; resolve_git_prompt(prompt, ref) -> git("show",
+  "<ref>:<path>").
+- command_list/command_run/command_eval/command_diff/command_promote
+  (args) -> int implement the subcommands; build_parser() ->
+  ArgumentParser; main() -> int.
+
+ARCHITECTURE & ALGORITHMS
+- stdlib only for core: argparse, dataclasses, difflib (unified_diff),
+  fnmatch.translate, hashlib, json, os, pathlib, re, sys, threading,
+  time, typing, urllib.error, urllib.request, xml.etree.ElementTree,
+  concurrent.futures (imported inside execute_eval), subprocess (imported
+  inside git).
+- Optional third-party: PyYAML (yaml.safe_load; all YAML features gated by
+  require_yaml); jsonschema (imported inside assertion_results; required
+  whenever any assertion is evaluated).
+- Cache file shared across concurrent workers: read-modify-write guarded by
+  a module-level threading.Lock; key is a sha256 of the JSON array
+  [system, user, model, params, version] so any prompt/model/parameter
+  change busts it.
+- Determinism: eval defaults temperature 0.0; rows sorted; discovery
+  sorted.
+
+EDGE CASES & ERROR HANDLING
+- All expected failures raise VaultError and surface as "prompt-vault:
+  <msg>" with exit 2; include cycles, escaping includes, absolute include
+  paths, unclosed front matter, invalid -s items, unknown providers and
+  unknown assertion types are all VaultErrors.
+- Missing/absent optional files (meta.yaml, expected, case yaml, cache,
+  CHANGELOG.md) have defined defaults.
+- Corrupt cache JSON is treated as empty.
+- KeyboardInterrupt exits 130 with a message on stderr.
+
+NON-FUNCTIONAL
+- UTF-8 everywhere for reads and writes; JSON output uses
+  ensure_ascii=False.
+- Token estimates are a documented heuristic (words * 1.3), flagged via
+  token_counts_estimated in each row.
+- No conditional template syntax by design; keep it that way.
+- Latency measured with time.perf_counter; network timeout 120 s default."""
 
 from __future__ import annotations
 import argparse

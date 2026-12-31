@@ -1,5 +1,238 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+r"""PROMPT: azic.py, an AST-based consolidator that merges a multi-file
+Python package (directory of .py files, a single .py file, or a previously merged file with
+"# File: <path>" section headers) into one self-contained module, rewriting local imports,
+renaming cross-module collisions, and modernizing six / os.path / logging / executor usage.
+
+PURPOSE & SCOPE
+- Single-file CLI, description "Consolidate a multi-file Python package into one module.".
+- All source analysis and rewriting must go through the ast module (parse, NodeVisitor /
+  NodeTransformer, ast.unparse, ast.dump, ast.fix_missing_locations); no text munging.
+- Runtime deps: loguru (imported lazily as "from loguru import logger" inside the functions that
+  log) and the shared sibling helper module dh, from which MAX_WORKERS (int, pool size) and
+  atomic_write(path, text, encoding=...) are imported at module level.
+- Target Linux and Termux/Android, Python 3.11+; first line is the Termux env-python shebang.
+
+FUNCTIONAL REQUIREMENTS - CLI
+- Arguments: input (nargs="?", Path, default None; package directory or .py file, default =
+  current directory); -f/--merged-file (Path, default None; read from a single merged file with
+  '# File: <path>' section headers); -o/--output (Path, default None; help text: "output file
+  (default: <current folder name>.py in cwd; never overwrites, adds _1, _2, ...)");
+  -l/--log-file (Path, default Path("/data/data/com.termux/files/home/tmp/apps/consolidate.log")).
+- Providing both a positional input and --merged-file is a usage error:
+  parser.error("Provide either a positional INPUT or -f/--merged-file, not both").
+- Output resolution: requested = --output if given else cwd / f"{cwd.name or 'merged'}.py";
+  output = unique_path(requested) (append _1, _2, ... before the suffix until free); when they
+  differ log "{} already exists; using {}".
+- Logging: logger.remove() then logger.add(log_path, format=LOGURU_LOGFORMAT, level="DEBUG",
+  encoding="utf-8") where log_path is the --log-file value (the argparse default, i.e. the fixed
+  Termux path above); there is no stderr sink.
+- Input loading: --merged-file path must exist ("{path} does not exist") and be a file
+  ("{path} is not a file"), then sections are split on MERGED_FILE_HEADER_RE; otherwise the
+  positional input (default Path()) must exist ("{path} does not exist") and is loaded as a
+  directory or single file; when it is a directory, root_name = its resolved name (else "").
+- On success writes the merged module and returns 0; every failure path calls fail(msg) which
+  logs at error level and raises SystemExit(msg) (message printed by the interpreter, exit 1).
+
+FUNCTIONAL REQUIREMENTS - LOADING
+- collect_python_files: a file argument must end in .py (else fail "{root} is not a .py file");
+  directories are scanned for *.py recursively via _scandir_glob, skipping any path containing a
+  "__pycache__" component or a dot-prefixed component relative to the root; empty result fails
+  with "No .py files found under {root}"; result sorted.
+- Directory mode keys each file by its path relative to the scan base (the root for directories,
+  the parent for a single file): make_info strips the .py suffix, drops ".", "..", "/", "\"
+  components; a trailing "__init__" component makes the key the package path and package = key,
+  otherwise package = key[:-1]; label is the posix relative path.
+- Merged-file mode: each "# File: <path>" header starts a section whose body runs to the next
+  header or EOF, with exactly one leading newline (\n or \r\n) stripped; each section is parsed
+  with filename f"{path}:{header}" and keyed by the header path. No headers at all fails with
+  "No '# File: <path>' headers found in {path}; use directory mode for loose .py files.".
+- parse_source: ast.parse inside warnings.catch_warnings(record=True) with simplefilter("always");
+  SyntaxError fails with "Syntax error in {filename}: {exc}"; each recorded warning is logged as
+  "{filename}:{lineno} {message}".
+
+FUNCTIONAL REQUIREMENTS - REWRITE PIPELINE (refactor)
+- Per module, in order: apply LocalImportResolver; fix_empty_bodies; record
+  defined = top_level_names(tree) and external = bound_import_names(tree). Log debug
+  "Module {label} -> {dotted key or <root>}".
+- plan_renames resolves cross-module name collisions (below), then apply_renames runs per module.
+- A fresh ast.Module is built from merge_modules output, then these transformers run in order:
+  SixImportRewriter, SixTransformer, LoggingTransformer, OsPathTransformer(bare_path=...),
+  ExecutorTransformer. bare_path is True when the merged module contains a top-level
+  "from os import path".
+- Any pre-existing top-level "MAX_WORKERS = ..." assignments are removed, then
+  "MAX_WORKERS = <dh.MAX_WORKERS>" is inserted at the head of the body.
+- inject_standard_imports prepends the _STANDARD_HEADER statements: import sys;
+  import multiprocessing as mp; from pathlib import Path; from loguru import logger.
+- strip_docstrings removes the first body statement of Module/FunctionDef/AsyncFunctionDef/
+  ClassDef when it is a plain string expression (empty bodies become [ast.Pass()]);
+  ast.fix_missing_locations is then called.
+- render_module produces the final source; it must be re-parseable - on SyntaxError the source
+  is atomically written to unique_path(output.with_suffix(".check.py")) and the tool fails with
+  "Generated code failed to parse: {exc}. Partial output written to {check_path}".
+- The output file is created exclusively (open mode "x", utf-8); a pre-existing file fails with
+  "Refusing to overwrite existing file {output}" (unique_path makes this near-impossible via the
+  CLI). Success logs "Wrote {output} ({bytes} bytes) in {elapsed:.2f}s" at success level.
+
+FUNCTIONAL REQUIREMENTS - TRANSFORMER SEMANTICS
+- LocalImportResolver(info, index, root_name): locate(parts, relative) finds a module key in the
+  index, also accepting an extra leading root_name component for absolute imports. ImportFrom:
+  resolve relative levels against info.package (level beyond the package logs "relative import
+  beyond top level" and drops the statement); for each alias bind local = asname or name to
+  either info.modules[local] = submodule key (from-import of a submodule) or
+  info.names[local] = (target module key, original name); star imports log "star import from
+  local module dropped"; entirely-unresolved absolute imports are kept verbatim; everything else
+  local is dropped from the tree. Import: aliases naming an indexed module bind
+  info.modules[asname or name] unless dotted-without-asname, which logs "unsupported dotted local
+  import kept" and stays; non-local aliases stay.
+- plan_renames: group all top-level def/class nodes across modules by name; taken = union of all
+  defined and external names; for each repeated name, the first occurrence is the reference and
+  every later occurrence in a different module with a different ast.dump (and not already
+  renamed) is renamed to unique_name(f"{module_prefix(info)}_{name stripped of leading _}"),
+  re-prefixing a single leading "_" when the original had one; logs info
+  "Renamed {label}: {name} -> {new}". module_prefix maps the last key component (or "root")
+  via re.sub(r"\W+", "_", ...).strip("_") falling back to "mod". Identical duplicates are left
+  alone (deduplicated later). unique_name appends _2, _3, ... and registers the result.
+- resolve_name(infos, key, name, final, seen=None): follows (module key, name) through renames
+  and re-exports: renamed names return their final name; names defined in or imported by the
+  target module resolve transitively through info.names with a seen-set cycle guard; unknown
+  returns None.
+- apply_renames: rewrites top-level def/class names to their final names, resolves every bound
+  imported name via resolve_name (unresolvable logs "cannot resolve imported name {alias}
+  ({orig})"), builds a rewrite map, and applies NameRewriter when there is anything to rewrite.
+  NameRewriter rewrites ast.Name ids via the map and rewrites "module_alias.attr" Loads (for
+  aliases in info.modules) into plain Name of the resolved target, logging "cannot resolve
+  {alias}.{attr}" when unresolvable.
+- Six modernization: SixImportRewriter rewrites "from six.moves.X import ..." modules via
+  SIX_MOVES_MAP (six.moves.urllib.request -> urllib.request, ...error -> urllib.error, ...
+  parse -> urllib.parse, ...response -> urllib.response, six.moves.urllib -> urllib,
+  six.moves.http_client -> http.client, six.moves.cPickle -> pickle, six.moves.copyreg ->
+  copyreg, six.moves.queue -> queue, six.moves.range/map/zip/input and bare six.moves ->
+  builtins, which drops the statement entirely); "from six import ..." and "import six" are
+  dropped. SixTransformer rewrites six.PY2 -> False, six.PY3 -> True, six.text_type -> str,
+  six.binary_type -> bytes, six.class_types -> type, six.integer_types -> int,
+  six.string_types -> str, six.iter*(x) -> x.items()/keys()/values(), six.u(x) -> x,
+  six.string_types() -> str.
+- Logging -> loguru (LoggingTransformer): "x = logging.getLogger(...)" assignments are dropped;
+  "logging.<UPPERCASE>" attributes become string constants; "logging.basicConfig(...)" becomes
+  two statements - logger.remove() then logger.add(sys.stderr, format=fmt) where fmt is the
+  call's format= keyword value if present else the LOGURU_LOGFORMAT constant
+  "{time:YYYY-MM-DD HH:mm:ss.SSS} {level} {file.name}:{line} {message}"; "logger.setLevel(x)"
+  becomes logger.add(sys.stderr, level=x).
+- os.path -> pathlib (OsPathTransformer): os.path.join(a, ...) -> Path(a).joinpath(...) (single
+  argument -> Path(a)); 1-arg os.path.exists/isdir/isfile/islink/dirname/basename ->
+  Path(a).exists/is_dir/is_file/is_symlink/parent/name; 1-arg abspath/realpath/expanduser/
+  remove/unlink/stat/mkdir -> Path(a).resolve/resolve/expanduser/unlink/unlink/stat/mkdir();
+  os.makedirs(a) -> Path(a).mkdir(parents=True); os.path.getsize(a) -> Path(a).stat().st_size;
+  os.path.splitext(a)[1] -> Path(a).suffix. When bare_path is set, a bare "path.xxx" name is
+  treated like os.path.
+- Executor -> Pool (ExecutorTransformer): a single-item "with ProcessPoolExecutor(...) as var:"
+  (or ThreadPoolExecutor, by Name or Attribute) becomes "_pool = mp.Pool(MAX_WORKERS)" followed
+  by try/.../finally with the body (its "var.map(...)" calls rewritten to
+  "_pool.imap_unordered(...)") and the finally running _pool.close() then _pool.join().
+
+FUNCTIONAL REQUIREMENTS - MERGE AND RENDER (render_module)
+- merge_modules concatenates module bodies, skipping string-expression statements (docstrings),
+  __future__ imports, six imports, logging imports, and "__all__ = ..." assignments.
+- render_module first deduplicates identical statements (ast.dump equality, first wins).
+  Statements are partitioned into: raw Import/ImportFrom nodes, import blocks (a Try whose body
+  is all imports, or an If with no orelse whose body is all imports and whose test mentions
+  TYPE_CHECKING), main guards ("if __name__ == '__main__':" exactly), classes, functions, and
+  other simple statements. Simple statements referencing any class/function name are "late";
+  remaining simple statements are "early", with constant assignments (Assign/AnnAssign whose
+  targets are all-uppercase Names) sorted by constant name first. Classes and functions are
+  each sorted by name. The whole sequence [early_others, early_consts, classes, funcs, late] is
+  then topologically ordered by order_by_dependencies (DFS emitting each statement after the
+  statements that define the names its signature/decorators/defaults load; cycle-safe).
+- merge_imports rebuilds the raw imports as two groups (stdlib first, then third-party, using
+  STDLIB_MODULES = frozenset(sys.stdlib_module_names)): within a group one ast.Import per
+  module+asname (sorted), and one ast.ImportFrom per module with sorted (name, asname) pairs;
+  any star import collapses that module's aliases to a single "*". Groups render as newline-
+  joined text; import blocks render via ast.unparse.
+- Separators between rendered chunks: nothing before the first; "\n\n\n" when either the
+  previous or current chunk is a def/class/guard; "\n\n" right after the header; otherwise
+  "\n". The file ends with exactly one trailing newline.
+
+PUBLIC INTERFACE
+- ModuleInfo (dataclass): key: ModuleKey; label: str; package: ModuleKey; tree: ast.Module;
+  names: dict[str, tuple[ModuleKey, str]]; modules: dict[str, ModuleKey]; defined: set[str];
+  external: set[str].
+- Transformer classes (ast.NodeTransformer unless noted): LocalImportResolver(info: ModuleInfo,
+  index: dict[ModuleKey, ModuleInfo], root_name: str) with locate(parts: ModuleKey, relative:
+  bool) -> ModuleKey | None; NameRewriter(info, infos, final: Renames, rewrite: dict[str, str]);
+  SixImportRewriter(); SixTransformer(); OsPathTransformer(bare_path: bool = False);
+  ExecutorTransformer(); plus internal _ExecutorMethodRenamer(var: str).
+- LoadNames(ast.NodeVisitor): collects ast.Name ids in Load context, visiting only decorators,
+  default values and annotations of functions/lambdas (function bodies are not scanned).
+- Top-level functions (exact signatures):
+  - _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]
+  - fail(msg: str) -> NoReturn
+  - unique_path(path: Path) -> Path
+  - parse_source(src: str, filename: str) -> ast.Module
+  - make_info(rel: Path, tree: ast.Module) -> ModuleInfo
+  - collect_python_files(root: Path) -> list[Path]
+  - load_directory(root: Path) -> list[ModuleInfo]
+  - load_merged(path: Path) -> list[ModuleInfo]
+  - is_future_import(node: ast.AST) -> bool; is_six_import(node: ast.AST) -> bool;
+    is_logging_import(node: ast.AST) -> bool; is_string_expr(node: ast.AST) -> bool
+  - strip_docstrings(tree: ast.AST) -> None; inject_standard_imports(module: ast.Module) ->
+    ast.Module; fix_empty_bodies(tree: ast.AST) -> None
+  - defined_names(node: ast.stmt) -> list[str]; top_level_names(tree: ast.Module) -> set[str];
+    bound_import_names(tree: ast.Module) -> set[str]
+  - unique_name(base: str, taken: set[str]) -> str; module_prefix(info: ModuleInfo) -> str
+  - plan_renames(modules: list[ModuleInfo]) -> Renames
+  - resolve_name(infos: dict[ModuleKey, ModuleInfo], key: ModuleKey, name: str, final: Renames,
+    seen: set[tuple[ModuleKey, str]] | None = None) -> str | None
+  - apply_renames(info: ModuleInfo, infos: dict[ModuleKey, ModuleInfo], final: Renames) -> None
+  - apply_transformer(transformer: ast.NodeTransformer, module: ast.Module) -> ast.Module
+  - merge_modules(modules: list[ModuleInfo]) -> list[ast.stmt]
+  - dependencies(node: ast.stmt) -> set[str]; constant_name(node: ast.stmt) -> str | None;
+    is_main_guard(node: ast.stmt) -> bool; is_import_block(node: ast.stmt) -> bool;
+    is_stdlib(module: str) -> bool; unique_nodes(body: list[ast.stmt]) -> list[ast.stmt]
+  - merge_imports(nodes: Sequence[ast.stmt]) -> list[list[ast.stmt]]
+  - order_by_dependencies(items: list[ast.stmt]) -> list[ast.stmt]
+  - render_module(body: list[ast.stmt]) -> str
+  - refactor(modules: list[ModuleInfo], output: Path, root_name: str) -> None
+  - build_parser() -> argparse.ArgumentParser; main(argv: Sequence[str] | None = None) -> int
+- Type aliases and constants: ModuleKey = tuple[str, ...]; Renames =
+  dict[tuple[ModuleKey, str], str]; FuncNode = ast.FunctionDef | ast.AsyncFunctionDef; FUNC_NODES;
+  DEFINITION_NODES; _DEF_NODES; _EXECUTOR_NAMES = {"ProcessPoolExecutor", "ThreadPoolExecutor"};
+  _STANDARD_HEADER; SIX_ATTR_MAP; SIX_MOVES_MAP; OSPATH_PROPERTY_MAP; OSPATH_METHOD_MAP;
+  OSPATH_MAKEDIRS = "makedirs"; OSPATH_GETSIZE = "getsize"; LOGURU_LOGFORMAT;
+  MERGED_FILE_HEADER_RE = re.compile(r"^#\s*File:\s*(.+?)\s*$", re.MULTILINE); STDLIB_MODULES =
+  frozenset(getattr(sys, "stdlib_module_names", ())).
+- __main__ guard: raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- All fatal errors go through fail(): loguru error log then SystemExit with the same message.
+- Relative imports above the package root, star imports from local modules, and unresolvable
+  local imports are dropped with warnings rather than aborting.
+- Dotted local "import pkg.mod" without an alias cannot be bound to a single name and is kept as
+  a warning.
+- Empty function/class bodies (possible after docstring stripping or transformations) get a
+  Pass(); dependency cycles in ordering are tolerated (active-set guard).
+- Duplicate statements across modules (identical ast.dump) collapse to the first occurrence;
+  duplicate definitions with the same name but different bodies get module-prefixed renames.
+- Output is never overwritten: unique_path for the target, exclusive "x" open, explicit refusal
+  message if that race is lost.
+- Fail-safety valve: if the rendered module does not reparse, the raw text is preserved next to
+  the output as <stem>.check.py (itself uniquified) before failing.
+- No .py inputs, non-.py file arguments, missing paths, and headerless merged files each produce
+  their own fail() message listed above.
+
+NON-FUNCTIONAL
+- Deterministic: file discovery sorted; imports sorted within stdlib/third-party groups; classes
+  and functions sorted by name; dependency traversal sorts dependency names.
+- Single output write; all logging to the loguru file sink at DEBUG level with
+  LOGURU_LOGFORMAT; progress messages at info, renames at info, per-module detail at debug,
+  final result at success.
+- Performance: whole trees are held in memory (ast objects per module); the pipeline is linear
+  in module count with one full-tree transformer pass per stage.
+- Portability: pure Python (ast) plus loguru and the dh helper; sys.stdlib_module_names used
+  when available (empty frozenset fallback); the --log-file default and shebang are Termux
+  specific."""
+
 from __future__ import annotations
 import argparse
 import ast

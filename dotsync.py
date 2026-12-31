@@ -1,9 +1,185 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Audit and safely apply a plain dotfiles repository.
+r"""PROMPT: dotsync.py - audit and safely apply a dotfiles repo.
 
-"""
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI named dotsync (shebang
+  '#!/data/data/com.termux/files/usr/bin/env python', 'from __future__ import annotations')
+  that audits a plain dotfiles repository against the live home directory and safely
+  applies one selected target at a time. A TOML manifest (.dotsync.toml) in the repo maps
+  repo-relative sources to home targets with modes symlink, copy or template.
+- Stdlib only: argparse, contextlib, difflib, fnmatch.translate, hashlib, json, math, os,
+  pathlib.Path, re, shutil, stat, sys, time, typing (TYPE_CHECKING, Any, Iterable);
+  collections.abc.Iterator under TYPE_CHECKING; lazily imported tomllib and tempfile.
+- DotSyncError(Exception) is the expected user-facing error; main catches DotSyncError and
+  OSError, prints 'dotsync: {exc}' to stderr and returns 2.
+
+CONSTANTS
+- MANIFEST_NAME = '.dotsync.toml'; MAX_FILE_SIZE = 5 * 1024 * 1024; SKIP_DIRS = {'.cache',
+  '.local/share', '.mozilla', '.config/google-chrome', '.config/chromium', 'Library'}.
+- SECRET_NAME_RE: case-insensitive regex for token|secret|key|pass. TEMPLATE_RE: matches
+  '{{', optional spaces, '.', an identifier, optional spaces, '}}'. PRIVATE_KEY_RE:
+  PEM private-key block pattern (BEGIN through END, dot-matches-newline). WORD_RE: splits
+  text into word / non-word-non-space / whitespace runs (re.UNICODE).
+
+MANIFEST & PATHS
+- expand_target(value, home) -> Path: os.path.expandvars(os.path.expanduser(value))
+  (user expansion first), then relative paths resolve under home.
+- load_manifest(repo) -> dict[source, {'target': str, 'mode': str}]: parse the TOML file
+  (missing -> DotSyncError 'Manifest not found: {path}'; read/decode errors -> 'Cannot read
+  manifest {path}: {exc}'); the document must contain a [dotfiles] table ('{path} must
+  contain a [dotfiles] table'); every entry must be a table with a string target and mode
+  one of 'symlink', 'copy', 'template' ('{source!r} needs a string target and mode
+  'symlink', 'copy', or 'template''); sources must be relative without '..' ('Source must
+  stay inside the repo: {source!r}').
+- source_path(repo, source) -> Path: resolve repo/source and require it to stay under the
+  resolved repo ('Source escapes the repository: {source}').
+- render_template(path) -> bytes: read UTF-8 ('Cannot render template {path}: {exc}' on
+  error); substitute '{{ .var }}' placeholders from the values hostname (os.uname()
+  .nodename when available, else $COMPUTERNAME), home (str(Path.home())) and user ($USER
+  or $USERNAME); unknown variables raise DotSyncError('Unsupported template variable
+  {{ .{name} }} in {path}; supported: {sorted names}'); result encoded UTF-8.
+- expected_file_bytes(source, mode) -> bytes: rendered template in template mode, else raw
+  bytes.
+- file_digest(path): SHA-256 streamed in 128 KiB chunks.
+
+STATE CLASSIFICATION (classify(repo, home, source, config) -> dict)
+- Result rows are {'source', 'target' (str), 'state', 'detail'}:
+  - missing repo source -> ('conflict', 'repo source is missing').
+  - target is a symlink: unresolvable -> ('conflict', 'broken symlink'); resolves outside
+    the repo -> ('conflict', 'symlink points outside the repo'); symlink mode pointing at
+    the exact source -> ('linked', 'healthy'); otherwise -> ('conflict', 'symlink does not
+    point to the expected repo source').
+  - target absent -> ('conflict', 'target is missing').
+  - symlink mode with a real target -> ('conflict', 'expected a symlink, found a real file
+    or directory').
+  - copy/template: same_content() decides - identical gives ('templated', 'rendered output
+    matches') or ('copied', 'identical'); differences give ('copied', 'drifted');
+    OSError/UnicodeDecodeError/DotSyncError give ('conflict', str(exc)).
+- same_content(source, target, mode) -> bool: for directories, walk the source tree (via
+  the shared scandir glob, recursive): symlinks must match by readlink text; directories
+  must be real dirs on both sides; files must be real files with equal sizes, then equal
+  content (rendered template for '*.tmpl' files in template mode, else digests); the set of
+  relative paths must be identical on both sides (extra destination files count as
+  difference). For files: target must be a real file under MAX_FILE_SIZE; template mode
+  compares rendered bytes; otherwise size then digest.
+
+UNTRACKED SCAN & SECRETS
+- is_skipped(path, home): True outside home; when the home-relative posix path equals or is
+  under a SKIP_DIRS entry; or when any path component is node_modules, .git or .dotsync.
+- managed_target_paths(home, manifest): the set of expanded targets.
+- find_untracked_candidates(home, managed, limit=10000) -> list[Path]: os.walk with
+  followlinks=False, pruning skipped or symlinked directories; collect non-symlink files
+  under MAX_FILE_SIZE whose name starts '.' or which sit directly under '.config', skipping
+  managed targets; stop at the limit.
+- is_binary(data): True when a NUL byte is present. entropy(text): character-frequency
+  Shannon entropy. redact_line(line): lines containing '-----BEGIN' become '***'; lines
+  matching SECRET_NAME_RE have every match replaced with '***'; otherwise stripped lines of
+  length >= 20 with entropy > 4.0 become '***'; anything else passes through.
+
+DIFFS (unified_diff(source, target, mode, word_diff=False) -> str)
+- Read expected bytes and target bytes; failures return 'Cannot diff {target}: {exc}' plus
+  newline; either side over MAX_FILE_SIZE returns 'Skipped large file: {target}'; binary
+  content returns 'Skipped binary file: {target}'. Otherwise decode UTF-8 with
+  errors='replace', split with keepends and redact both sides.
+- Word mode: emit '--- repo/{source}' and '+++ {target}' headers, then per non-equal
+  SequenceMatcher opcode '- ' old / '+ ' new hunks, and for replacements a '  word: '
+  line marking removed tokens as '[-...-]' and added tokens as '{+...+}' (tokenised by
+  WORD_RE, diffed with a nested SequenceMatcher, joined with ' => ').
+- Default mode: difflib.unified_diff with fromfile 'repo/{source}' and tofile str(target).
+
+SAFE WRITE MACHINERY
+- backup_root(repo) = repo/'.dotsync'/'backups'/{time.strftime('%Y%m%d-%H%M%S')};
+  backup_path places the backup at that stamp plus the home-relative target path (targets
+  outside home use their absolute path components); backup_target returns None when the
+  target does not exist, else copies it (symlinks re-created via os.symlink of the link
+  text; directories via copytree symlinks=True copy2; files via copy2
+  follow_symlinks=False) and returns the destination.
+- preserve_metadata(target, temp): best-effort - when the original is a regular file,
+  chmod the temp to its S_IMODE, copystat, chmod again; OSError swallowed.
+- atomic_write_file(target, data): mkdir parents; mkstemp prefix '.{name}.dotsync-' in the
+  parent; write/flush/fsync; preserve metadata of an existing non-symlink target;
+  os.replace; the temp is unlinked in finally (FileNotFoundError suppressed).
+- copy_tree_to_stage(source, stage, mode): copytree(symlinks=True, copy2); in template
+  mode render every recursive '*.tmpl' to its suffix-stripped path (atomic write) and
+  delete the original.
+- write_symlink(target, source): create '.{name}.dotsync-{pid}' sibling, os.symlink into it
+  (target_is_directory from the source), os.replace onto the target.
+- apply_one(repo, source, config, home) -> Path | None (the backup path): missing source
+  raises 'Repo source is missing: {src}'; back up first (backups are retained even on
+  failure); symlink mode writes the symlink; directories stage into a mkdtemp dir (rmdir'd
+  first so copytree can create it), then the existing target is removed (rmtree for real
+  dirs, unlink otherwise) and the stage os.replace'd in, with the stage cleaned up in
+  finally; files are written atomically from expected_file_bytes.
+
+MANIFEST EDITING
+- toml_quote(value) = json.dumps(value, ensure_ascii=False). add_manifest_entry(repo,
+  source, target): refuse duplicates ('Manifest already manages {source!r}'); append the
+  line '{quoted source} = {{ target = {quoted target}, mode = "copy" }}' either under the
+  existing '[dotfiles]' table header (inserted before the next table header, ensuring a
+  trailing newline) or by appending '\n\n[dotfiles]\n' to the file; written atomically.
+
+COMMANDS (each takes (args, repo, home, manifest) except secrets which omits home)
+- scan: print '{state:18} {target}  ({detail})' for every manifest entry; with
+  --untracked also print '{'untracked-candidate':18} {path}' for untracked candidates.
+- drift: for entries whose detail is 'drifted', print a blank line, '### {target}
+  ({source})' and, when both sides are plain files, the unified diff (word-diff with
+  --word-diff); directory drift prints 'Directory drift detected; use scan for status
+  details.'; no drift prints 'No copied/template drift detected.'
+- apply: requires --only ('apply requires --only PATH; broad apply is intentionally
+  disabled'); exactly one manifest entry must target the expanded path ('No manifest entry
+  targets {path}' / 'More than one manifest entry targets {path}'); apply it and print
+  'Applied {requested}' plus 'Restore backup: {saved or '(target did not previously
+  exist)'}'.
+- adopt: the path (expanded) must exist and not be a symlink ('adopt currently requires an
+  existing regular file or directory') and be a file or directory ('adopt supports regular
+  files and directories only'); back it up, copy it into the repo under 'adopted/'
+  + home-relative path (conflict when the destination exists), append a manifest entry with
+  target '~/' + the relative path in copy mode; print 'Adopted {target} as {source}
+  (copy mode)', 'Backup: {backup or '(none)'}' and 'Remember to commit the new source file
+  and .dotsync.toml.'.
+- secrets: for every managed source (recursive for directories), scan non-symlink files
+  under MAX_FILE_SIZE that are not binary; print '{repo-relative file}:{line}: possible
+  secret (value hidden)' for lines matching SECRET_NAME_RE or containing '-----BEGIN', or
+  '{repo-relative file}:{line}: high-entropy value (hidden)' for stripped lines of length
+  >= 20 with entropy > 4.0; print 'No likely secrets found in managed repo files.' when
+  clean.
+
+CLI SURFACE (build_parser(); prog='dotsync', description 'Audit dotfiles for drift, then
+apply one selected target safely.' - a literal, not the docstring)
+- Global: -r/--repo (dotfiles repo root, defaults to current/ancestor); --home (default
+  str(Path.home())). Subparsers dest='command', required=True:
+  - scan: -u/--untracked (also report likely unmanaged dotfiles).
+  - drift: -w/--word-diff (add word-level change markers).
+  - apply: -o/--only PATH, required (target path to apply).
+  - adopt: positional path (existing path under HOME); -a/--as (dest='mode', choices
+    ('copied',), default 'copied' - currently only copied mode).
+  - secrets: no arguments.
+- discover_repo(value): explicit path resolved; otherwise the first cwd-or-ancestor
+  containing MANIFEST_NAME; failure raises 'Cannot find .dotsync.toml; pass --repo PATH or
+  run inside the repo'.
+- main(argv: list[str] | None = None) -> int: parse, discover repo, resolve home
+  (--home expanded), load the manifest, dispatch to the command; unknown commands hit
+  parser.error('unknown command'); DotSyncError/OSError print 'dotsync: {exc}' to stderr
+  and return 2; otherwise 0. __main__ guard: raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Broad apply is intentionally impossible: exactly one --only target per invocation, with
+  unique-manifest-entry enforcement.
+- Backups always precede modification and are retained even when an apply fails midway.
+- Broken or out-of-repo symlinks, missing sources, extra destination files and oversized
+  or binary files are reported as conflicts/skips, never crashes.
+- Template variables are limited to hostname, home and user; unknown ones abort that file.
+- Drift diffs redact likely secrets (PEM headers, secret-named keys, high-entropy values).
+
+NON-FUNCTIONAL
+- All writes atomic (temp file + fsync + os.replace); metadata (mode/times) preserved for
+  replaced regular files; symlinks recreated rather than followed.
+- Deterministic walks (sorted where noted); 5 MiB caps keep scans and diffs bounded;
+  _scandir_glob(root, pattern, *, recursive=False) is the os.scandir-backed drop-in for
+  Path.glob/rglob (fnmatch.translate per component, dotfiles matched, '**' whole-component
+  only, symlinked directories never descended, absolute patterns raise
+  NotImplementedError, empty non-recursive patterns raise ValueError)."""
 
 from __future__ import annotations
 import argparse

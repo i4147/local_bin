@@ -1,9 +1,138 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Render JSON-like rows as GitHub-Flavoured Markdown tables.
+r"""PROMPT: json-to-markdown.py -- "mdtable", a CLI plus library that
+renders JSON arrays or JSONL streams as GitHub-Flavoured Markdown tables with width-aware
+padding (CJK/emoji), inferred or explicit column alignment, cell escaping/truncation, schema
+reporting, and streaming output spooled through a temp file.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+  Optional dependency: wcwidth (try-import wcswidth; graceful fallback without it). Everything
+  else stdlib.
+- Two layers: a public batch API render() for in-memory rows, and a streaming pipeline
+  (_write_streaming_table) used by the CLI so arbitrarily large inputs never hold rendered
+  rows in memory (raw values spool to a TemporaryFile, then replay).
+- Must include the shared repo helper _scandir_glob(root: Path, pattern: str, *, recursive:
+  bool = False) -> Iterator[Path]: drop-in for Path.glob()/rglob() (same semantics for *, ?,
+  [...], whole-component **, dotfiles matched, ** never descends symlinked dirs) implemented
+  with os.scandir(); raises NotImplementedError for leading "/", ValueError for embedded "**"
+  components and for an empty non-recursive pattern.
+
+PUBLIC INTERFACE (exact signatures)
+- _width(text: str) -> int: wcwidth.wcswidth when importable (accepting only results >= 0);
+  fallback counts each char as 0 when unicodedata.combining, 2 when east_asian_width in
+  {W, F}, else 1.
+- _stringify(value: Any) -> str: None -> ""; datetime/date/time -> isoformat(); dict/list/
+  tuple -> json.dumps(..., ensure_ascii=False, separators=(",", ":")); anything else str().
+- _escape_cell(text: str) -> str: normalize CRLF/CR to LF; escape backslash ("\\\\"), pipes
+  to "\|"; newlines to "<br>".
+- _tokens(text: str) -> Iterable[str]: truncation-safe token generator -- "<br>" as one
+  token; a backslash plus its following char as one token; a base char kept together with
+  trailing combining marks and variation selectors (U+FE00-U+FE0F, U+E0100-U+E01EF); ZWJ
+  (U+200D) joins the next char; two regional indicators (U+1F1E6-U+1F1FF) stay paired.
+- _truncate(text: str, max_width: int | None, marker: str) -> str: no-op when max_width is
+  None or the text fits; "" when max_width <= 0; when the marker alone is wider than
+  max_width, return the marker's own prefix that fits; otherwise fill up to
+  max_width - width(marker) with whole tokens and append the marker.
+- _cell(value: Any, *, escape: bool, max_width: int | None, marker: str) -> str: stringify,
+  optionally escape, then truncate.
+- _is_number(value: Any) -> bool: False for bool/None; True for finite int/float/Decimal;
+  strings count when Decimal(strip()) parses and the string is nonempty.
+- _is_date(value: Any) -> bool: date/datetime instances; nonempty strings parseable by
+  datetime.fromisoformat or date.fromisoformat.
+- _infer_alignment(values: Iterable[Any]) -> str: over non-None non-"" values: "right" when
+  all numeric, "center" when all date-like, else "left" (also "left" when empty).
+- _normalize_alignment(value: str) -> str: aliases l/r/c expand; must land in
+  {left, right, center} else ValueError f"invalid alignment {value!r}; use left, right, or
+  center".
+- _row_values(row: Any, columns: Sequence[Any]) -> list[Any]: Mapping -> row.get(column) per
+  column; non-string Sequence -> positional values with None padding; otherwise TypeError
+  "each row must be a mapping or a non-string sequence".
+- _pad(text: str, width: int, alignment: str) -> str, _table_line(cells, widths,
+  alignments) -> str ("| " + " | ".join(padded) + " |"), _separator(widths, alignments) ->
+  str: dashes "-" * max(3, width) with left ":" + dashes[1:], right dashes[:-1] + ":",
+  center ":" + dashes[1:-1] + ":", joined the same way.
+- render(rows: Iterable[Mapping[str, Any] | Sequence[Any]], columns: Sequence[Any] | None =
+  None, *, align: Mapping[Any, str] | None = None, escape: bool = True, max_width: int |
+  None = None, truncate_marker: str = chr(8230)) -> str: batch renderer. max_width < 0 ->
+  ValueError("max_width must be non-negative or None"). Empty rows with no columns -> "";
+  columns default to the first row's mapping keys or positional ["0", "1", ...] for sequence
+  rows; empty columns -> "". Per-column alignment = normalized explicit align[column] else
+  _infer_alignment over the column's values. Headers and cells go through _cell with the same
+  escape/max_width/marker. Column width = max(3, header width, every cell width). Output:
+  header line always left-padded, separator line with alignments, then one line per row,
+  joined with "\n".
+- _parse_alignments(items: list[str]) -> dict[str, str]: each item must be
+  "COLUMN=ALIGNMENT" (split on the first "="), else ValueError f"alignment must be
+  COLUMN=ALIGNMENT, got {item!r}"; values normalized.
+- _jsonl_rows(stream: TextIO) -> Iterable[dict[str, Any]]: skip blank lines; ValueError
+  f"invalid JSON on line {n}: {error}" on JSONDecodeError; f"JSONL line {n} must contain an
+  object" for non-dicts.
+- _json_rows(stream: TextIO) -> Iterable[dict[str, Any]]: json.load; ValueError "JSON input
+  must be an array of objects" for non-lists; f"JSON array item {index} must be an object"
+  for non-dict items.
+- _schema_type(value: Any) -> str: null / boolean / number (int, float) / object / array /
+  string.
+- _write_streaming_table(rows, output: TextIO, *, requested_columns: list[str] | None,
+  align: Mapping[str, str], escape: bool, max_width: int | None, truncate_marker: str,
+  sample: int | None, show_schema: bool) -> None: stream rows into a
+  tempfile.TemporaryFile("w+t", encoding="utf-8", newline="\n") spool, recording per-key
+  schema types for EVERY row; columns come from requested_columns or the first row's keys
+  (headers measured with max(3, width)); when sample is set, only the first N rows are spooled
+  and used for width/alignment inference (later rows still feed the schema and row count);
+  each spooled line is json.dumps of the row's values for the chosen columns. After
+  consumption: no columns at all -> optionally print "Schema: (no rows)" to stderr and
+  return; else recompute widths including headers, alignments = align.get(column) else
+  inferred from spooled values, print header line (left), separator, and replayed spooled
+  rows to output; when show_schema, print "Schema ({row_count} row(s)):" to stderr plus one
+  "  {key}: {sorted types ', '-joined}" line per key.
+- _collect_inputs(paths: Sequence[str]) -> list[str]: "-" passes through; directories expand
+  to the sorted union of recursive _scandir_glob matches for "*.json", "*.jsonl", "*.ndjson";
+  plain files pass through; missing paths print "mdtable: path not found: {path}" to stderr;
+  dedupe by resolved path.
+- main(argv: list[str] | None = None) -> int; __main__ guard: raise SystemExit(main()).
+
+CLI SURFACE (argparse; prog "mdtable"; description "Render a JSON array or JSONL stream as a
+Markdown table.")
+- paths: nargs "*", default [], help "JSON/JSONL files or directories (default: current
+  directory, recursive); '-' reads stdin".
+- --input / -i: default argparse.SUPPRESS, help "input path, or - for stdin" (used only when
+  no positional paths were given).
+- -f / --format: choices ("json", "jsonl"), "input format (default: infer from filename)".
+- -c / --columns: "comma-separated column names; default: keys from the first row".
+- -a / --align: append, default [], metavar COLUMN=ALIGNMENT, "override alignment (left,
+  right, or center); may be repeated".
+- -m / --max-width: int, "truncate cells to this display width"; -t / --truncate-marker:
+  default chr(8230), "marker appended to truncated cells"; -s / --sample: int, "include only
+  the first N rows in the table"; -S / --schema: store_true, "print observed field types to
+  stderr"; -n / --no-escape: store_true, "do not escape pipes or line breaks".
+- Validation: parser.error for "--max-width must be non-negative" and "--sample must be
+  non-negative". Bad --align values: "mdtable: {error}" on stderr, exit 2.
+- Input selection: positional paths if given, else --input when present, else ["."]; expand
+  via _collect_inputs; empty -> "mdtable: no JSON input files found" on stderr, exit 2.
+- Per source: format = -f when given, else "jsonl" when the path (not "-") ends with .jsonl
+  or .ndjson (case-insensitive), else "json"; "-" reads sys.stdin (never closed), files open
+  with encoding="utf-8", newline=""; feed _jsonl_rows/_json_rows into _write_streaming_table
+  writing to stdout with the parsed columns (comma-split), align map, escape = not
+  --no-escape, max width, marker, sample, schema flag. Any OSError/ValueError/
+  JSONDecodeError prints "mdtable: {error}" to stderr and marks failure.
+- Exit codes: 2 when any source failed (or usage errors above), else 0.
+
+EDGE CASES & ERROR HANDLING
+- Empty input, empty column list, or a stream with no rows renders nothing (empty string /
+  no table) rather than erroring.
+- Mixed rows: missing mapping keys become empty cells; short sequences pad with None.
+- Alignment errors and malformed COLUMN=ALIGNMENT items exit 2 with the exact messages.
+- Truncation never splits an escape sequence, "<br>", ZWJ emoji, or a flag pair.
+- Non-dict JSONL lines and non-array JSON are hard errors attributed to their line/index.
+
+NON-FUNCTIONAL
+- Streaming: constant memory for rendered output (spooled raw values only); --sample bounds
+  the spool.
+- Deterministic: sorted directory expansion, stable column order (first row / -c order).
+- wcwidth optional: identical behavior modulo wider fallback width computation.
+- GFM-safe output: pipes escaped, embedded newlines as <br>, separator dashes at least 3
+  wide with alignment colons."""
 
 from __future__ import annotations
 import argparse

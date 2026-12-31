@@ -1,141 +1,351 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-env-stamp: reproducible environment fingerprints -- capture, diff,
-bisect.
+r"""PROMPT: env_stamp.py: capture, diff and bisect environment fingerprints.
 
-"It works on my machine" usually starts with "here is my pip
-freeze" -- 200 lines that nobody diffs.
-The interesting facts (Python build, glibc, locale, which env vars
-*differ*) are invisible, and when you do diff you get 60 changes and
-no idea which one matters.
+PURPOSE & SCOPE
+- Standalone CLI + library (shebang "#!/data/data/com.termux/files/usr/
+  bin/env python", "from __future__ import annotations") named
+  "env-stamp": it turns an environment into a small, redacted,
+  hash-stamped JSON fingerprint, ranks the differences between two
+  fingerprints, and bisects them -- rebuilding candidate environments in
+  throwaway venvs and delta-debugging for the smallest change set that
+  flips a test from pass to fail.
+- Import guard: "if sys.version_info < (3, 12): raise SystemExit(
+  'env-stamp requires Python 3.12 or newer')".
+- Depends on the sibling module dh for atomic_write(path, text,
+  encoding="utf-8") -- an atomic text write (temp file in the target
+  directory, then os.replace); provide an equivalent helper when the
+  sibling is unavailable. loguru is imported and configured at module
+  import exactly as: logger.remove(); logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"),
+  format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>"). No logging calls are made.
+- __version__ = "1.0.0". SCHEMA_VERSION = 1. __all__ exports exactly:
+  BINARY_PACKAGES, DEFAULT_MAX_DIFF_LINES, DEFAULT_MAX_RUNS,
+  ENTROPY_LIMIT, ENTROPY_MIN_LENGTH, SAFE_VALUE_KEYS, SCHEMA_VERSION,
+  SENSITIVE_NAME_RE, TOKEN_PREFIX_RE, TOOL_PROBES, URL_CREDENTIALS_RE,
+  BisectReport, Bisector, Candidate, Change, EnvProfile, OSInfo,
+  PackageInfo, Pin, PythonInfo, Stamp, build_parser, canonicalize_name,
+  capture, diff_stamps, main, mask_url_credentials, redact_env,
+  render_json, render_markdown, render_terminal, shannon_entropy,
+  stamp_digest.
 
-env-stamp turns an environment into a small, redacted,
-hash-stamped JSON "fingerprint", ranks the differences between two of
-them, and -- going one step beyond a diff -- *bisects* them: it
-rebuilds candidate environments in a throwaway venv and searches for
-the smallest change set that flips a test from pass to fail.
+CONSTANTS & REDACTION POLICY
+- SAFE_VALUE_KEYS = frozenset({"TZ", "LANG", "PYTHONHASHSEED"}) --
+  the only env-var names whose values may be recorded by default.
+- SENSITIVE_NAME_RE = re.compile(r"(?i)key|token|secret|pass|cred|auth|
+  dsn|url") -- a key whose NAME matches never has its value recorded.
+- TOKEN_PREFIX_RE = re.compile(r"(?i)^(?:ghp_|gho_|ghu_|ghs_|ghr_|
+  github_pat_|sk-|sk_|xox[bpas]-|AKIA|ASIA|AIza)") -- well-known token
+  prefixes are dropped.
+- URL_CREDENTIALS_RE matches, case-insensitively, "scheme://user:pass@"
+  (user/pass runs excluding /, whitespace, :, @, ' and ") so passwords
+  can be masked as "***" (mask_url_credentials).
+- BINARY_PACKAGES = frozenset({numpy, scipy, pandas, cryptography,
+  pydantic-core, lxml, pillow, brotli, zstandard, cffi, regex, psycopg2,
+  pyyaml-lib, orjson, ujson, markupsafe, argon2-cffi}) -- C-extension
+  packages ranked higher in diffs.
+- ENTROPY_LIMIT = 4.5, ENTROPY_MIN_LENGTH = 16 -- values of at least 16
+  chars with Shannon entropy >= 4.5 bits/char are dropped even under
+  innocent names. TOOL_PROBES = ("pip", "uv", "gcc", "clang", "git").
+  DEFAULT_MAX_DIFF_LINES = 10, DEFAULT_MAX_RUNS = 12,
+  DEFAULT_TEST_TIMEOUT = 900.0. INFRA_ENV_KEYS = frozenset({PATH, HOME,
+  USER, LOGNAME, TERM, SHELL, TEMP, TMP, SYSTEMROOT, COMSPEC, PATHEXT,
+  SYSTEMDRIVE, WINDIR, NUMBER_OF_PROCESSORS}).
+- def redact_env(environ, *, allow_values=SAFE_VALUE_KEYS, no_redact=
+  False) -> (sorted names, safe values): with no_redact every value is
+  recorded verbatim; otherwise a value is recorded only when its name
+  is in allow_values, its name does not match SENSITIVE_NAME_RE, the
+  value does not start with a token prefix, and it is not a
+  high-entropy blob; survivors get URL passwords masked.
+- def shannon_entropy(value) -> bits per char (0.0 for empty).
+  def canonicalize_name(name): PEP 503 (re.sub(r"[-_.]+", "-", name).
+  lower().strip()).
 
-Prior art --------- * pip freeze / uv pip list: versions only;
-no OS, no env, no redaction. * envstamp (PyPI,
-https://pypi.org/project/envstamp/): atomic SHA-256 fingerprints of
-installed *packages*; does not capture env vars, OS/libc info, or
-offer a diff/bisect workflow. * script-bisect
-(https://github.com/ianhi/script-bisect): bisects *git commits* of a
-dependency; not environment deltas. * CPython's test.bisect: finds
-failing tests in the CPython suite.
+CLI SURFACE (build_parser() -> argparse.ArgumentParser, description
+"Reproducible environment fingerprints: capture, diff, bisect.")
+- "-v/--version": action="version", version="%(prog)s {__version__}".
+  Subparsers use dest="command"; every subparser set_defaults(handler=
+  <command handler>).
+- capture: "--out/-o" type=Path default None "write the stamp JSON to
+  this file (default: stdout)"; "-V/--venv" type=Path "fingerprint the
+  packages of this venv without activating it"; "-a/--allow-values"
+  default "LANG,PYTHONHASHSEED,TZ" (comma-separated env names whose
+  values may be recorded; replaces the default); "-n/--no-redact"
+  store_true "record ALL env values (prints a warning; do not share the
+  file)"; "-N/--no-paths" store_true "strip editable/file:// package
+  origins (leak safety)"; "-O/--no-tools" store_true "skip probing
+  external tool versions (pip/uv/gcc/...)"; "--quiet/-q" store_true.
+- diff: positional "baseline"; "suspect" nargs="?" default None ("path
+  to the suspect (broken) stamp JSON, or '-' for stdin"); "-s/--stdin"
+  store_true "read the suspect stamp from stdin"; "-f/--format"
+  choices=["terminal", "markdown", "json"] default "terminal";
+  "-A/--all" store_true "show every change, not just the top 10";
+  "-m/--max-lines" type=int default 10 "truncate to N lines".
+- bisect: "-b/--baseline" required "stamp of the environment where the
+  test passes"; "-t/--test" required "shell command; exit code 0 = PASS,
+  anything else = FAIL"; "-e/--venv" type=Path "suspect venv to compare
+  against (default: current environment)"; "-p/--python" "interpreter
+  used to build candidate venvs (default: running python)"; "-F/
+  --find-links" action="append" metavar="DIR" "local wheel directory;
+  repeatable; implies --no-index (offline mode)"; "-M/--max-runs"
+  type=int default 12 "cap on test executions"; "-T/--timeout"
+  type=float default 900 "per-test timeout in seconds (default: 900)";
+  "-w/--workdir" type=Path "where throwaway venvs live (default: a
+  fresh temp dir)"; "-P/--parallel" store_true "run axis-level probes
+  concurrently (each in its own venv)"; "-r/--force-pip" store_true
+  "use pip even when uv is available"; "-k/--keep" store_true "keep
+  throwaway venvs for inspection"; "-E/--verbose" store_true "show tail
+  of the failing test output"; "--quiet/-q" store_true.
+- main(argv=None) -> int: parse and call args.handler(args); catch
+  (OSError, ValueError, RuntimeError, subprocess.SubprocessError),
+  print "env-stamp: error: {exc}" to stderr and return 2. Guard:
+  "if __name__ == '__main__': raise SystemExit(main())".
 
-The capture -> ranked-diff -> environment-bisect pipeline implemented
-here is, to the author's knowledge, not available elsewhere on PyPI.
+EXIT CODES
+- capture: 0 ok, 2 error. diff: 0 identical, 1 differences found, 2
+  error. bisect (BisectReport._EXIT_CODES): found 0, interaction 0,
+  not-found 1, refused 2, baseline-fails 3, budget-exhausted 4, error 5.
 
-Quick start (CLI) ----------------- ::
+CAPTURE (library + command)
+- def capture(*, venv=None, environ=None, allow_values=SAFE_VALUE_KEYS,
+  no_redact=False, no_paths=False, with_tools=True) -> Stamp: venv is a
+  path to a virtual environment fingerprinted on disk (never
+  activated); environ defaults to os.environ; packages come from
+  _iter_dists(venv_dir); the stamp is Stamp.build(...) with python info
+  (probed for venvs), os info, redacted env, and tool versions when
+  with_tools.
+- _cmd_capture: --no-redact prints a WARNING to stderr ("WARNING:
+  --no-redact disables redaction: ALL environment variable VALUES will
+  be recorded.\n         Do not share the resulting file."). Output:
+  stamp.to_json() printed to stdout, or written with parent-dir
+  creation via atomic_write(args.out, text + "\n", encoding="utf-8");
+  unless --quiet, stderr summary "wrote {out} ({n} packages, {k} env
+  names, {s} safe values, {hash[:26]}...)". Returns 0.
 
-env-stamp capture --out good.json # on the machine where it works
-env-stamp capture --out broken.json # on the machine where it fails
-env-stamp diff good.json broken.json # ranked, grouped by relevance
-cat broken.json | env-stamp diff good.json --stdin
+STAMP SCHEMA & SERIALIZATION
+- Frozen dataclasses: PythonInfo(version, implementation, abiflags,
+  executable_kind, platform_tag); OSInfo(name, distro, kernel, libc,
+  locale="", fs_case_sensitive=True, umask="0o022"); PackageInfo(name,
+  version, direct=False, installer="", wheel_tag="", origin=""); Stamp(
+  schema, captured_at, host, python, os, packages, env_keys,
+  env_redacted, tools, hash); Change(axis, rank, kind, name, detail,
+  severity=0); Pin(name, version) with spec() -> "name==version";
+  EnvProfile(mode="baseline", unset=frozenset(), overrides=());
+  Candidate(packages, interpreter, env=EnvProfile("baseline"),
+  channel="main").
+- Stamp.build(...): sorts packages by name and env_keys, computes the
+  semantic hash, defaults host to platform.node() or "unknown" and
+  captured_at to the current UTC time in "YYYY-MM-DDTHH:MM:SSZ" form.
+- def stamp_digest(stamp Mapping) -> str: "blake2b:" + blake2b hexdigest
+  (digest_size=16) of json.dumps(payload, sort_keys=True,
+  separators=(",", ":"), ensure_ascii=True) where payload is the
+  mapping minus "hash", "captured_at", "host" -- two captures of the
+  same environment hash identically.
+- Stamp.to_dict emits keys in order schema, captured_at, host, python,
+  os, packages, env_keys, env_redacted, tools, hash; to_json is
+  json.dumps(..., indent=2, ensure_ascii=True) without a trailing
+  newline. Stamp.from_dict(data, verify=True) rebuilds a stamp,
+  ignoring unknown keys, defaulting missing optional fields, and
+  raising ValueError with exactly these messages: "stamp is missing
+  required key: {exc}", "unsupported stamp schema {n} (expected 1)",
+  "malformed stamp section: {exc}", and (when verify) "stamp hash
+  mismatch -- the file is corrupted or was tampered with".
+- _load_stamp(source, stdin=False): json from stdin or the file path;
+  always Stamp.from_dict(..., verify=True).
 
-env-stamp bisect --baseline good.json \\ --test "pytest -x
-tests/test_x.py" --venv .venv
+ENVIRONMENT PROBES
+- _now_iso(): datetime.now(UTC).isoformat(timespec="seconds").replace(
+  "+00:00", "Z"). _version_tuple(version): tuple(int(x) for x in
+  re.findall(r"\d+", version)) or (0,). _version_change_scope(a, b):
+  compare zero-padded tuples; "major"/"minor"/"patch" by the first
+  differing position, "same" when numerically equal.
+- _run_quiet(cmd, timeout=10.0): subprocess.run capturing combined
+  output; None on OSError/SubprocessError.
+- _abiflags(): sys.abiflags, else parsed from the EXT_SUFFIX config var
+  (r"cpython-\d+([a-z]+)-"). _executable_kind(): "venv" when
+  sys.prefix has pyvenv.cfg, "conda" when CONDA_PREFIX is set or the
+  prefix path mentions conda, "other" when prefix != base_prefix, else
+  "system".
+- _libc_string (memoised): platform.libc_ver() -> "glibc 2.39" style;
+  else "musl X.Y" parsed from "ldd --version" output; else "unknown".
+- _platform_tag(): "macosx_{ver}_{machine}" on darwin; "manylinux_X_Y_
+  {machine}" for glibc X.Y; "musllinux_X_Y_{machine}" for musl; else
+  sysconfig.get_platform() lowercased with "-" and "." replaced by "_";
+  any failure -> "unknown".
+- _python_info_for(venv_dir): for a venv, run its python with -c on a
+  probe printing JSON (version, implementation, abiflags; timeout 30s);
+  kind "venv" when pyvenv.cfg exists, else "unknown"; failures fall
+  back to the running interpreter's info with kind "unknown".
+- _os_info(): name mapped from sys.platform (win32 -> "windows",
+  darwin -> "macos"), distro from /etc/os-release (NAME + VERSION_ID;
+  darwin -> "macOS {ver}"; win32 -> "windows {ver}"; else "unknown"),
+  kernel = platform.release() or "unknown", libc, locale (LC_ALL, then
+  LC_CTYPE, then LANG, then locale.getlocale()[0], else ""),
+  fs_case_sensitive (temp-dir probe of "EnVsTaMpPrObE" vs lowercase;
+  OSError fallback: not darwin and os.name != "nt"), umask read via
+  os.umask(0o022) and restored, formatted "0o{current:03o}".
+- _venv_bin(venv_dir, name="python"): bin/ then Scripts/ (".exe" on
+  nt). _site_packages(venv_dir): the dir itself when named
+  site-packages, else _scandir_glob over "lib/python*/site-packages"
+  and "Lib/site-packages". _iter_dists(venv_dir):
+  importlib.metadata.distributions() for the running env, or
+  distributions(path=[...]) for a venv; ValueError("no site-packages
+  directory found under {venv_dir}") when a venv has none.
+- _package_infos(dists, no_paths): PEP 503 names; direct = not required
+  by any other installed distribution (Requires-Dist names, extra-only
+  markers ignored); installer from the INSTALLER file (stripped);
+  wheel_tag = comma-joined "Tag:" values from the WHEEL file; origin
+  "editable:{url}" / "direct:{url}" from direct_url.json (URL
+  credentials masked), "" when no_paths; sorted by name.
+- _tool_versions(venv_dir=None): the venv's own pip (when given) beats
+  the PATH pip; every TOOL_PROBES executable found via shutil.which is
+  run with "--version" and its version parsed with r"\d+(?:\.\d+)+".
+- _scandir_glob(root, pattern, *, recursive=False): drop-in
+  replacement for Path.glob()/Path.rglob() (fnmatch components,
+  whole-component "**", dotfiles matched, no descent into symlinked
+  directories) built on os.scandir.
 
-Quick start (library) --------------------- >>> import env_stamp >>>
-stamp = env_stamp.capture() # current environment >>> other =
-env_stamp.Stamp.from_dict(json.loads(path.read_text())) >>> for change
-in env_stamp.diff_stamps(other, stamp): ... print(change.rank,
-change.detail)
+DIFF ENGINE & RENDERERS
+- def diff_stamps(a: Stamp, b: Stamp) -> list[Change] (baseline a,
+  suspect b), sorted by (rank, -severity, name, detail):
+  - rank 1: python version change (kind major/minor/patch; severity
+    30/20/10), implementation (25), abiflags (5), platform_tag (8),
+    libc (15; skipped when either side is "unknown").
+  - rank 2: packages present in only one stamp ("{name} {version}
+    present only in baseline|suspect", binary packages get severity 10
+    and a " (binary/C-extension)" suffix); same version with a
+    different wheel tag ("{name} {v}: same version, different wheel
+    ({x} vs {y})", kind "wheel-tag", severity 5).
+  - rank 3: package version changes ("{name} {x} -> {y} ({scope})",
+    severity major 3 / minor 2 / else 1), distro (2), kernel (1).
+  - rank 4: locale (3), filesystem case-sensitivity (4), umask (3),
+    changed safe env values (kind "value", severity 2, detail
+    "{key}: {a} -> {b}"), tool version changes (severity 1).
+  - rank 5: env-var names present in only one stamp, aggregated as
+    "env:+" / "env:-" with detail "{n} env-var name(s) {present only in
+    suspect|present only in baseline}: {first 8 comma-joined}{ (+k
+    more)}  [names only, values never recorded]".
+- render_terminal(changes, max_lines=10, header=None): optional header
+  and blank line; empty -> "No differences: the two stamps describe
+  equivalent environments."; rows "[{rank}] {axis:<12} {name:<20}
+  {detail}"; truncated tail "... and {n} more (ranked lower; use --all
+  to show)". render_markdown: empty -> "_No differences between the two
+  environment stamps._"; else "**{n} environment difference(s)** (rank
+  1 = most likely relevant):" and rows "- `[{rank}]` **{axis}** {name}
+  -- {detail}", tail "- _... {n} more (lower relevance)_". render_json:
+  json.dumps([asdict(c) ...], indent=2, ensure_ascii=True).
+- _cmd_diff: load and hash-verify both stamps; "--stdin" plus a suspect
+  file -> "env-stamp: error: --stdin cannot be combined with a second
+  file" (return 2); suspect "-" reads stdin; no suspect -> "env-stamp:
+  error: expected two stamp files (or --stdin)" (return 2). Render per
+  --format (terminal header "env-stamp diff: {baseline} vs {suspect or
+  '<stdin>'}"); return 1 when there are changes else 0.
 
-Capture format (schema 1) ------------------------- A JSON document
-shaped like::
+BISECTION
+- Atomic transitions (_Atomic(axis, kind, name, payload)): packages ->
+  add-pkg/remove-pkg/change-pkg (payload = suspect version); env ->
+  set-env (payload = suspect value) / unset-env. _env_items reports
+  blind spots: suspect-only keys whose values were never captured are
+  noted, not replayed. _pins_from_stamp pins name==version and notes
+  non-reproducible origins ("{name}: installed from {origin}; bisect
+  pins it as {name}=={version} instead (origin not reproducible)").
+- class Bisector(test_cmd, baseline, suspect, python_bin=None,
+  find_links=(), max_runs=12, timeout=900.0, workdir=None, keep=False,
+  prefer_uv=True, parallel=False, quiet=False); keyword-only. Raises
+  ValueError("test_cmd must be a non-empty shell command") and
+  ValueError("max_runs must be >= 2 (baseline verify + at least one
+  probe)"). workdir defaults to tempfile.mkdtemp(prefix=
+  "env-stamp-bisect-"); uv is preferred when on PATH and prefer_uv.
+- run() may be called exactly once (RuntimeError "Bisector.run() may
+  only be called once"); throwaway venvs are removed afterwards unless
+  keep. Outcomes: refused (system-level difference), baseline-fails,
+  found, interaction, not-found, budget-exhausted.
+- _run_inner: refusal reasons -- interpreter implementation differs,
+  interpreter major.minor differs ("only patch-level differences can be
+  bisected"), C library differs, OS differs -> BisectReport("refused")
+  with the reasons as notes. Reconstruct the baseline pins and verify
+  the test passes there (else "baseline-fails" with a note). Probe one
+  axis at a time: packages (suspect pins), env (live environment,
+  EnvProfile("current"), only when env keys or safe values differ),
+  interpreter (only when a matching pythonX.Y is on PATH via
+  _locate_interpreter; otherwise noted as untestable). --parallel runs
+  the axis probes concurrently (ThreadPoolExecutor, one venv channel
+  each); within-axis minimisation is always sequential on a shared
+  venv. A failing axis is delta-debugged (_ddmin) to the minimal change
+  set; the interpreter axis yields a single rank-1 Change. When no
+  single axis reproduces, the combined candidate (suspect pins + live
+  env) is tested and, if it fails, the combined item set is minimised
+  to an "interaction" report; passing everything yields "not-found"
+  with a note about untracked state (cwd, files, system libraries,
+  randomness) or flakiness.
+- _run_test(cand): results cached by a blake2b key over (test command,
+  interpreter, sorted package specs, env mode/unset/overrides); cache
+  hits are free; exceeding max_runs raises _BudgetExhausted. The venv
+  for a channel is created once (venv.create(with_pip=not use_uv)) and
+  synced to exactly the candidate pins (installs use --no-deps, plus
+  --no-index --find-links when find_links directories are given;
+  uninstalls use -y under pip; the package manager runs with a 600 s
+  timeout and its failure raises RuntimeError("package operation
+  failed ({args} ...):\n{tail of 1500 chars}"). The test runs via
+  subprocess with shell=True and the candidate env; exit code 0 means
+  PASS; timeouts count as FAIL and are noted; failing output (last
+  2000 chars) is kept for --verbose. Progress lines "[run {n}/{max}]
+  channel={ch} pins={k} env={mode} -> PASS|FAIL ({elapsed:.1f}s)" go to
+  stderr unless quiet.
+- _child_env(profile, venv_dir): mode "current" inherits os.environ;
+  otherwise the baseline surface is reconstructed -- only keys named in
+  the baseline stamp or INFRA_ENV_KEYS are taken from os.environ, then
+  the baseline's safe values are overlaid -- and the profile's
+  unset/override transitions are applied. PYTHONPATH, PYTHONHOME and
+  __PYVENV_LAUNCHER__ are always removed; the venv's bin dir is
+  prepended to PATH and VIRTUAL_ENV is set.
+- _ddmin(items, base_pins, base_profile): classic delta-debugging with
+  contiguous chunks (_partition): shrink to the first failing chunk
+  (granularity resets to 2), else drop the chunk whose complement
+  fails (granularity decreases), else grow the granularity (capped at
+  len(work)); stops at granularity >= len(work); budget exhaustion
+  re-raises _BudgetExhausted with the current best set as "partial".
+- class BisectReport(outcome, culprits, runs_used, cache_hits, max_runs,
+  notes, failing_output=""): exit_code property per the table above;
+  render(verbose) prints "env-stamp bisect: {TITLE}" (CULPRIT FOUND /
+  INTERACTION FOUND / NO CULPRIT ISOLATED / REFUSED (system-level
+  difference) / BASELINE FAILS / RUN BUDGET EXHAUSTED / ERROR), refusal
+  reasons as "  - {note}" plus the hint "  hint: compare the stamps
+  with `env-stamp diff` instead; rebuilding OS images / system
+  libraries is out of scope.", culprit lines "  culprit [{rank}]
+  {axis}: {detail}", "  test runs: {r}/{m}   cache hits: {c}", notes as
+  "  note: {n}", and with --verbose the last 12 lines of the failing
+  output prefixed "    | ".
+- _cmd_bisect: load the baseline; unless quiet print "capturing suspect
+  environment{ (from {venv})} ..." to stderr; capture the suspect
+  (venv when -e given); build and run the Bisector (prefer_uv = not
+  --force-pip); print report.render(verbose=args.verbose); return
+  report.exit_code.
 
-{"schema": 1, "captured_at": "2026-11-09T14:02:11Z", "host":
-"build-07", "python": {"version": "3.12.7", "implementation":
-"cpython", "abiflags": "", "executable_kind": "venv", "platform_tag":
-"manylinux_2_39_x86_64"}, "os": {"name": "linux", "distro": "ubuntu
-24.04", "kernel": "6.8.0-45", "libc": "glibc 2.39", "locale":
-"en_US.UTF-8", "fs_case_sensitive": true, "umask": "0o022"},
-"packages": [{"name": "numpy", "version": "2.1.3", "direct": true,
-"installer": "uv", "wheel_tag": "...", "origin": ""}], "env_keys":
-["DATABASE_URL", "TZ"], "env_redacted": {"TZ": "UTC"}, "tools":
-{"pip": "24.2", "uv": "0.5.2", "gcc": "13.2.0"}, "hash":
-"blake2b:9f2c..."}
+EDGE CASES & ERROR HANDLING
+- Stamp files are always hash-verified on load; tampering or corruption
+  is a ValueError (CLI exit 2). Missing files and malformed JSON are
+  caught by main's handler (exit 2).
+- Env-var values are never recorded unless allow-listed and non-
+  sensitive; --no-redact is explicit and prints a warning.
+- Bisect never activates a venv and never contacts a package index when
+  --find-links is given (offline mode). Nothing is uploaded.
+- Test timeouts count as FAIL; the run budget is hard-capped at
+  --max-runs (cache hits are free).
+- A baseline that already fails is reported as "baseline-fails" rather
+  than bisected.
 
-env_keys always records env-var *names* only.
-Values are recorded in env_redacted only for explicitly
-allow-listed, non-sensitive keys (by default TZ, LANG,
-PYTHONHASHSEED).
-hash is a BLAKE2b digest over the semantic content (everything
-except captured_at/host), so two captures of the same
-environment hash identically.
-
-Redaction policy (default on) ----------------------------- * Any key
-whose *name* matches (?i)key|token|secret|pass|cred|auth|dsn|url
-never has its value recorded -- regardless of allow-lists. * Values
-that look like well-known token prefixes (ghp_, sk-,
-AKIA...) are dropped. * High-entropy values (>= 4.5 bits/char over
->= 16 chars) are dropped even under innocent names. * Values that
-survive and contain scheme://user:pass@host have the password
-masked as ***. * --no-redact records everything, but must be
-given explicitly and prints a loud warning.
---no-paths strips editable/file:// origins.
-
-Diff ranking heuristic (rank 1 = most likely relevant)
------------------------------------------------------- 1.
-Interpreter major/minor/build, sys.abiflags, glibc/musl version.
-2.
-Packages present/absent -- binary/C-extension packages (numpy,
-cryptography, pydantic-core, lxml, ...) first; same version with a
-different wheel tag counts here too.
-3.
-Packages with a changed version (major changes first); distro/kernel.
-4.
-Locale, LANG, TZ/PYTHONHASHSEED values, filesystem
-case-sensitivity, umask, build-tool versions.
-5.
-Env-var *names* only -- values are never recorded, so never diffed.
-
-Bisect algorithm ---------------- env-stamp bisect compares a
-*baseline* stamp (the known-good machine) with the current environment
-(or --venv), then:
-
-1.
-Refuses outright when the difference is C-level/system-level (libc,
-interpreter major/minor, OS) -- it would rather say "cannot do this"
-than produce a wrong answer.
-2.
-Rebuilds the baseline package set in a throwaway venv (never
-activating it; packages are read via
-importlib.metadata.distributions(path=...)) and verifies the test
-passes there.
-3.
-Probes one axis at a time -- packages, then interpreter patch version
-(only if a matching interpreter is on PATH), then env vars.
-4.
-Delta-debugs (ddmin) the culprit axis down to the minimal change set
-that flips the test to FAIL, with results cached by candidate hash and
-a hard cap of --max-runs test executions.
-5.
-If no single axis reproduces, falls back to a combined minimisation
-and reports an interaction.
-
---parallel parallelises *only* the axis-level probes (each in its
-own venv); within-axis minimisation always runs sequentially against a
-single shared venv.
-Nothing is ever uploaded: diff reads local files and bisect
-only talks to the local pip/uv.
-
-Exit codes ---------- * capture: 0 ok, 2 error. * diff: 0
-identical, 1 differences found, 2 error. * bisect: 0 culprit
-found, 1 not found / not reproducible, 2 refused (system-level
-difference), 3 baseline fails, 4 run budget exhausted.
-
-Limitations ----------- * Bisect pins packages as name==version;
-editable/file:// origins are noted but not reproduced. * Env-var
-bisection can only *set* values that were recorded (the safe,
-allow-listed ones).
-Unknown values are documented blind spots. * The interpreter axis
-needs a matching interpreter binary on PATH.
-
-"""
+NON-FUNCTIONAL
+- Deterministic stamps: semantic hashing ignores captured_at and host;
+  packages and env keys are sorted.
+- Test results cached per candidate; runs_used counts only real
+  subprocess executions.
+- Parallelism is limited to the axis-level probes (thread pool); state
+  shared by threads is guarded by a lock.
+- All file writes are atomic (dh.atomic_write); subprocess timeouts:
+  tools 10 s, libc probe 5 s, venv python probe 30 s, installer 600 s,
+  tests --timeout (default 900 s)."""
 
 from __future__ import annotations
 import argparse

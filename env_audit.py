@@ -1,10 +1,139 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-env-audit: Reconcile .env, .env.example, CI, and Python code via
-static AST analysis.
+r"""PROMPT: env_audit.py -- "env-audit", a static analyzer that
+reconciles Python code's environment-variable usage (AST) against .env, .env.example, and CI
+configs, with three subcommands: check (findings), scan (usage table), init (generate
+.env.example).
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+  Dependencies: loguru (configured at import: logger.remove(); logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format "<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>")) and a sibling module dh providing
+  atomic_write(path, text) for output files.
+- Must include the shared repo helper _scandir_glob(root: pathlib.Path, pattern: str, *,
+  recursive: bool = False) -> Iterator[pathlib.Path]: drop-in for Path.glob()/rglob() (same
+  semantics for *, ?, [...], whole-component **, dotfiles matched, ** never descends
+  symlinked dirs) implemented with os.scandir(); raises NotImplementedError for leading "/",
+  ValueError for embedded "**" components and for an empty non-recursive pattern.
+- Analysis is static and read-only except the init subcommand, which writes .env.example via
+  atomic_write.
+
+PUBLIC INTERFACE (exact)
+- Constants: DEFAULT_IGNORE: set[str] = {PATH, HOME, PWD, SHELL, VIRTUAL_ENV, LANG, TERM,
+  TMPDIR, TZ, USER, LOGNAME}; SECRET_PREFIXES: tuple[str, ...] = ("sk_live_", "ghp_", "AKIA",
+  "-----BEGIN", "xoxb-", "ghs_"); HIGH_ENTROPY_MIN_LEN: int = 20.
+- @dataclass UsageRecord(key: str, source_file: str, line: int, is_read: bool, is_write:
+  bool, default: str | None = None, is_dynamic: bool = False, suppressions: set[str] =
+  field(default_factory=set)).
+- @dataclass Finding(code: str, message: str, severity: str, key: str | None = None, file:
+  str | None = None, line: int | None = None).
+- parse_dotenv(content: str) -> dict[str, str]: tolerant parser -- skip blank lines and
+  comments; strip an "export " prefix; skip lines without "="; key/value via partition("=")
+  then strip; values wrapped in matching quotes strip the quotes and may span multiple
+  physical lines until the closing quote; ${VAR} placeholders interpolate from keys already
+  parsed in this file, then os.environ, else empty string.
+- class UsageVisitor(ast.NodeVisitor) with __init__(self, filepath: str) -> None and
+  self.usages: list[UsageRecord]:
+  - visit_Subscript: detect os.environ[...] (Attribute os.environ on a Name) and bare
+  environ[...] / env[...] (Name in ("environ", "env")) -> _handle_env_access; always
+  generic_visit.
+  - visit_Call: recognize os.getenv(...) and os.environ(...)-style Attribute calls on the os
+  module, os.environ.get(...) (Attribute .get on Attribute .environ) as "environ_get", and a
+  bare Name getenv -> _handle_call_access; always generic_visit.
+  - _handle_env_access(node: ast.Subscript): key from the slice via _extract_key; is_write
+  when ctx is Store, is_read otherwise (Load/Del); record key or "<dynamic>".
+  - _handle_call_access(node: ast.Call): first argument is the key; a second argument becomes
+  the default via ast.literal_eval (str()) falling back to the literal string
+  "<expression>" on any exception; reads only.
+  - _extract_key(node: ast.AST) -> tuple[str | None, bool]: str Constant -> (value, False);
+  ast.JoinedStr -> ("<dynamic-fstring>", True); anything else -> (None, True).
+- scan_python_file(filepath: pathlib.Path) -> list[UsageRecord]: read UTF-8, ast.parse,
+  visit; then for every usage whose 1-based line exists, scan that source line for
+  "# env-audit: ignore" and collect every E\d{3} code appearing after the word "ignore" into
+  usage.suppressions; any exception prints "Warning: Failed to parse {filepath}: {e}" to
+  stderr and returns [].
+- scan_ci_files(root: pathlib.Path) -> set[str]: keys from .github/workflows/*.yml and
+  *.yaml (non-recursive glob), root-level docker-compose*.yml / docker-compose*.yaml, and
+  root-level Dockerfile* files.
+- _extract_keys_from_text(content: str) -> set[str]: three extractors -- (a) indented
+  KEY:VALUE lines inside "(?:ENV|env):" blocks; (b) lines matching ^\s*([A-Z0-9_]+): whose
+  value starts with "${{ secrets." or "$" (keys longer than 1 char); (c) ${VAR} and
+  ${VAR:-default} interpolations ([A-Z0-9_]+ names).
+- _extract_keys_from_dockerfile(content: str) -> set[str]: for lines starting "ENV " or
+  "ARG ", take the token before "=" from each following whitespace-separated part.
+- check_secrets(root: pathlib.Path, env_path: pathlib.Path) -> list[Finding]: empty when the
+  .env is absent; determine git-tracking via subprocess "git ls-files --error-unmatch
+  {relpath}" with cwd=root (any failure -> not tracked); for each non-comment KEY=VALUE line
+  strip quotes from the value and flag E006 (severity "error", message "Value for '{key}'
+  looks like a live secret and the .env file is git-tracked!") when the file IS tracked and
+  the value starts with a SECRET_PREFIXES entry or is a high-entropy candidate (length >= 20,
+  does not start with "http", contains no space).
+- reconcile(code_usages, example_env, active_env, ci_keys, ignore_keys, severity_map) ->
+  list[Finding], emitting (code, default severity, message template):
+  - E001 (error): "Key '{k}' is read by code but absent from .env.example" -- non-dynamic
+  read keys not in example_env, unless the key is ignored or an E001 suppression exists for
+  that key.
+  - E002 (warning): "Key '{k}' is in .env.example but never read in code".
+  - E003 (error): "Key '{k}' is read with no default and missing from active .env" -- per
+  usage with no default whose key is in neither the active .env nor os.environ, unless an
+  E003 suppression covers that key; carries file/line.
+  - E004 (info): "Key '{k}' is present in .env but not in .env.example (likely local-only)".
+  - E005 (warning): "Key '{k}' is present in CI config but absent from .env.example".
+  - E007 (warning): "Potential fuzzy spelling conflict between '{k1}' and '{k2}'" -- every
+  unordered pair of known keys (example_env + active_env + read keys) that collide after
+  removing underscores and lowercasing, each pair reported once (pair sorted k1 <= k2),
+  key reported as "{k1}/{k2}".
+  severity_map overrides the default severity per code.
+- _build_parser() -> argparse.ArgumentParser; main() -> None; __main__ guard:
+  raise SystemExit(main()).
+
+CLI SURFACE (argparse; description "env-audit: Reconcile .env, .env.example, CI, and Python
+code."; subparsers dest="command", optional)
+- check: help "Auto-discover and check environment configuration"; -e/--example default
+  ".env.example"; -E/--env default ".env"; -s/--strict store_true default False.
+- scan: help "Generate usage table from source code alone"; positional paths nargs "*"
+  default [] metavar PATH, help "source director(ies) (default: --source)"; -S/--source
+  default "."; -r/--redact store_true default False (accepted for compatibility; accepted
+  but has no effect).
+- init: help "Propose a .env.example from code + current .env"; -o/--output default
+  ".env.example".
+
+COMMAND SEMANTICS (main; root is always the current directory)
+- scan: scan_dirs = positional paths or [root / args.source]; walk each recursively for
+  "*.py" via _scandir_glob, skipping any file with ".venv" or "venv" in its parts; print
+  "Scanned {dirs ', '-joined}, found {n} environment variable usages:" then one line per
+  usage: " - {key} at {file}:{line}" plus " (default: {default})" when a default exists.
+- init: scan the whole root the same way; parse the existing .env when present; keys =
+  non-dynamic usage keys union active .env keys; write (atomic_write) to root / args.output
+  a file starting "# Auto-generated by env-audit init\n" then "{key}={value}\n" lines for
+  sorted keys excluding DEFAULT_IGNORE, where value is the active .env value or
+  "placeholder"; print "Generated {out_path} with {len(keys)} keys.".
+- check: example/active env dicts parse from the configured files when they exist (else {});
+  collect usages from recursive "*.py" skipping .venv, venv, AND tests path parts; ci_keys =
+  scan_ci_files; findings = reconcile(..., ignore_keys=DEFAULT_IGNORE, severity_map={"E002":
+  "warning", "E007": "warning"}) extended by check_secrets; print "=== env-audit check
+  results ===", "Files scanned: Python files, CI workflows, {example}, {env}", "Total
+  findings: {n}" plus a blank line, then per finding "[{code}] ({SEVERITY}) {message}";
+  exit 1 when any finding has severity "error" or (--strict and any findings), else 0.
+- No subcommand: argparse allows omission; main falls through and exits 0.
+
+EDGE CASES & ERROR HANDLING
+- Unparseable/unreadable Python files warn on stderr and contribute no usages; they never
+  abort a run.
+- Missing .env / .env.example behave as empty dicts; check_secrets no-ops without .env.
+- git absence or an untracked .env simply disables the E006 secret check.
+- Dynamic keys (f-strings, variables, "<dynamic>") are reported in scan output but excluded
+  from all reconciliation rules.
+- Inline "# env-audit: ignore" comments (optionally carrying E-codes like E001) suppress the
+  matching finding codes for that key.
+
+NON-FUNCTIONAL
+- Deterministic: sorted key iteration for init output and conflict pairs; stable finding
+  order (E001-E005 groups, then E007, then secrets appended last).
+- .env.example generation uses atomic_write; no other writes.
+- Pure-stdlib analysis (ast, re) besides loguru/dh; runs anywhere Python 3.11+ runs,
+  including Termux."""
 
 from __future__ import annotations
 import argparse

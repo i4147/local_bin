@@ -1,26 +1,183 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-switch — start and manage local development projects.
+r"""PROMPT: context-switch.py implements "switch", a CLI that starts and
+manages local development projects defined as TOML files -- resolving env/secrets, running a
+digest-guarded setup hook, starting docker-compose or process services with health checks and
+port management, tracking state in JSON, and emitting shell code (cd/exports/editor) that a
+shell wrapper evals, plus status/ls/down subcommands and shell-init snippets.
 
-Python 3.11+.
-Linux MVP.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI in a Linux/Termux bin repo; first line is the Termux env-python
+  shebang (hash-bang followed by /data/data/com.termux/files/usr/bin/env python); begins with
+  "from __future__ import annotations".
+- Stdlib only: argparse, contextlib, datetime, fnmatch.translate, hashlib, json, os,
+  pathlib.Path, re, shlex, shutil, signal, socket, sys, time, typing; tomllib and subprocess
+  imported lazily; collections.abc.Iterator under TYPE_CHECKING.
+- Paths: CONFIG_DIR = XDG_CONFIG_HOME (default ~/.config) / "switch" / "projects" holding
+  one TOML per project; STATE_DIR = XDG_STATE_HOME (default ~/.local/state) / "switch";
+  STATE_FILE = STATE_DIR / "state.json"; service logs in STATE_DIR/logs/ named
+  "{project}-{service}.log". SETUP_INPUTS = ("pyproject.toml", "uv.lock", "package.json")
+  drive the setup-skip digest.
+- Progress messages go to stderr (info() prints "switch: {message}"); stdout is reserved for
+  shell code so "eval "$(switch ...)" stays clean; --plain prints a human report instead.
 
-Shell integration is required for `switch <project>` to change your
-shell's directory and environment:
+FUNCTIONAL REQUIREMENTS
+- Project config (load_projects): every *.toml under CONFIG_DIR (sorted); the file stem is the
+  project name. Required [project] table with "dir" (expandvars + expanduser; relative paths
+  resolve against the config file's directory); optional "editor". [env] maps variable names
+  to values; [hooks] may define "setup"; [services.NAME] tables have type "docker" (requires
+  "service"; optional "compose" defaulting to "compose.yaml"; optional port) or "process"
+  (requires "cmd" run via shell; optional health "tcp:HOST:PORT"; optional port). Ports must
+  be ints in [1, 65535]; the same port may not be declared by two services across all
+  projects. Validation failures raise SwitchError with messages like "{path}: [project] must
+  define dir", "{path}: service {name!r} type must be docker or process", "{path}: docker
+  service {name!r} needs a service name", "{path}: process service {name!r} needs cmd",
+  "{path}: service {name!r} port must be between 1 and 65535", "port {port} is declared by
+  both {proj}.{svc} and {proj}.{svc}", or "cannot read project config {path}: {exc}".
+- Env resolution (resolve_env_value): string values may embed ${env:NAME} (variable must
+  already be set, else "{path}: environment variable {name!r} is not set") and ${file:path}
+  (path expandusered, relative to the config file's directory; file content with trailing
+  newlines stripped; unreadable -> "{path}: cannot read secret file {file}: {exc}").
+  Unterminated references and other forms raise SwitchError ("{path}: unterminated
+  environment reference" / "{path}: unsupported reference ...; use ${env:NAME} or
+  ${file:path}"). Variable names must be alphanumeric/underscore and not start with a digit.
+- Setup hook (run_setup): skipped when hooks.setup is absent; skipped with the message
+  "{project}: setup inputs unchanged; skipping setup" when the sha256 digest of the
+  SETUP_INPUTS files (each file name plus "present"/"absent" markers and, when present, the
+  file bytes) matches the stored setup_digest. Otherwise runs the command with shell=True in
+  the project directory with the resolved environment, stdout/stderr redirected to stderr;
+  nonzero exit raises "{project}: setup hook failed with exit code {code}"; on success the
+  digest is stored.
+- Docker services: docker_base builds ["docker", "compose", "-p", {project}, "-f",
+  {compose path}] (docker resolved via shutil.which; missing CLI raises "Docker CLI not
+  found; install Docker or remove docker services"; compose file relative to the project
+  dir; missing file raises "{project}: compose file not found: {path}"). Running services are
+  queried via "ps --services --filter status=running" (8 s timeout; failures raise
+  "{project}: Docker is unavailable: {last stderr line}" or "cannot query Docker Compose:
+  {exc}"). Starting uses "up -d {service}" (60 s timeout); errors mentioning "daemon" or
+  "connect" raise "{project}: Docker daemon is unavailable: {message}" else
+  "{project}.{service}: {message}". A state record {type: docker, compose, service, port,
+  started_at} is written per service.
+- Process services: if the state record is a live process, wait for health (8 s deadline,
+  0.15 s poll, TCP connect with 0.4 s timeout when a health check is configured, liveness =
+  pid + /proc start-time field 22 match + kill(pid, 0)); healthy -> "{project}.{service}:
+  already running", unhealthy -> stop and restart. A declared port held by something else
+  raises "{project}.{service}: port {port} is occupied by a process not managed by switch"
+  (plus "; next free candidate: {n}" when a free port is found in the next 100 numbers;
+  next_free_port scans port+1..min(port+100, 65535) with a SO_REUSEADDR bind test). The
+  command runs via subprocess.Popen(shell=True, cwd=project dir, env=resolved environment,
+  stdin=DEVNULL, stdout=append-mode log file, stderr=STDOUT, start_new_session=True); the
+  /proc start time is polled up to 20 times with 0.025 s sleeps; a health-check failure stops
+  the process, drops the record and raises "{project}.{service}: process failed its health
+  check; see {log path}"; success logs "{project}.{service}: started (pid {pid})".
+- Stopping (stop_process): SIGTERM to the process group (os.killpg, sessions make pid ==
+  pgid), up to 3 s grace polling at 0.1 s, then SIGKILL. down_project stops all recorded
+  process services and, grouped by (compose file, compose service), stops running Docker
+  services via "stop {service}" (60 s timeout; failure raises "{project}: could not stop
+  owned service: {message}"), removes the records, writes state and prints "{project}:
+  stopped switch-managed services".
+- prepare_project: verifies the directory exists ("{project}: project directory does not
+  exist: {dir}"), resolves env over a copy of os.environ, runs the setup hook, then (unless
+  --no-services) for each service checks the declared port (a live own process or a running
+  own compose service exempts it; otherwise an occupied port raises "{project}.{service}:
+  port {port} is occupied by a process not managed by switch." plus " The next free
+  candidate is {n}." when found) and starts it. Records last_used (UTC isoformat, second
+  precision) and last_branch (git -C {dir} branch --show-current, 2 s timeout, None-safe) in
+  state, then writes state atomically. Returns shell commands: "cd -- {quoted dir}", one
+  "export {NAME}={quoted value}" per resolved env var, and, when [project] editor is set and
+  parses via shlex.split, "command {quoted editor command}".
+- State (read_state/write_state): JSON at STATE_FILE; missing -> {"projects": {}}; corrupt or
+  unreadable raises "cannot read state file {path}: {exc}". Writes go to a .tmp sibling with
+  json.dumps(indent=2, sort_keys=True) + "\n", chmod 0o600, then atomic replace; write
+  failures raise "cannot write state file {path}: {exc}". Per-project state lives under
+  state["projects"][name] with a "services" dict.
+- Reports: status prints per project "{name}  {dir}  branch: {branch or unknown}" plus, when
+  no services are configured, "  (no configured services)", else per service "  {service}:
+  running (pid {pid})|stopped|running|stopped|unknown ({error})" with an optional ", port
+  {port}" suffix; empty config prints "No projects configured in {CONFIG_DIR}". ls prints
+  the fixed header "PROJECT              LAST USED                 BRANCH  DIRECTORY" and
+  rows "{name:20} {last_used:25} {branch or -}  {dir}" (last_used defaults to "never").
+- Shell init (switch init --shell bash|zsh|fish; missing --shell raises "usage: switch init
+  --shell bash|zsh|fish"): for bash/zsh prints a leading comment line (hash-prefixed)
+  "Add this function to your shell startup file; do not run it as a standalone command."
+  followed by 'switch() { eval "$(command switch \"$@\")"; }' and a trailing newline; for
+  fish a comment line "Add this function to ~/.config/fish/config.fish", then "function
+  switch", "    eval (command switch $argv | string collect)", "end" and a trailing newline.
+  Other shells raise "unsupported shell {shell!r}; choose bash, zsh, or fish". Output is
+  printed, never written to any rc file.
+- CLI (parse_args, prog "switch", description "Start a configured project; use `switch init
+  --shell bash` first."): positional target (nargs="?", help "project name, status, down,
+  ls, or init"); positional extra (nargs="*", help suppressed; used as down arguments);
+  -n/--no-editor (do not open the editor); -N/--no-services (do not start services);
+  -p/--plain (print a human report, not shell code); -s/--shell (choices bash, zsh, fish).
+  Dispatch in main(): "init" prints the snippet; "status"/"ls" print the reports; "down"
+  stops the named projects (or all when none given; "no configured projects" info when the
+  config is empty; unknown names raise "unknown project {name!r}"); no target raises "usage:
+  switch <project> [--no-editor] [--no-services] [--plain]"; an unknown project raises
+  "unknown project {target!r}; configured projects: {sorted names or 'none'}". For a valid
+  project: prepare, drop the editor command line when --no-editor (lines starting with
+  "command " while the project configures an editor), then either print "Ready: {target}
+  ({dir})" followed by two-space-indented commands (--plain) or print the commands joined by
+  newlines for eval.
+- Exit codes: 0 success; 2 any SwitchError (printed via info to stderr); 130 on
+  KeyboardInterrupt ("interrupted"). __main__ guard: raise SystemExit(main()).
 
-eval "$(switch init --shell bash)" # add to ~/.bashrc eval "$(switch
-init --shell zsh)" # add to ~/.zshrc
+PUBLIC INTERFACE
+- Constants: CONFIG_DIR, STATE_DIR, STATE_FILE, SETUP_INPUTS (exact forms above).
+- class SwitchError(Exception): expected, actionable user-facing error.
+- Functions (exact signatures): _scandir_glob(root: Path, pattern: str, *, recursive: bool =
+  False) -> Iterator[Path] (os.scandir-based Path.glob/rglob drop-in; NotImplementedError for
+  absolute patterns, ValueError for empty non-recursive patterns or non-component "**",
+  nothing for non-directory roots); info(message: str) -> None; utc_now() -> str;
+  read_state() -> dict[str, Any]; write_state(state: dict[str, Any]) -> None;
+  project_state(state: dict[str, Any], name: str) -> dict[str, Any]; config_files() ->
+  list[Path]; load_projects() -> dict[str, dict[str, Any]]; resolve_env_value(value: Any,
+  config_path: Path) -> str; setup_digest(directory: Path) -> str; run_setup(cfg:
+  dict[str, Any], state: dict[str, Any], env: dict[str, str]) -> None; tcp_healthy(host:
+  str, port: int, timeout: float = 0.4) -> bool; parse_health(value: Any) -> tuple[str, int]
+  | None; port_is_free(port: int, host: str = "127.0.0.1") -> bool; next_free_port(port:
+  int) -> int | None; proc_start_time(pid: int) -> str | None; process_is_alive(record:
+  dict[str, Any]) -> bool; wait_for_health(record: dict[str, Any], health: tuple[str, int] |
+  None) -> bool; docker_base(cfg: dict[str, Any], service: dict[str, Any]) -> list[str];
+  docker_running_services(cfg: dict[str, Any], service: dict[str, Any]) -> set[str];
+  start_docker_service(cfg, service_name, service, state) -> None; start_process_service(
+  cfg, service_name, service, state, env) -> None; stop_process(record: dict[str, Any]) ->
+  None; check_declared_port(cfg, service_name, service, state) -> None; prepare_project(cfg,
+  state, no_services: bool) -> tuple[dict[str, str], list[str]]; git_branch(directory: Path)
+  -> str | None; down_project(name: str, cfg: dict[str, Any], state: dict[str, Any]) ->
+  None; status(projects, state) -> str; list_projects(projects, state) -> str;
+  shell_init(shell: str) -> str; parse_args(argv: list[str]) -> argparse.Namespace; main(
+  argv: list[str] | None = None) -> int.
 
-Then use `switch shop`.
-The integration is printed, never written to your shell configuration
-automatically.
-Progress goes to stderr; the shell snippet goes to stdout.
-Use `switch shop --plain` for a human-readable report instead.
+ARCHITECTURE & ALGORITHMS
+- The loaded project config is a plain dict {name, path, project, env, services, hooks};
+  state is a JSON document; both flow through every operation as explicit arguments.
+- Process identity uses (pid, /proc/{pid}/stat field 22 start time) to guard against PID
+  reuse; services run in their own session (start_new_session=True) so killpg targets the
+  whole process group.
+- The setup digest hashes file names plus present/absent markers and bytes, so any change to
+  dependency manifests re-triggers the setup hook exactly once.
+- Port management binds with SO_REUSEADDR to test availability and scans at most 100
+  successive ports for a suggestion; it never assigns a port implicitly.
+- _scandir_glob supplies the config-file listing (sorted, non-recursive "*.toml").
 
-Project files live in ~/.config/switch/projects/*.toml by default.
+EDGE CASES & ERROR HANDLING
+- All expected failures (bad config, missing directories, Docker unavailable, occupied
+  ports, failed hooks/health checks) raise SwitchError and exit 2 with a "switch: " prefixed
+  stderr line; nothing raises raw tracebacks.
+- Missing state file is a fresh start; corrupt state is a hard error.
+- Unhealthy-but-alive processes are restarted; failed health checks roll the record back and
+  stop the process.
+- git_branch and /proc reads fail soft (None / not alive); PermissionError on kill(pid, 0)
+  still counts as alive.
+- The health check grammar is exactly "tcp:HOST:PORT"; anything else is rejected.
 
-"""
+NON-FUNCTIONAL
+- Atomic, 0o600-mode state writes; logs append per service; stdout stays machine-clean for
+  eval unless --plain is used.
+- Deterministic config loading (sorted paths); all timestamps UTC.
+- Linux-specific process management (/proc, killpg, sessions); intended for Linux and
+  Termux, no Windows support."""
 
 from __future__ import annotations
 import argparse

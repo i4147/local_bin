@@ -1,9 +1,186 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Summarize internal Python imports, cycles, layers, dead modules, and
-seams.
+r"""PROMPT: import-graph.py is a CLI ("import-graph report") that
+analyzes the internal import structure of one or more Python package roots -- modules, import
+edges (via AST with optional Grimp augmentation), SCC cycles with shortest representative
+cycles, fan-in/fan-out metrics, god modules with importer clustering, layer violations, dead
+modules, deferred/dynamic imports, git churn -- and renders the result as markdown, JSON,
+Mermaid or DOT.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI in a Linux/Termux bin repo; first line is the Termux env-python
+  shebang (hash-bang followed by /data/data/com.termux/files/usr/bin/env python); begins with
+  "from __future__ import annotations".
+- Stdlib: argparse, ast, collections (defaultdict, deque), dataclasses (asdict, dataclass,
+  field), fnmatch.translate, json, os, pathlib.Path, re, sys, typing; lazily imported:
+  tomllib, subprocess, grimp (optional third-party). No other third-party dependency;
+  everything degrades to the AST resolver when Grimp is absent or fails.
+
+FUNCTIONAL REQUIREMENTS
+- CLI: argparse (prog defaults to the script name, description "Report internal dependencies
+  in a Python package.") with one required subcommand "report" whose options are: roots
+  (type=Path, nargs="*", default [Path()], help "package root(s), e.g. src/shop (default:
+  current directory)"); --since (default "12mo", help "Git history window (default: 12mo)");
+  --format (choices mermaid, dot, json, markdown; default markdown); --max-nodes (int,
+  default 100, help "maximum graph nodes for Mermaid/DOT"; values < 1 -> parser.error(
+  "--max-nodes must be at least 1")); --layers (help text 'layer order, e.g. "api >
+  services > core"', a ">"-separated list overriding configuration); --include-type-checking
+  (store_true, help "include TYPE_CHECKING-only imports as edges").
+- Module discovery (discover_modules): recursive *.py walk of each root via _scandir_glob;
+  skip paths whose relative parts start with "." or equal __pycache__, venv or .venv; a
+  trailing __init__ component is dropped; the module name is "{root.name}.{dotted relative
+  path without .py}" (a root-level __init__.py maps to just the root name). Multiple roots
+  merge first-wins; duplicate names keep the first root.
+- Import extraction (parse_imports): ast.parse each module (SyntaxError -> no sites); an
+  ast.NodeVisitor tracks nesting: imports at module level are "runtime", inside function/
+  async-function bodies "deferred", inside an "if TYPE_CHECKING:" test (Name or Attribute
+  test named TYPE_CHECKING) "type_checking" -- the if-body is visited once with the flag
+  raised, the else branch normally. Plain "import a.b" resolves to the longest known dotted
+  prefix of a.b. "from X import y" resolution (resolve_from_import): the from-prefix is the
+  from-module for absolute imports, or for relative imports (level > 0) the containing
+  package (module_package: the module itself for __init__.py else its parent) with level-1
+  trailing components removed, joined with the from-module when present; for each imported
+  alias (skipping "*") the candidate is prefix.alias (bare alias when the prefix is empty);
+  when the candidate is a known module it becomes the target and the from-module target is
+  dropped, otherwise the longest known prefix of the candidate (i.e. the from-module) is the
+  target. Dynamic imports -- calls to __import__ or *.import_module with a constant string
+  first argument -- are recorded with kind "dynamic". Every string constant in the module
+  (including dynamic import arguments) is collected into a literals set. Sites whose target
+  equals their own module are dropped.
+- Analysis (analyze): raises ValueError("No Python modules found under {roots}") when a scan
+  finds nothing; unreadable/non-utf-8 files raise OSError("Cannot read {path}: {exc}").
+  type_edges are the (source, target) pairs of type_checking sites; runtime sites are all
+  others (plus type_checking sites when --include-type-checking); ast_edges derive from
+  runtime sites. When Grimp imports, edges = union of Grimp edges (grimp.build(root.name)
+  with root.parent temporarily first on sys.path, find_modules_directed_imported_by per
+  module, self-edges and non-local targets dropped) and ast_edges, minus type_checking-only
+  edges when excluded, engine "grimp + ast sites"; on ImportError a warning "Grimp is not
+  installed; using the AST resolver (no __init__ re-export resolution)." is recorded
+  (engine stays "ast"); any other Grimp failure records "Grimp could not build this package
+  ({exc}); using the AST resolver.".
+- Entry points: modules declared in [project.scripts] of each root's pyproject.toml (the
+  module part of "module:function" values, read only when a [tool.import-graph] layers string
+  exists), plus modules whose file path contains a __main__ component, conftest.py, a
+  migrations component, or is named setup.py.
+- String references: a module is "string referenced" when any of its four name forms (full
+  dotted name, name without the root prefix, and both with "." replaced by "/") appears as a
+  substring of any collected string literal; these are never reported dead.
+- Churn (churn_counts): "git -C {root} rev-parse --show-toplevel" (10 s timeout) then
+  "git -C {repo} log --since={since} --name-only --format=%x1e%H --" (30 s timeout); commits
+  are split on the \\x1e sentinel; each file touched by a commit that lies under the analyzed
+  root increments its repository-relative posix path count once per commit. Git failures
+  record warnings ("Git history unavailable; churn is reported as zero." /
+  "Could not read Git churn history ({exc}); churn is reported as zero.") and yield zero
+  churn; shallow clones warn "Shallow clone detected; churn counts may be incomplete.";
+  empty results warn "No Git commits touching this package found for --since {since}.".
+- Report (make_report): per module (sorted) fan_in, fan_out, instability = fan_out /
+  (fan_in + fan_out) (0.0 when both zero, rounded to 3), god_score = fan_in * (1 -
+  instability) (rounded to 3), path relative to the common root, and churn (commits within
+  --since touching the file, keyed by repo-relative path, 0 when unavailable). God modules
+  are the top 3 fan-in modules by (-god_score, -churn, module), each annotated with importer
+  clusters. Cycles: Tarjan SCC (components of size > 1 or with a self-edge, internally
+  sorted) then, per component edge, a BFS from target back to source producing the shortest
+  cycle; cycles are canonicalized by rotation (lexicographically smallest rotation first,
+  closing back to the start) and sorted by (length, sequence). Layer violations: with a
+  non-empty layer list, any runtime edge whose source layer index is greater (lower in the
+  stack) than its target layer index, reported with source/target, layer names, matching
+  non-type-checking site locations and their count; layer names come from --layers or, when
+  absent, from the [tool.import-graph] "layers" string ("a > b > c") in {root}/pyproject.toml
+  (missing/invalid configuration means no layers and no script entry points). Dead modules:
+  fan_in == 0, not an entry point, no "migrations"/"conftest" component, name not ending
+  ".setup", not string-referenced. The report object keys: root, engine, since, module_count,
+  edge_count, metrics, god_modules, cycles, layer_violations, dead_modules, deferred_imports
+  (asdict of deferred sites), dynamic_imports, string_referenced_modules (sorted), warnings,
+  edges (sorted [source, target] lists).
+- Importer clustering (cluster_importers, attached to god modules): importers of the target
+  (sources with an edge to it); fewer than 2 -> null. Pairwise weights are the overlap of
+  the importers' outgoing sets excluding the target; a single label-propagation pass moves
+  each importer to the highest-weight neighbour label (ties broken by lexicographic label);
+  groups are clusters sorted by (-size, members); the result records count, largest_lines
+  (total source lines of the biggest cluster, 0 default), largest_modules (the first
+  cluster) and clusters.
+- Rendering (render):
+  - json: json.dumps(report, indent=2).
+  - markdown: a level-1 heading "Import graph: `{root name}`", the summary line "{n}
+    modules, {m} internal import edges; engine: {engine}.", then level-2 sections "God
+    modules" (per item "- `{path}`" + space + chr(0x2014) + " fan-in {i}, fan-out {o}, churn
+    {c} commits/{since}, score {s}." plus an optional " Importer seams: {k} clusters;
+    largest {lines} lines ({comma-joined file basenames})."), "Cycles ({n})" ("- " + cycle
+    joined by " " + chr(0x2192) + " " per line, else "None found."), "Layer violations"
+    ("- `{source}`" + " " + chr(0x2192) + " `{target}` ({src layer} imports higher layer
+    {dst layer}; {count} site(s)): " + comma-joined "`{path}:{line}`" locations, else "None
+    found (or no layer configuration)."), "Dead modules", "Deferred imports" and "Dynamic
+    imports" ("- `{source}`" + " " + chr(0x2192) + " `{target}` at `{path}:{line}`", else
+    "None found."), an optional "Warnings" list, closing with "Edges mean **source imports
+    target**.".
+  - mermaid/dot: nodes ranked by (-fan_in - fan_out, module) truncated to --max-nodes with
+    only intra-chosen edges kept; a trailing comment records "Graph truncated to {max} of
+    {total} modules." when truncated. Mermaid: "graph TD" then one ' "{node}"' line per
+    node, ' "{source}" --> "{target}"' per edge and a " %% {warning}" comment. DOT:
+    "digraph imports {", " rankdir=LR;", ' "{node}";' node lines, ' "{source}" ->
+    "{target}";' edge lines, an optional " // {warning}" comment and "}".
+- Exit codes: 0 on success; OSError/ValueError during analysis print "import-graph: error:
+  {exc}" to stderr and return 2. __main__ guard: raise SystemExit(main()).
+
+PUBLIC INTERFACE
+- @dataclass(frozen=True) ImportSite(source: str, target: str, path: str, line: int, kind:
+  str) -- kind is one of runtime, deferred, type_checking, dynamic.
+- @dataclass Analysis(root: Path, modules: dict[str, Path], edges: set[tuple[str, str]],
+  sites: list[ImportSite], warnings: list[str] = [], type_edges: set[tuple[str, str]] = set(),
+  string_refs: set[str] = set(), entry_points: set[str] = set(), engine: str = "ast").
+- Functions (exact signatures): _scandir_glob(root: Path, pattern: str, *, recursive: bool =
+  False) -> Iterator[Path] (os.scandir-based Path.glob/rglob drop-in: same pattern
+  semantics; NotImplementedError for absolute patterns; ValueError for empty non-recursive
+  patterns or non-component "**"; yields nothing for non-directory roots);
+  discover_modules(root: Path) -> dict[str, Path]; module_package(module: str, path: Path)
+  -> str; resolve_module(name: str, modules: set[str]) -> str | None; resolve_from_import(
+  source: str, path: Path, level: int, module: str | None, imported: Iterable[str], known:
+  set[str]) -> set[str]; _is_type_checking_test(test: ast.expr) -> bool; parse_imports(
+  source: str, path: Path, modules: dict[str, Path]) -> tuple[list[ImportSite], set[str]];
+  load_config(root: Path) -> tuple[list[str], set[str]]; grimp_edges(root: Path, modules:
+  dict[str, Path]) -> set[tuple[str, str]]; analyze(roots: list[Path],
+  include_type_checking: bool) -> Analysis; tarjan_scc(nodes: Iterable[str], edges:
+  Iterable[tuple[str, str]]) -> list[list[str]]; shortest_cycles(nodes: Iterable[str],
+  edges: set[tuple[str, str]]) -> list[list[str]]; churn_counts(root: Path, since: str,
+  warnings: list[str]) -> dict[str, int]; layer_name(module: str, layers: list[str]) -> str
+  | None; layer_violations(edges: set[tuple[str, str]], layers: list[str], sites:
+  list[ImportSite]) -> list[dict[str, Any]]; cluster_importers(target: str, edges:
+  set[tuple[str, str]], modules: dict[str, Path]) -> dict[str, Any] | None; make_report(
+  analysis: Analysis, since: str, layers: list[str]) -> dict[str, Any]; graph_nodes(report:
+  dict[str, Any], max_nodes: int) -> tuple[list[str], list[list[str]], bool]; render(report:
+  dict[str, Any], fmt: str, max_nodes: int) -> str; main(argv: list[str] | None = None) ->
+  int.
+
+ARCHITECTURE & ALGORITHMS
+- Pipeline: discover -> parse all modules -> build site list and literal set -> derive edge
+  sets -> optional Grimp augmentation -> entry points and string references -> metrics,
+  cycles, violations, clusters -> render. Analysis is a plain dataclass; the report is a
+  JSON-ready dict.
+- Tarjan SCC is the classic recursive index/lowlink algorithm over sorted nodes; shortest
+  cycles run one BFS per intra-component edge with a seen set, canonicalized by rotation.
+- Fan metrics are set-based (unique importers/importees); instability follows the standard
+  I = fan_out / (fan_in + fan_out) definition.
+- All repository traversal uses the shared _scandir_glob generator (os.scandir, no stat
+  storms, symlinked directories not descended for "**").
+- The common root of all analyzed roots (os.path.commonpath) anchors relative paths in the
+  report.
+
+EDGE CASES & ERROR HANDLING
+- Files with syntax errors contribute no sites; unreadable files abort with exit 2; empty
+  scans abort with exit 2.
+- Grimp is fully optional: ImportError and any build failure fall back to AST edges with a
+  recorded warning.
+- TYPE_CHECKING-only imports never create edges unless --include-type-checking is passed
+  (they are still visible as deferred/type sites in the report).
+- Git is optional: missing repositories, failures and shallow clones degrade to zero churn
+  with warnings rather than errors.
+- Self-imports and imports of unknown modules produce no edges.
+
+NON-FUNCTIONAL
+- Read-only: only reads the working tree and git history; writes nothing.
+- Deterministic: sorted iteration everywhere; cycle canonicalization makes output stable.
+- Performance: linear-ish in module count for parsing, O(V+E) for SCC, BFS-per-edge inside
+  cycles only; graph output truncated to --max-nodes for readability.
+- Output is UTF-8; markdown uses chr(0x2014) and chr(0x2192) as separators described above."""
 
 from __future__ import annotations
 import argparse

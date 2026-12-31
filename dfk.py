@@ -1,4 +1,157 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: dfk.py, a multiprocessing CLI ("cleanimports") that finds
+and removes unused Python imports using LibCST scope/position metadata, with caching, diffs,
+backups, undo, and a check mode.
+
+PURPOSE & SCOPE
+- Implement "cleanimports": scan .py files under the given paths, detect imports whose bound
+  names are never used (conservatively - dynamic code, __init__.py, try blocks, __future__,
+  star imports, noqa comments, and explicit re-exports are never touched), report them, and
+  optionally rewrite the files with the unused aliases removed, inserting pass where a block
+  would become empty.
+- Must use libcst (CSTTransformer, CSTVisitor) with metadata providers (PositionProvider,
+  ParentNodeProvider, ExpressionContextProvider, MetadataWrapper) - imports at module top
+  level - plus stdlib argparse, contextlib, dataclasses, difflib, fnmatch, io, json, os,
+  pathlib, shutil, sys, tokenize, typing. Lazy imports inside functions: multiprocessing.Pool,
+  loguru.logger, libcst.helpers.get_full_name_for_node. Entry: main(argv: list[str] | None =
+  None) under a __main__ guard raising SystemExit(main()).
+
+CONSTANTS AND SHARED TYPES
+- PROG: str = "cleanimports"; DEFAULT_WORKERS: int = 4; CACHE_FILE: str =
+  ".cleanimports_cache.json"; CACHE_VERSION: int = 1; BACKUP_SUFFIX: str = ".bak".
+- DEFAULT_EXCLUDED_DIRS = frozenset({".git", ".hg", ".svn", ".bzr", "__pycache__",
+  ".pytest_cache", ".mypy_cache", ".ruff_cache", ".pytype", "node_modules", "venv", ".venv",
+  "env", ".env", "build", "dist", ".eggs", ".tox", ".nox", "site-packages", ".idea",
+  ".vscode"}).
+- class Style: __init__(self, enabled: bool); _wrap wraps text in ANSI SGR (f"\x1b[{code}m
+  {text}\x1b[0m", no-op when disabled); methods bold/dim/red/green/yellow/cyan with codes
+  1/2/31/32/33/36. _color_enabled(mode: str): "always" True, "never" False, otherwise False
+  when NO_COLOR is set or TERM is "dumb", else sys.stdout.isatty() (exceptions -> False).
+- Dataclasses (fields and defaults): _FileTask (frozen, slots): path, display,
+  include_init=False; _UnusedImport (frozen, slots): line, name, fixable=True; _FileResult
+  (slots): path=None, display=None, unused=list, old_source=None, new_source=None,
+  encoding="utf-8", error=None, from_cache=False, properties has_unused (unused non-empty and
+  no error) and fixable_count (count of fixable); _Stats (slots): scanned, with_unused,
+  unused_found, files_modified, removed, errors, cached, all defaulting 0; _ImportInfo: line,
+  col, end_line, aliases, in_try, is_future, has_star.
+
+ANALYSIS ALGORITHM (_analyze_source(source: str, filename: str) -> _FileResult)
+- Parse with cst.parse_module; cst.ParserSyntaxError -> error "parse error: {exc}"; any other
+  exception -> "unexpected parse failure: {exc!r}".
+- Wrap in MetadataWrapper(module, unsafe_skip_copy=True). Usage pass (_UsageVisitor,
+  METADATA_DEPENDENCIES = (ExpressionContextProvider,)): every cst.Name in LOAD context (or
+  without context) records its value as used; SimpleString contents are parsed as expressions
+  via cst.parse_expression and their Name nodes recorded (string annotations); a call whose
+  function name is "cast" gets its first argument string parsed the same way; calls to
+  globals/locals/eval/exec set a dynamic flag; assignments or augmented assignments to __all__
+  record every string element of the assigned list/tuple/set as used. Analysis exceptions ->
+  error "analysis failed: {exc!r}". When dynamic is set, return an empty result (file
+  untouched, no findings).
+- Import collection (_ImportCollector, METADATA_DEPENDENCIES = (PositionProvider,
+  ParentNodeProvider)): record every Import and ImportFrom with its start line/column and end
+  line from PositionProvider, alias list (empty with has_star=True for star imports),
+  is_future=True when importing from __future__, and in_try=True when any ancestor (walked via
+  ParentNodeProvider with an id() cycle guard) is a cst.Try. Exceptions -> error "import
+  collection failed: {exc!r}".
+- Unused detection: skip imports that are in_try, is_future, or has_star; skip when any source
+  line from start to end contains "noqa" (case-insensitive); per alias, skip explicit
+  re-exports (import X as X) and aliases without a bound name (bound name = asname Name value
+  else get_full_name_for_node of the imported name); a bound name absent from the used set is
+  unused. Findings sort by (line, name). _has_noqa(source_lines, start_line, end_line) checks
+  lines[start-1:min(end, len)].
+- Rewriting (_RemoveUnusedImports, METADATA_DEPENDENCIES = (PositionProvider,)): removals are
+  keyed by (start line, start column) mapping to the set of bound names to drop; leave_Import
+  and leave_ImportFrom drop those aliases (never touching star imports or __future__), remove
+  the whole statement via cst.RemoveFromParent when no alias remains, and drop emptied
+  SimpleStatementLines. Then _InsertPass replaces an emptied IndentedBlock body with a
+  SimpleStatementLine containing Pass and an emptied SimpleStatementSuite body with Pass.
+- Validation: the rewritten source must compile with compile(new_source, filename or
+  "<source>", "exec") and re-parse with cst.parse_module; any failure (transform exception
+  "transform failed: {exc!r}", SyntaxError "result failed to compile: {exc}", re-parse
+  "result failed to re-parse: {exc!r}") marks every finding fixable=False and leaves the file
+  unmodified; on success the result carries old_source and new_source.
+
+FILE PROCESSING, WALKING, AND CACHE
+- _process_file(task): skip __init__.py unless include_init (empty result); read bytes
+  (OSError -> "read error: {exc}"); detect encoding with tokenize.detect_encoding and decode
+  (SyntaxError/LookupError/UnicodeDecodeError -> "decode error: {exc}"); run _analyze_source
+  and attach path, display, encoding.
+- _walk_py(root, excludes): a file root yields itself only when its suffix is ".py" and it is
+  not excluded; a directory root recurses via _walk_dir (entries sorted by name, skipping
+  DEFAULT_EXCLUDED_DIRS, directory names matching an exclude glob, non-.py files, and files
+  whose relative posix path or any path part matches an exclude glob via
+  fnmatch.fnmatchcase).
+- _display_path(path): resolved path relative to resolved cwd as posix when possible, else
+  str(path). _cache_key: resolved path string.
+- Cache: JSON {"version": CACHE_VERSION, "entries": {path: {"mtime", "size", "encoding",
+  "unused": [[line, name, fixable], ...]}}}; _load_cache returns {} on missing/corrupt/version
+  mismatch; _cache_lookup requires mtime and size to match a fresh stat; _save_cache writes a
+  ".tmp" sibling then os.replace (OSError -> loguru warning "failed to save cache: {exc}");
+  _result_from_cache rebuilds a _FileResult (from_cache=True) validating each unused item is a
+  (int, str, bool) triple of length >= 3; entries are only cached for results with a path and
+  no error.
+- Cache is enabled only when not --no-cache, not --write, and not --diff.
+
+CLI (_build_parser, prog PROG, description "Find and remove unused imports using libcst.",
+formatter_class argparse.RawDescriptionHelpFormatter, epilog=__doc__ - the module docstring is
+reused verbatim as the help epilog)
+- paths (nargs="*", default ["."], metavar "PATH"); -x/--exclude (append, metavar "GLOB");
+  -i/--include-init (flag, also process __init__.py); -j/--jobs (int, default
+  DEFAULT_WORKERS, metavar "N"); -q/--quiet (flag); mutually exclusive -w/--write, -u/--undo,
+  -c/--check; -d/--dry-run (flag); -D/--diff (flag); -b/--backup (flag); -n/--no-cache
+  (flag); -C/--cache-file (type Path, default None, default path CACHE_FILE);
+  -o/--color (choices auto|always|never, default "auto"); -N/--no-color (flag).
+
+RUNTIME BEHAVIOR (main)
+- --dry-run combined with --write/--undo/--check -> parser.error("--dry-run cannot be
+  combined with --apply, --undo, or --check"); --jobs < 1 -> parser.error("--jobs must be at
+  least 1"). Color mode: "never" when --no-color else --color; Style(enabled=...). Reconfigure
+  loguru: logger.remove() then logger.add(sys.stderr, level="WARNING", format= the exact
+  tag string "<level>{level}: {message}</level>", colorize=_color_enabled(color_mode)).
+- --undo: for each existing path, walk .py files, restore from sibling "<name>.bak" via
+  copy2 and unlink the backup, printing green "restored {display}" per file; no restores ->
+  dim "nothing to undo" and return 1; else bold "restored {n} file(s)" and return 0.
+- Targets: union of walks over the given paths, deduplicated by resolved path; nonexistent
+  paths log an error and count in stats. No targets: log "no .py files found" (info, only when
+  error-free), print summary, return 2 when errors else 0.
+- Cached files are reported immediately and re-cached; remaining tasks run in a
+  multiprocessing.Pool(processes=args.jobs) with imap_unordered(_process_file, tasks,
+  chunksize=4); KeyboardInterrupt prints "\ninterrupted" to stderr and returns 130.
+- Per-result output (_print_result): errors log "{display}: {error}"; files without findings
+  print dim "ok {display}" only when not quiet/check/write; files with findings print the
+  bold display, then per finding "  {line:>5 (cyan)}  {name (red)}" plus yellow "  (manual)"
+  when not fixable, then the colored unified diff when --diff (fromfile "a/{display}", tofile
+  "b/{display}"; +++/--- bold, @@ cyan, + green, - red), then a blank line. Under --write the
+  file is rewritten (see below) and green "  applied" printed unless quiet; write failures log
+  "{display}: write failed: {exc}" and count as errors.
+- Writes (_apply_write(path, new_source, encoding, backup)): optional copy2 to "<name>.bak";
+  encode with the file's detected encoding; write "<name>.cleanimports_tmp" then os.replace
+  over the original; on exception unlink the temp (suppressing OSError) and re-raise.
+- Summary (_print_summary(stats, style, *, applied, check)): bold "Summary" then rows
+  f"  {label:<{width}}  {value:>6}" - Files scanned, Files with unused imports, Unused
+  imports found, plus Files modified and Imports removed when applied, Files with errors
+  (red when nonzero), and Files served from cache when nonzero. Unused count is yellow when
+  nonzero under --check.
+- Exit codes: 130 on interrupt; 2 when any errors (or no targets with errors); 1 when
+  --check and unused_found > 0; 0 otherwise.
+
+EDGE CASES & ERROR HANDLING
+- Never modify files containing dynamic constructs (globals/locals/eval/exec), imports inside
+  try blocks, __future__ imports, star imports, noqa-marked lines, explicit re-exports, or
+  __init__.py (unless --include-init).
+- Rewrite failures leave the original file untouched and downgrade findings to "manual".
+- Unreadable/undecodable files become error results; the run continues.
+- Encoding is preserved (detected via tokenize, including BOM/cookie handling); atomic
+  replace via same-directory temp file.
+
+NON-FUNCTIONAL
+- Deterministic: sorted directory iteration, findings sorted by (line, name), cache keyed by
+  resolved path with mtime+size validation.
+- Performance: parallel analysis via a process pool (default 4 workers, chunksize 4);
+  per-file work is one parse plus metadata passes; the cache avoids re-analysis for unchanged
+  files in read-only modes.
+- Runs on Linux/Termux with Python 3.11+; requires the libcst package."""
+
 from __future__ import annotations
 import argparse
 import contextlib

@@ -1,18 +1,246 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-git-trim — bulk-safe local branch cleanup.
+r"""PROMPT: git_trim.py -- "git-trim", a Typer-based CLI for bulk-safe
+local git branch cleanup that detects branches whose work already landed on the mainline
+(ancestor, patch-id, or squash/combined-diff detection), refuses unsafe deletions, journals
+every deletion for undo, and can prune stale remote-tracking refs.
 
-Finds branches whose work has already landed on the mainline (via
-ancestor, patch-id, or combined-diff / squash detection) and refuses
-to delete anything unsafe (current branch, checked out elsewhere,
-rebasing/bisecting, matched by --keep, unmerged and active, pinned by
-a superproject, or referenced as an upstream by another local branch).
-Every deletion is journaled to `.git/trim-log.jsonl` so `git-trim
-undo` can restore it.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (Termux shebang; requires typer, rich, loguru; uses
+  datetime.UTC and enum.StrEnum). Commands: scan, delete, undo, prune-remote.
+- Never deletes: the current branch, branches checked out in another worktree or being
+  rebased/bisected, branches matched by --keep, unmerged-and-active branches, branches pinned
+  by a superproject working tree, or branches referenced as upstream by another local branch
+  (that last one only warns).
+- Every deletion is journaled to .git/trim-log.jsonl (JSONL) so "undo" can restore it.
+- Exit codes: 0 ok; 1 error; 10 candidates found (scan, and delete dry run / non-act).
 
-Exit codes: 0 ok, 1 error, 10 candidates found (scan/dry-run).
+MODULE CONSTANTS
+- __version__ = "2.0.0"; APP_NAME = "git-trim"; EXIT_OK = 0; EXIT_ERROR = 1;
+  EXIT_CANDIDATES = 10.
+- DEFAULT_KEEP = ("main", "master", "develop"); DEFAULT_STALE_DAYS = 30; DEFAULT_KEEP_OPTION
+  = "main,master,develop"; TRIM_LOG_NAME = "trim-log.jsonl".
+- _DIFF_OPTS = ("--no-color", "--no-ext-diff", "--no-textconv", "--full-index",
+  "--submodule=short", "--ignore-submodules=none"); _GIT_CONFIG = ("-c",
+  "diff.relative=false") (prepended to every git invocation).
+- _FOR_EACH_REF_FORMAT = "%(refname)%00%(objectname)%00%(committerdate:iso-strict)%00
+  %(upstream)%00%(upstream:track)"; _AHEAD_RE = re.compile(r"ahead (\d+)"); _BEHIND_RE =
+  re.compile(r"behind (\d+)").
+- _OPERATION_FILES = (("rebase-merge/head-name", "being rebased"), ("rebase-apply/head-name",
+  "being rebased"), ("BISECT_START", "being bisected")).
+- _MERGED_CELL = {MERGED: ("yes", "green"), UNMERGED: ("no", "yellow"), UNKNOWN: ("?",
+  "magenta")}.
+- __all__ exports: Branch, BranchReport, Classification, DeleteOutcome, GitError, Mainline,
+  Method, PruneOutcome, ScanResult, UndoOutcome, Verdict, app, classify_branches,
+  delete_branches, list_branches, main, prune_remote, scan_branches, undo_deletions.
+- At import: logger.disable(__name__) (loguru); the CLI root callback re-enables it.
 
-"""
+PUBLIC INTERFACE - CLASSES
+- GitError(RuntimeError): every git/plumbing failure.
+- @dataclass(frozen=True) Branch: name: str; sha: str; last_commit_at: datetime; upstream:
+  str = ""; upstream_gone: bool = False; ahead: int = 0; behind: int = 0; @property ref ->
+  f"refs/heads/{name}"; @property upstream_short -> upstream with "refs/remotes/" or
+  "refs/heads/" stripped.
+- @dataclass(frozen=True) Mainline: label: str; sha: str; branch: str | None.
+- class Classification(StrEnum): MERGED = "merged"; UNMERGED = "unmerged"; UNKNOWN =
+  "unknown".
+- class Method(StrEnum): ANCESTOR = "ancestor"; PATCH_ID = "patch-id"; SQUASH = "squash".
+- @dataclass(frozen=True) Verdict: classification: Classification; method: Method | None =
+  None; detail: str = "".
+- @dataclass BranchReport: branch: Branch; verdict: Verdict; age_days: int; safe: bool =
+  False; reasons: list[str]; warnings: list[str]; @property classification / method (from
+  verdict); to_dict() -> {branch, sha, last_commit (isoformat), age_days, upstream (short or
+  None), upstream_gone, unpushed_commits (ahead), classification, merged (True/False/None),
+  method (or None), detail, safe, reasons, warnings}.
+- @dataclass ScanResult: mainline: str; shallow: bool; stale_days: int; reports:
+  list[BranchReport]; @property candidates -> safe reports; to_dict() -> {mainline, shallow,
+  stale_days, candidates (count), branches (report dicts)}.
+- @dataclass DeleteOutcome: deleted: list[BranchReport]; failed: list[tuple[BranchReport,
+  str]]; log_path: Path | None = None.
+- @dataclass UndoOutcome: restored: list[tuple[str, str]]; skipped: list[str]; failed:
+  list[tuple[str, str]]; @property empty -> all three empty.
+- @dataclass PruneOutcome: command: str; executed: bool; pruned: list[str]; orphaned:
+  list[str].
+
+PUBLIC INTERFACE - FUNCTIONS (exact signatures)
+- _git_env() -> dict[str, str]: os.environ copy with LC_ALL=C and LANGUAGE=C (stable git
+  output parsing).
+- run_git(repo: Path, args: Sequence[str], *, check: bool = True, stdin: str | None = None)
+  -> subprocess.CompletedProcess[str]: subprocess.run(["git", "-c", "diff.relative=false",
+  *args], cwd=repo, input=stdin, stdin=DEVNULL when no input, capture_output=True,
+  encoding="utf-8", errors="replace", check=False); OSError -> GitError(f"cannot run git in
+  {repo}: {exc}"); check failures -> GitError(f"git {' '.join(args)} failed (exit {rc}):
+  {stderr or stdout or 'no output'}").
+- _lines(text: str) -> list[str]: stripped non-empty lines.
+- ensure_repository(repo: Path) -> None: GitError(f"{repo} is not a directory") or
+  f"{repo} is not inside a git repository" (via rev-parse --git-dir).
+- git_common_dir(repo: Path) -> Path: rev-parse --git-common-dir, resolved relative to repo.
+- is_shallow(repo: Path) -> bool: rev-parse --is-shallow-repository == "true".
+- _patch_id_pipeline(repo: Path, producer_args: Sequence[str], stdin_lines:
+  Iterable[str] | None = None) -> list[tuple[str, str]]: spawns the producer git command
+  piped into "git patch-id --stable" using tempfile.TemporaryFile for stdin and producer
+  stderr; returns (patch_id, commit) pairs from two-token output lines; producer or consumer
+  failure raises GitError.
+- list_branches(repo: Path) -> list[Branch]: for-each-ref over refs/heads/ with
+  _FOR_EACH_REF_FORMAT (NUL-separated fields), datetime.fromisoformat for the commit date,
+  upstream_gone when "gone" appears in the track field, ahead/behind parsed from the track
+  field; sorted by name.
+- current_branch(repo: Path) -> str | None: symbolic-ref --quiet HEAD; None unless it is
+  refs/heads/*.
+- _operation_branches(worktree: Path) -> list[tuple[str, str]] / worktree_branches(repo:
+  Path) -> dict[str, str]: map branch name -> human reason for branches checked out in any
+  worktree (f"checked out in worktree {path}") or mid-operation there (f"{state} in worktree
+  {path}", from _OPERATION_FILES under each worktree's absolute git dir).
+- superproject_pins(repo: Path) -> tuple[str, list[str]] | None: when inside a submodule,
+  returns the superproject working tree and the SHAs pinned at HEAD:{relative} and
+  :{relative} for the submodule path.
+- _pinned_branches(repo: Path, mainline: Mainline) -> dict[str, str]: branches containing a
+  pinned SHA that is not an ancestor of the mainline -> f"superproject {superproject} pins
+  {sha[:8]}, which is not on {mainline.label}".
+- resolve_mainline(repo: Path, requested: str | None, branches: Sequence[Branch]) ->
+  Mainline: an explicit name resolves to a local branch (branch=name) or, failing that, any
+  rev-parse-able commit (branch=None); else GitError(f"mainline {requested!r} is neither a
+  local branch nor a known commit"). Auto-detection tries refs/remotes/origin/HEAD's branch,
+  then "main", then "master" among local branches; failure -> GitError(f"cannot find a
+  mainline branch (tried {candidates}); pass --main <branch>").
+- classify_branches(repo: Path, branches: Sequence[Branch], mainline: Mainline, *, shallow:
+  bool = False) -> dict[str, Verdict]: batch classification (algorithm below).
+- parse_keep(value: str) -> list[str]: comma-split, stripped, non-empty.
+- matches_keep(name: str, keep: Iterable[str]) -> bool: fnmatch.fnmatchcase on lowercased
+  name vs lowercased patterns.
+- assess_safety(report: BranchReport, *, current: str | None, in_use: dict[str, str], keep:
+  Iterable[str], stale_days: int, dependents: Sequence[str] = (), pinned: str | None = None)
+  -> None: mutates report.reasons/warnings/safe (rules below).
+- scan_branches(repo: Path, *, mainline: str | None = None, stale_days: int =
+  DEFAULT_STALE_DAYS, keep: Iterable[str] = DEFAULT_KEEP, pattern: str | None = None, now:
+  datetime | None = None) -> ScanResult: orchestrates everything; ValueError("stale_days
+  must not be negative") guard; age_days = max((now or datetime.now(UTC)) minus
+  last_commit_at).days, 0); examined branches exclude the mainline branch and are filtered
+  by fnmatch.fnmatchcase(name, pattern) when given; dependents map built from branches whose
+  upstream starts with refs/heads/.
+- trim_log_path(repo: Path) -> Path: git_common_dir / TRIM_LOG_NAME.
+- _read_trim_log(path: Path) -> tuple[list[dict[str, Any]], list[str]]: JSONL entries
+  (validated to have str "branch" and "sha"); malformed lines are warned and returned
+  separately.
+- _write_trim_log(path: Path, entries, unreadable) -> None: deletes the file when nothing
+  remains; otherwise writes unreadable lines first, then json.dumps(entry, sort_keys=True)
+  per line.
+- delete_branches(repo: Path, reports: Iterable[BranchReport]) -> DeleteOutcome: only safe
+  reports; re-verifies each tip with rev-parse --verify --quiet (mismatch -> failed
+  "branch changed since it was scanned"); appends a journal entry {"run": UTC ISO timestamp
+  with microseconds, "branch", "sha", "upstream" (short, "" when gone), "classification",
+  "method" (or None), "deleted_at": UTC ISO seconds} BEFORE git branch -D -- name; failures
+  are recorded and their journal entries from this run are removed in a rewrite pass.
+- undo_deletions(repo: Path, *, all_runs: bool = False) -> UndoOutcome: restores entries
+  (default: only the last run, by the final entry's "run" value); existing branch at the
+  same sha -> skipped; at a different sha -> failed f"exists at {sha[:8]}; the deleted tip
+  was {sha}" (entry kept); otherwise git branch -- name sha, then best-effort git branch
+  --set-upstream-to={upstream}; consumed entries are removed from the log.
+- _tracking_refs(repo: Path, remote: str) -> set[str]: refs/remotes/{remote}/* minus HEAD.
+- prune_remote(repo: Path, remote: str = "origin", *, execute: bool = False) ->
+  PruneOutcome: GitError(f"no remote named {remote!r}") when absent; dry run compares local
+  tracking refs with git ls-remote --heads (no network mutation), execute runs git fetch
+  --prune; orphaned lists local branches whose upstream is a pruned ref; command string
+  f"git fetch --prune {remote}".
+- render_scan_table(result: ScanResult, console: Console) -> None; render_delete_plan(
+  candidates: Sequence[BranchReport], kept: int, console: Console) -> None: rich rendering
+  (formats below).
+- configure_logging(verbosity: int) -> None: loguru stderr sink at WARNING (0) / INFO (1) /
+  DEBUG (>= 2), format "<level>{level: <7}</level> {message}", colorize on tty, and
+  logger.enable(__name__).
+- main() -> None: app(); guard "if __name__ == '__main__': raise SystemExit(main())".
+
+CLASSIFICATION ALGORITHM (classify_branches + helpers)
+- Fast path: for-each-ref --merged={mainline.sha} -> Verdict(MERGED, ANCESTOR, f"tip is
+  reachable from {label}"); shallow clones get Verdict(UNKNOWN, None, "shallow clone:
+  history is incomplete") instead of deeper analysis.
+- For pending branches build a commit graph via git rev-list --parents --stdin fed the
+  branch tips plus ^mainline; walk each branch side: commits with 2+ parents are merges,
+  others are commits; parents missing from the graph become boundaries.
+- Branches with no boundary -> UNKNOWN "no common history with {label}"; with no non-merge
+  commits -> UNKNOWN "only merge commits ahead of {label}".
+- Batch compute patch-ids for all side commits (git log --no-walk --no-merges -p
+  --format="commit %H" --stdin piped to git patch-id --stable, with _DIFF_OPTS) and find
+  dirty merges (git log --no-walk --cc -p output containing "diff --cc "/"diff --combined "
+  lines).
+- _MainlineIndex(repo, mainline_sha, boundaries): patch-id -> mainline commits, restricted
+  by git merge-base --octopus roots (excludes mainline history before the fork points);
+  find(patch_id, source) returns the first commit with that patch-id that is NOT an ancestor
+  of source (memoized merge-base --is-ancestor; non-0/1 exit is a GitError).
+- Verdict per branch (_judge): no commits with a patch-id -> UNKNOWN "commits ahead of
+  {label} change no files"; all patch-ids found and no dirty merges -> MERGED / PATCH_ID /
+  f"{_plural(n, 'commit')} found on {label} by patch-id"; otherwise, when the side has more
+  than one commit or any merge, try squash heads (first-parent walk from the tip stopping at
+  missing/evil commits, plus the tip, where all uncovered commits remain reachable): the
+  combined diff (git diff mainline...head through patch-id) matching the index -> MERGED /
+  SQUASH / f"combined diff equals {match[:8]} on {label}"; else UNMERGED with f"{len
+  (missing)} of {_plural(n, 'commit')} not on {label}" or "a merge commit carries changes
+  that are not on {label}".
+- _plural(count, noun): f"{count} {noun}" for 1, else f"{count} {noun}{'es' if noun ends
+  with s/x/ch/sh else 's'}".
+
+SAFETY RULES (assess_safety)
+- reasons (any makes the branch unsafe): "current branch"; the in_use message (worktree or
+  rebase/bisect); "protected by --keep"; the pinned message; for UNKNOWN f"merge status
+  unknown ({detail})"; for UNMERGED: "unmerged and has no remote upstream" (no refs/remotes/
+  upstream), f"unmerged and its upstream {short} is gone", f"unmerged with {_plural(ahead,
+  'commit')} not pushed to {short}", or f"unmerged and active (last commit {age}d ago,
+  --stale {stale_days})" when age < stale_days.
+- warnings: UNMERGED without any reason -> "not merged: once deleted, the work exists only
+  on {short} (prune-remote checks that it is still there)"; dependents -> "deleting it
+  leaves {names} without an upstream".
+- safe = no reasons.
+
+CLI SURFACE (typer app; name "git-trim", help "Bulk-safe branch cleanup: finds squash/rebase
+merges, refuses unsafe deletions.", no_args_is_help=True, add_completion=False)
+- Root callback: --verbose/-v (counted; -v info, -vv debug) and eager --version (prints
+  f"git-trim {__version__}", exit 0).
+- Shared option aliases: --repo/-C PATH (default Path(), help "Repository to work on (any
+  directory inside it)."); --main/--base (mainline; default auto origin/HEAD's branch, else
+  main, else master); --stale INT min 0 default 30; --keep STR default "main,master,develop"
+  (comma-separated names/globs, case-insensitive); --pattern STR glob; --json bool; --yes/
+  -y bool; --dry-run/-n bool ("wins over --yes").
+- scan: prints the JSON ScanResult (indent 2) with --json, else a rich table (columns
+  Branch / Last commit / Merged? / Method / Safe? / Notes; title "git-trim scan - mainline:
+  {label}"; merged cell yes/no/?; safe branches bold with "yes" green else "NO" red; notes =
+  reasons or detail plus "warning: ..." parts joined with "; "); shallow note "Shallow
+  clone: only plain merges can be detected here."; footer f"{count} of {n} can be deleted
+  safely (`git-trim delete` previews, `git-trim delete --yes` deletes)." or "Nothing to trim
+  ({n} examined)."; exit 10 when candidates exist else 0.
+- delete: dry run is the default; --yes and not --dry-run acts. --json payload {dry_run,
+  mainline, kept, would_delete (report dicts, empty when acting), deleted, failed
+  ({branch, error}), undo_log}; human output: "Nothing safe to delete." / delete-plan table
+  ("Dry run - nothing was deleted. Would delete {n}:" with rows "  {name}" bold, tip sha[:8]
+  dim, notes; footer "Re-run with --yes to delete ({kept} kept; `git-trim scan` explains
+  why).") / per-branch "deleted {name} (was {sha[:8]})" (green) and "FAILED  {name}: {error}"
+  (bold red) plus f"Deleted {n}. Undo with `git-trim undo`."; exit: 0 when no candidates,
+  10 when not acting, else 1 on any failure else 0.
+- undo: --all restores every logged branch, not just the last delete; output "Nothing to
+  undo." / "restored {name} at {sha[:8]}" (green) / "skipped  {name}: already exists at the
+  logged commit" (dim) / "FAILED   {name}: {reason}" (bold red); exit 1 on failures else 0.
+- prune-remote: --remote STR default "origin", --yes, --dry-run; prints "Ran: git fetch
+  --prune {remote}" or "Dry run - would run: git fetch --prune {remote} (re-run with
+  --yes)"; "{pruned|would prune} {remote}/{name}" (yellow) per stale ref; "No stale
+  remote-tracking branches." when none; orphaned note "Local branches left without an
+  upstream"/"Would lose their upstream" + ": {names}".
+- GitError inside commands is caught by a context manager that prints "error: {exc}" (bold
+  red, to stderr Console) and exits 1.
+
+EDGE CASES & ERROR HANDLING
+- All git invocations force LC_ALL/LANGUAGE=C and -c diff.relative=false for stable output.
+- Branches that changed between scan and delete are never deleted (tip re-verified).
+- Journal entries are written before the deletion attempt and rolled back for failed ones.
+- Malformed trim-log lines are preserved (rewritten first), never silently dropped.
+- Unknown mainline, missing remote, non-repo paths, and negative --stale are hard errors.
+- Shallow clones and branches without common history are never guessed as merged.
+
+NON-FUNCTIONAL
+- Dry-run is the default everywhere; nothing mutates the repository without --yes.
+- Batch git calls (one rev-list, one patch-id pipeline per commit set, one index build per
+  scan) instead of per-branch process storms; memoized ancestor checks.
+- Deterministic ordering: branches sorted by name; pruned refs sorted; JSON keys
+  sort_keys=True in the journal.
+- Rendering uses rich (Console, Table, Text imported lazily in the render helpers); logging
+  goes to stderr so stdout stays clean for --json."""
 
 from __future__ import annotations
 from contextlib import contextmanager

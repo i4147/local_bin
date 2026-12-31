@@ -1,17 +1,173 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Batch-check user-supplied HTTP(S) URLs using pycurl.
+r"""PROMPT: urllist_checker.py -- "urllist-check", a pycurl-based
+batch checker for lists of HTTP(S) URLs that performs ranged GET requests with per-host
+throttling, follows redirects hop by hop, captures TLS certificate details, applies
+status/content/TLS assertions, and reports table, JSON or CSV output; single-file CLI
+for Linux/Termux (shebang '#!/data/data/com.termux/files/usr/bin/env python'),
+Python 3.11+.
 
-Install: python -m pip install pycurl
+PURPOSE & SCOPE
+- Check user-supplied URLs (no crawling). Inputs may be files of URLs (one per line,
+  '#' comments and blank lines ignored), '-' for stdin, or literal URL arguments that
+  are not readable files.
+- Hard dependency: pycurl. On ImportError print "urllist-check requires pycurl. Install
+  it with: python -m pip install pycurl" to stderr and exit with status 3.
 
-Examples:
-    python urllist_check.py urls.txt --concurrency 20 --per-host 2 cat
-    urls.txt | python urllist_check.py - --expect
-    '*.example.com/health=200' python urllist_check.py
-    https://example.com --format json
+FUNCTIONAL REQUIREMENTS
+- Exact argparse surface (main, prog="urllist-check", description "Check a list of
+  HTTP(S) URLs without crawling."): inputs (nargs="+"); --concurrency (int, default
+  20); --per-host (int, default 2); --timeout (float, default 10, seconds);
+  --expect (append, default [], metavar PATTERN=STATUS, status may be comma-separated);
+  --expect-content (append, default [], metavar PATTERN=TEXT, or JSON to validate
+  syntax); --fail-on (append, default [], e.g. status>=500 or tls<14d); --format
+  (choices table|json|csv, default table); --follow (store_true, follow redirects and
+  report each hop); --max-redirects (int, default 5); --insecure (store_true, disable
+  TLS verification but still report cert details); --http2 (store_true, request
+  HTTP/2 via CURL_HTTP_VERSION_2TLS when libcurl supports it); --retries (int,
+  default 2, connect/timeout errors only).
+- Validation via parser.error: "--concurrency and --per-host must be at least 1";
+  "--timeout must be greater than zero"; "--max-redirects and --retries must be zero
+  or greater". Malformed --expect/--expect-content values error with "{option} expects
+  PATTERN=VALUE, got {value!r}". --fail-on conditions must fullmatch
+  "status\s*(>=|<=|==|=|>|<)\s*\d{3}" or "tls\s*(>=|<=|==|=|>|<)\s*\d+(?:\.\d+)?d"
+  (validated up front and again per result).
+- Requests: ranged GET ("Range: 0-1023" via pycurl.RANGE, header
+  "Accept-Encoding: identity", user agent "urllist-check/1.0", NOSIGNAL 1,
+  FOLLOWLOCATION 0 -- redirects are followed manually). CONNECTTIMEOUT_MS =
+  min(timeout, 10)*1000; TIMEOUT_MS = timeout*1000. Body capped at MAX_BODY_BYTES =
+  1_000_000 bytes (write callback returns 0 past the cap and sets body_truncated).
+  Header callback decodes iso-8859-1, tracks the latest status via
+  ^HTTP/\S+\s+(\d{3}) (clearing headers on each new status line) and stores
+  casefolded name/value pairs.
+- Retries: only pycurl errors in RETRYABLE_CURL_ERRORS = {E_COULDNT_CONNECT,
+  E_OPERATION_TIMEDOUT, E_COULDNT_RESOLVE_HOST, E_COULDNT_RESOLVE_PROXY} are retried
+  (retries extra attempts), with backoff sleep min(0.25*2**attempt +
+  random.uniform(0, 0.15), 1.5). A deliberate body-cap CURLE_WRITE_ERROR is treated as
+  success (intentional truncation), not an error. HTTP 429 is never retried.
+- Redirect following: when --follow and the status is in REDIRECT_CODES =
+  {301, 302, 303, 307, 308} and a Location header exists, resolve the next URL with
+  urljoin + normalize_url; a repeated URL sets transport_error "redirect loop
+  detected"; exceeding max_redirects sets "maximum redirects exceeded ({n})"; an
+  invalid redirect target sets "invalid redirect URL: {exc}". Every hop (status + URL)
+  is recorded.
+- Assertions: --expect checks membership of the final status in the comma-separated
+  set (failure "expected status {expected} for {pattern}; got {status}"); --expect-
+  content value "json" validates the body parses as JSON ("expected JSON content for
+  {pattern}") else casefolded substring search ("expected content {expected!r} for
+  {pattern}"); --fail-on appends "fail-on condition matched: {condition}" when the
+  comparison holds. Patterns match by host (casefolded, with :port) or host+path when
+  the pattern contains "/", using fnmatch.fnmatchcase.
+- Output: table (default) -- header STATUS, URL, REDIRECT CHAIN, TOTAL, TTFB, TLS
+  DAYS, BYTES, FAILURE; "-" for missing values; times as "{v:.3f}s"; TLS days
+  "{v:.1f}"; redirect chain is hops joined by space + chr(0x2192) (rightwards arrow)
+  + space with "{status} {url}" per hop ("?" for None status); failures joined ";
+  " (transport_error appended); columns padded with ljust to the max width, separated
+  by two spaces, rows rstripped. json -- json.dumps(list, indent=2) of each Result
+  via asdict plus a "redirect_chain" string field. csv -- csv.DictWriter over
+  CSV_FIELDS with lineterminator "\n" (assertion failures joined " | ").
+- Exit codes: 3 when any transport_error; else 2 when any assertion failure contains
+  "fail-on condition matched: tls"; else 1 when any assertion failures; else 0.
+  Invalid input URLs are reported as results with transport_error "invalid URL: {exc}".
+- Display order matches the supplied URL order (sort by index in the raw input list;
+  invalid URLs keep their position at the front).
 
-"""
+PUBLIC INTERFACE
+- Constants: MAX_BODY_BYTES: int = 1_000_000; REDIRECT_CODES: set[int] = {301, 302,
+  303, 307, 308}; RETRYABLE_CURL_ERRORS: set[Any] (the four pycurl codes above);
+  CSV_FIELDS: list[str] = ["url", "status", "redirect_chain", "total_seconds",
+  "ttfb_seconds", "tls_subject", "tls_issuer", "tls_not_after", "tls_days_remaining",
+  "content_type", "body_bytes", "body_truncated", "assertion_failures",
+  "transport_error", "curl_command"].
+- @dataclass Hop(status: int | None, url: str).
+- @dataclass Result(url: str, status: int | None = None, redirects: list[Hop] =
+  field(default_factory=list), total_seconds: float | None = None, ttfb_seconds:
+  float | None = None, tls_subject/issuer/not_after: str | None = None,
+  tls_days_remaining: float | None = None, content_type: str | None = None,
+  body_bytes: int = 0, body_truncated: bool = False, assertion_failures: list[str] =
+  field(default_factory=list), transport_error: str | None = None,
+  curl_command: str = "").
+- class HostLimiter with __init__(self, limit: int) -> None and acquire(self, host:
+  str) -> threading.BoundedSemaphore: per-host BoundedSemaphore(limit) cache guarded
+  by a threading.Lock; acquire() blocks on the semaphore; callers release it after
+  the hop completes.
+- normalize_url(value: str) -> str: strip; reject empty ("empty URL"), non-http(s)
+  schemes ("only http:// and https:// URLs are supported"), missing hostname ("URL is
+  missing a hostname"), embedded credentials ("URLs containing embedded credentials
+  are not supported"); touch parsed.port to trigger malformed-port errors; default
+  empty path to "/"; prefix "https://" when no "://" is present.
+- read_urls(inputs: list[str]) -> list[str]: "-" reads stdin; each other item tries
+  utf-8 file read and falls back to treating the item itself as a literal URL on
+  OSError/UnicodeError; blank lines and lines starting "#" are skipped.
+- parse_patterns(values: list[str], option: str) -> list[tuple[str, str]]: split on
+  the last "=", both sides non-empty, pattern casefolded.
+- host_and_path(url: str) -> tuple[str, str] and matches_pattern(pattern: str,
+  url: str) -> bool as described above.
+- make_curl_command(url: str, timeout: float, follow: bool, max_redirects: int) ->
+  str: reproducible command "curl --include --range 0-1023 --max-time {timeout}"
+  (plus "--location --max-redirs {n}" when follow) with the URL reduced to
+  scheme/netloc/path (query and fragment stripped to avoid leaking secrets),
+  shlex.quoted and space-joined.
+- _header_value(cert: dict, key: str) -> str | None: case-insensitive lookup.
+- _certificate_info(curl: Any) -> tuple[str | None, str | None, str | None,
+  float | None]: read pycurl.INFO_CERTINFO (None tuple on AttributeError/pycurl.error
+  or empty); take the first certificate's Subject/Issuer/"Expire date" headers; parse
+  the expiry with email.utils.parsedate_to_datetime (assume UTC when naive) and
+  compute days remaining as (expiry - now).total_seconds()/86400, returning the ISO
+  expiry string; on parse failure return the raw expiry string with None days.
+- _perform_hop(url: str, *, timeout: float, insecure: bool, http2: bool, limiter:
+  HostLimiter, retries: int) -> dict[str, Any]: one throttled, retrying curl request
+  as described; returns keys status, headers, body (bytes), body_truncated,
+  total_seconds, ttfb_seconds, tls_subject, tls_issuer, tls_not_after,
+  tls_days_remaining, error (None on success; "curl error {code}: {message}" or
+  "request failed" on exhaustion); timings from TOTAL_TIME and STARTTRANSFER_TIME
+  (None on getinfo failure); certificate info via OPT_CERTINFO when available.
+- check_one(original_url: str, *, timeout: float, follow: bool, max_redirects: int,
+  insecure: bool, http2: bool, retries: int, limiter: HostLimiter) -> tuple[Result,
+  bytes]: full hop loop as described; total_seconds falls back to time.monotonic()
+  elapsed when curl timing is unavailable; returns the Result and the final body.
+- apply_assertions(result: Result, body: bytes, expected_statuses: list[tuple[str,
+  str]], expected_content: list[tuple[str, str]], fail_on: list[str]) -> None:
+  mutate result.assertion_failures as described; raise ValueError for unsupported
+  fail-on conditions ("unsupported --fail-on condition {condition!r}; use
+  status>=500 or tls<14d").
+- compare(actual: float, operator: str, threshold: float) -> bool: dict dispatch over
+  > >= < <= = ==.
+- redirect_text(result: Result) -> str; as_json_result(result: Result) ->
+  dict[str, Any]; format_table(results: list[Result]) -> str; format_csv(results:
+  list[Result]) -> str as described above.
+- main() -> int: full CLI orchestration -- validation, URL loading and normalization,
+  ThreadPoolExecutor(max_workers=args.concurrency) running check_one workers,
+  assertion application per completed future (ValueError -> parser.error), order
+  restoration, output rendering, exit-code precedence.
+- Guard "if __name__ == '__main__': raise SystemExit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Concurrency: threads (pycurl releases the GIL), global cap via the pool size,
+  per-host cap via HostLimiter semaphores keyed on casefolded host (+ ":port").
+- Manual redirect loop with a seen-set for cycle detection; per-hop state overwrites
+  the shared Result fields so the final hop wins.
+- Lazy imports inside functions: urllib.parse, email.utils.parsedate_to_datetime,
+  concurrent.futures; module-level imports only pycurl plus stdlib basics.
+- TLS reporting is independent of verification (--insecure still reports certs when
+  the backend provides INFO_CERTINFO).
+- HTTP/2 requested only when both --http2 and CURL_HTTP_VERSION_2TLS exist.
+
+EDGE CASES & ERROR HANDLING
+- Invalid URLs (empty, bad scheme, no host, credentials, malformed port) never abort
+  the run; they become Result entries with transport_error.
+- Redirect targets are re-validated with the same normalize_url rules.
+- Header parsing tolerates interim 1xx status lines (headers cleared per status).
+- getinfo failures degrade timings to None instead of raising.
+- Cap-induced CURLE_WRITE_ERROR is success; only the four retryable transport errors
+  are retried, never HTTP statuses.
+
+NON-FUNCTIONAL
+- Only the first 1024 bytes are requested (Range), and bodies are capped at 1 MB in
+  memory; the printed curl command redacts query strings and userinfo.
+- Deterministic output ordering regardless of completion order.
+- Exit-code precedence is fixed: transport errors (3) > TLS fail-on (2) > other
+  assertion failures (1) > success (0)."""
 
 from __future__ import annotations
 import argparse

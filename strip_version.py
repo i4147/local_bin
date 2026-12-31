@@ -1,20 +1,118 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Remove version-related code from Python files using libcst.
+r"""PROMPT: strip_version.py, a LibCST-based CLI that removes
+version-related code (version/__version__ assignments, defs, argparse --version options and
+version prints) from Python files, with check, dry-run, diff, and undo-from-backup modes.
 
-Removes: * Assignments to `version` / `__version__` (case-insensitive)
-* Function / class definitions named `version` / `__version__` *
-argparse `--version` / `action='version'` calls * print() calls whose
-arguments reference version names
+PURPOSE & SCOPE
+- Rewrite Python sources by deleting: assignments (Assign/AnnAssign/AugAssign) whose
+  targets are version names; function and class definitions named version/__version__;
+  argparse add_argument calls that register --version or use action="version"; and print()
+  calls whose arguments reference version names. All name matching is case-insensitive
+  against the set {"version", "__version__"}. Blocks emptied by removal get a pass.
+- Five mutually exclusive modes: apply (default, rewrites files with backups), --check
+  (report only, exit 1 when changes needed), --dry-run (print resulting source), --diff
+  (colored unified diff), --undo (restore from backups).
+- Dependencies: libcst (hard). Stdlib: argparse, difflib, fnmatch.translate, hashlib, os,
+  re, shutil, sys, pathlib.Path, typing.TYPE_CHECKING.
+- Start with `from __future__ import annotations`; collections.abc Iterator import under
+  `if TYPE_CHECKING:`. Shebang (first line above the docstring): the Termux env path
+  /data/data/com.termux/files/usr/bin/env followed by "python".
 
-Usage:
-    python remove_version.py [--check] [--dry-run] [--diff] [--undo]
-    [PATH] Flags: --check Only report; exit code 1 if changes are
-    needed --dry-run Print the resulting source instead of modifying
-    files --diff Show a colored unified diff --undo Restore files from
-    backups created on previous run
+PUBLIC INTERFACE (exact)
+- VERSION_NAMES = {"version", "__version__"}; BACKUP_DIR = ".version_removal_backups".
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  fast os.scandir-based drop-in for Path.glob()/rglob() with identical pattern semantics
+  (*, ?, [...]; dotfiles matched; whole-component **; ** never enters symlinked
+  directories). Absolute patterns raise NotImplementedError("Non-relative patterns are
+  unsupported"); split on "/" dropping empty/"." parts; trailing "/" appends an empty
+  part; recursive prepends "**"; non-recursive empty pattern raises
+  ValueError(f"Unacceptable pattern: {pattern!r}"); "**" only as a whole component (else
+  ValueError "Invalid pattern: '**' can only be an entire path component"); other parts
+  matched with re.compile(fnmatch.translate(part)).match; depth-first walk; nothing
+  yields when root is not a directory.
+- def is_version_name(name: str) -> bool: name.lower() in VERSION_NAMES.
+- def target_is_version(target) -> bool: True for a cst.Name whose value is a version
+  name; for an cst.Attribute whose attr.value is a version name (self.version = ...);
+  for a cst.Tuple when every non-None element is itself a version target; False
+  otherwise.
+- def is_argparse_version_call(call: cst.Call) -> bool: the callee must be an Attribute
+  named "add_argument"; True when any keyword argument is action=<SimpleString
+  evaluating to "version">, or any positional SimpleString argument evaluates to exactly
+  "--version" (case-insensitive comparison on the evaluated value; evaluation errors are
+  ignored and that argument skipped).
+- class VersionRemover(cst.CSTTransformer) with attribute changed (False initially):
+  - _small_stmt_is_version(stmt): Assign -> every target is a version target (targets
+    non-empty); AnnAssign or AugAssign -> target is a version target; Expr -> the
+    expression is a version expression; else False.
+  - _expr_is_version(expr): only cst.Call qualifies: either an argparse version call, or
+    a call to the Name "print" with any argument whose value is a version Name or
+    version Attribute.
+  - _value_is_version(value): Name -> version name check; Attribute -> attr.value
+    version name check; else False.
+  - leave_SimpleStatementLine: drop version small-statements from the body; empty result
+    -> cst.RemoveFromParent(); shrunken -> with_changes; both set changed.
+  - leave_SimpleStatementSuite: same filtering, but an emptied suite becomes (Pass(),).
+  - leave_FunctionDef / leave_ClassDef: definitions whose name is a version name are
+    removed from the parent and flag changed.
+  - leave_IndentedBlock: an emptied block becomes a single SimpleStatementLine holding
+    Pass (flag changed) so output stays parseable.
+- def colorize_diff(diff_lines): generator wrapping unified-diff lines with ANSI codes:
+  "+" (not "+++") -> "\033[32m...\033[0m"; "-" (not "---") -> "\033[31m...\033[0m";
+  "@@" -> "\033[36m...\033[0m"; "+++"/"---" -> "\033[1m...\033[0m"; others unchanged.
+- def backup_path_for(file_path: Path) -> Path: the backup target under BACKUP_DIR
+  mirroring the file's path relative to the current working directory; when the file is
+  outside the CWD (ValueError from relative_to), use sha1(hexdigest of the resolved
+  absolute path, first 16 chars) / file name instead.
+- def process_file(path: Path, mode: str) -> bool: returns True when the file was (or
+  would be) modified/restored. mode "undo": when a backup exists, shutil.copy2 it back
+  over the file and print f"Restored: {path}" to stderr (True); no backup -> False.
+  Otherwise: read UTF-8 (any exception -> stderr f"Error reading {path}: {exc}", False);
+  cst.parse_module (cst.ParserSyntaxError -> stderr f"Syntax error in {path}: {exc}",
+  False); visit with VersionRemover (any exception -> stderr f"Transform error in
+  {path}: {exc}", False); when not changed return False. mode "check" -> stderr
+  f"{path}: would be modified" (True). mode "dry-run" -> print f"=== {path} ===" then
+  the new source to stdout (True). mode "diff" -> difflib.unified_diff over
+  splitlines(keepends=True) with fromfile and tofile both str(path), written to stdout
+  through colorize_diff (True). mode "apply" -> copy2 the original to
+  backup_path_for(path) (creating parent directories), write the new source UTF-8, print
+  f"Modified: {path}" to stderr (True).
+- def main() -> int: CLI driver; __main__ guard runs sys.exit(main()).
 
-"""
+CLI SURFACE
+- argparse description "Remove version-related code from Python files using libcst."
+- Flags (store_true): --check ("Only check; exit 1 if changes are needed"); --dry-run
+  ("Print the resulting source, don't modify"); --diff ("Show a colored unified diff");
+  --undo ("Restore files from backups"). Positional paths (nargs="*",
+  default=["."], metavar "PATH", help "File(s) or director(y/ies) to process
+  (default: .)").
+- More than one of the four flags triggers parser.error("--check, --dry-run, --diff,
+  --undo are mutually exclusive"). Mode is check/dry-run/diff/undo per the flag, else
+  "apply".
+- File collection: resolve each positional; a missing path prints f"Path does not exist:
+  {root}" to stderr and exits with code 2 immediately. A file is used directly; a
+  directory contributes sorted(_scandir_glob(root, "*.py", recursive=True)) filtered to
+  exclude any file having a dot-prefixed path part relative to the root and any file
+  with BACKUP_DIR among its parts (the hidden-file filter applies only to directory
+  scans, not to explicitly listed files). Dedupe with a seen set.
+- After processing all files: check mode prints f"--- check: {changed} file(s) need
+  changes ---" to stderr and returns 1 when changed else 0; undo prints f"--- undo:
+  {changed} file(s) restored ---"; all other modes print f"--- {mode}: {changed}
+  file(s) processed ---" and return 0.
+- Read/parse/transform failures never abort the batch; the affected file just does not
+  count as changed.
+
+EDGE CASES & NON-FUNCTIONAL
+- Version prints are only removed when an argument is a bare version name/attribute
+  (print(__version__), print(self.version)); f-strings or other expressions are kept.
+- Multi-statement lines keep their non-version statements; emptied indented blocks and
+  one-line suites get pass so the result always re-parses.
+- apply mode always writes a backup first (copy2 preserves metadata) under
+  .version_removal_backups mirroring the CWD-relative layout; --undo restores from that
+  location; the backup directory itself is excluded from scans.
+- All progress/result messages except dry-run/diff output go to stderr; stdout carries
+  only the dry-run source and the diff.
+- Exit codes: 0 success/nothing to do; 1 check found changes; 2 a given path does not
+  exist."""
 
 from __future__ import annotations
 import argparse

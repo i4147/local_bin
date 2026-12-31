@@ -1,14 +1,221 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Compress a file or directory with several algorithms and verify each
-round-trip.
+r"""PROMPT: compress_text.py - parallel multi-codec compression benchmark CLI.
 
-CLI entry point; writes archives plus a JSON report to the output
-directory, using optional codecs (brotli, pyppmd, zstd, py7zr)
-alongside bz2/xz.
+PURPOSE & SCOPE
+- Implement compress_text.py, a standalone Python 3.11+ CLI (Termux/Linux, env-python
+  shebang) that compresses one file - or one directory packed into an uncompressed tar -
+  with every requested codec concurrently in separate worker processes, verifies each
+  archive by decompressing it and comparing SHA-256, prints a rich comparison table,
+  and optionally writes a JSON report.
 
-"""
+FUNCTIONAL REQUIREMENTS
+- argparse surface (built by _build_parser(); no custom prog/description):
+  - paths: nargs="*", metavar="PATH", default=[Path()], help "file(s) or director(y/ies)
+    to compress (default: current directory)".
+  - -o/--out-dir: type=Path, default=Path("output").
+  - -p/--preset: choices=list(LEVELS) i.e. ("max","balanced","fast"), default="max".
+  - -a/--algos: action="append", metavar="ALGO", default=ORDER.
+  - -v/--verify: argparse.BooleanOptionalAction, default=True.
+  - -f/--force, -k/--keep-tar: store_true, default False.
+  - -t/--tmp-dir: type=Path, default=Path(os.environ["TMPDIR"]) when TMPDIR is set,
+    else None.
+  - -j/--json: dest="json_path", type=Path, default=None.
+- Per input path (_compress_one): src = src.expanduser().resolve(); missing -> CliError
+  f"not found: {src}"; not a regular file or dir -> CliError f"unsupported path type:
+  {src}"; MAX_WORKERS < 1 -> CliError "--workers must be >= 1".
+- Out dir = args.out_dir.expanduser().resolve() (default Path("output")), then
+  mkdir(parents=True, exist_ok=True); algorithm set chosen by resolve_algos().
+- Algorithm selection: keep requested names in ORDER order; for each run
+  importlib.util.find_spec(MODULE[name]) - when missing print
+  "[yellow]skipping {name}: module '{module}' is not installed[/]"; none usable ->
+  CliError "no usable algorithms".
+- Directory inputs: build a tar named "<name>.tar" first; with -k it lives in the out
+  dir and is kept, otherwise it is created inside a TemporaryDirectory (dir=args.tmp_dir
+  when given, prefix="compress_") that is removed afterwards. Regular files are
+  compressed directly.
+- Output names "<base>.tar<SUFFIX[n]>" (dirs) or "<base><SUFFIX[n]>" (files), base =
+  src.name or "root"; if any output already exists and -f is absent, raise CliError
+  "outputs already exist (use --force):" followed by one two-space-indented path per
+  clash line ("\n  " joined).
+- Console preamble, verbatim: "Archiving folder: {src}" (dirs); "Input   : {input_path}";
+  "Size    : {orig:,} bytes"; "Preset  : {args.preset}   Algorithms: {', '.join(names)}
+  Workers: {min(MAX_WORKERS, len(names))}" (the last two fields separated by three
+  spaces). Skipped tar entries print "[yellow]skipped {line}[/]".
+- With verify on (default), hash the tar/input under console.status(
+  "Hashing source for verification..."); digest = sha256_file(input_path).
+- JSON report: payload = {"input": str(src), "size": orig, "preset": args.preset,
+  "wall_seconds": wall, "results": [asdict(r) for r in results]}, written via
+  atomic_write(args.json_path, json.dumps(payload, indent=2)).
+- Exit codes: 0 when every Result.error is None; 2 when any job failed; 1 for a
+  per-path CliError (printed as "[red]error:[/] {exc}"); 130 on KeyboardInterrupt
+  (printed as "[yellow]interrupted[/]"). run() keeps the last non-zero per-path code.
+
+PUBLIC INTERFACE
+- Constants (typing.Final): CHUNK = 1 << 20; REPORT_INTERVAL = 0.1; POLL_INTERVAL = 0.05;
+  EXTREME = lzma.PRESET_EXTREME; PPMD_MAGIC = b"PPMD";
+  PPMD_HEADER = struct.Struct(">4sBIQ") (magic, order u8, mem u32, size u64, big-endian);
+  ORDER = ["brotli","pyppmd","zstd","xz","py7zr","bz2"]; SUFFIX = {"zstd":".zst",
+  "brotli":".br","py7zr":".7z","bz2":".bz2","xz":".xz","pyppmd":".ppmd"}; MODULE =
+  {"zstd":"zstandard","brotli":"brotli","py7zr":"py7zr","bz2":"bz2","xz":"lzma",
+  "pyppmd":"pyppmd"}; LEVELS = {"max":{"zstd":20,"brotli":11,"xz":9|EXTREME,"bz2":9,
+  "py7zr":9|EXTREME,"pyppmd":16},"balanced":{"zstd":19,"brotli":9,"xz":6,"bz2":9,
+  "py7zr":6,"pyppmd":8},"fast":{"zstd":3,"brotli":5,"xz":3,"bz2":6,"py7zr":3,
+  "pyppmd":6}}; Message: TypeAlias = tuple[str, int, int | None, str];
+  _queue: MPQueue[Message] | None = None.
+- Module setup: loguru logger.remove(); logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"),
+  format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>").
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob/rglob with identical pattern
+  semantics (*, ?, [...], whole-component **, dotfiles matched, no descent into
+  symlinked dirs); raises NotImplementedError for patterns starting with "/",
+  ValueError for an empty non-recursive pattern or "**" inside a component; yields
+  nothing when root is not a directory.
+- class CliError(Exception).
+- @dataclass(frozen=True, slots=True) class Codec: feed: Callable[[bytes], bytes];
+  finish: Callable[[], bytes]; header: bytes = b""; skip: int = 0.
+- @dataclass(frozen=True, slots=True) class Job: name: str; src: Path; dst: Path;
+  size: int; level: int; digest: str | None.
+- @dataclass(slots=True) class Result: name: str; path: str; size: int; seconds: float;
+  verified: bool | None; error: str | None.
+- class Reporter: __init__(self, name: str); __call__(self, done: int,
+  total: int | None, status: str = "running", force: bool = False) -> None - emits at
+  most one queue message per REPORT_INTERVAL (time.perf_counter), always when forced;
+  message tuple (name, done, total, status) put on the global _queue when set.
+- def _init_worker(q: MPQueue[Message]) -> None - pool initializer storing _queue.
+- def sha256_file(path: Path) -> str - CHUNK-sized streaming sha256 hexdigest.
+- def part_path(dst: Path) -> Path - dst.with_name(dst.name + ".part").
+- Codec factories (signatures (level: int, size: int) -> Codec, decoders (path: Path)
+  -> Codec): zstd - level >= 20 tries zstd.ZstdCompressionParameters.from_level(level,
+  window_log=27, enable_ldm=1) with fallback to ZstdCompressor(level=level) on
+  (TypeError, ValueError, zstd.ZstdError); encoder = compressobj(size=size).compress/
+  .flush; decoder = ZstdDecompressor(max_window_size=1 << 31).decompressobj().
+  brotli - Compressor(quality=level, lgwin=24, mode=brotli.MODE_TEXT) process/finish;
+  Decompressor process. bz2 - BZ2Compressor(level) compress/flush; BZ2Decompressor.
+  xz - LZMACompressor(format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=level);
+  LZMADecompressor. pyppmd - imports pyppmd; mem = min(max(16 << 20, size), 256 << 20);
+  encoder Ppmd7Encoder(level, mem) with header PPMD_HEADER.pack(PPMD_MAGIC, level, mem,
+  size) and finish enc.flush(endmark=True); decoder reads the 17-byte header from the
+  output file, ValueError "invalid ppmd header" on magic mismatch, feed is
+  lambda chunk: dec.decode(chunk, -1), skip=PPMD_HEADER.size.
+- ENCODERS / DECODERS: Final dicts keyed "zstd","brotli","bz2","xz","pyppmd" mapping to
+  the factories above (py7zr excluded from both).
+- def stream_compress(src: Path, dst: Path, codec: Codec, total: int,
+  report: Reporter) -> None - write codec.header, feed CHUNK reads with report(done,
+  total), write codec.finish(), then report(total, total, force=True).
+- def compress_7z(src: Path, dst: Path, level: int, report: Reporter) -> None - imports
+  py7zr; filters=[{"id": py7zr.FILTER_LZMA2, "preset": level}]; report(0, None,
+  force=True); SevenZipFile(dst, "w", filters=filters) then z.write(src,
+  arcname=src.name).
+- def verify_output(job: Job, path: Path, report: Reporter) -> bool - digest None ->
+  ValueError "no digest available for verification"; py7zr jobs: extract the archive
+  into a TemporaryDirectory in path.parent and compare sha256 of the extracted
+  src.name; other jobs: DECODERS[job.name](path), f.seek(codec.skip), hash each fed
+  chunk (status f"verifying {done * 100 // max(job.size, 1)}%") plus codec.finish().
+- def run_job(job: Job) -> Result - report(0, job.size, force=True); compress into
+  part_path(job.dst); elapsed measured; when job.digest is not None verify, raising
+  ValueError "verification failed: checksum mismatch" on mismatch; then os.replace(
+  part, job.dst) and return Result(job.name, str(job.dst), job.dst.stat().st_size,
+  elapsed, verified, None). Any Exception: part.unlink(missing_ok=True) and return
+  Result(job.name, str(job.dst), 0, elapsed or now, verified, traceback.format_exc()).
+- def drain(q: MPQueue[Message], progress: Progress, tasks: dict[str, TaskID],
+  started: set[str], finished: set[str]) -> None - q.get_nowait loop; first message
+  starts the task; status "running" updates completed/total and sets status
+  "[cyan]running[/]", anything else sets f"[yellow]{status}[/]".
+- def run_jobs(jobs: list[Job], workers: int, progress: Progress) -> list[Result] -
+  multiprocessing.get_context("spawn") shared by a ctx.Queue() and the
+  ProcessPoolExecutor(max_workers=workers, initializer=_init_worker, initargs=(q,));
+  one rich task per job name (total=None for py7zr else job.size, start=False, status
+  "[dim]queued[/]"); loop: drain(), wait(list(pending), timeout=POLL_INTERVAL); on
+  completion status becomes "[red]failed[/]" for errors, else "[green]done[/]" with
+  " + verified" appended when r.verified, completed=total=job.size, then stop_task;
+  KeyboardInterrupt: executor.shutdown(wait=False, cancel_futures=True), unlink .part
+  files of every unfinished job, re-raise; finally shutdown(wait=True); return results
+  in job order.
+- def ensure_space(directory: Path, needed: int) -> None - shutil.disk_usage(directory)
+  .free < needed + (needed >> 5) + (1 << 20) -> CliError f"not enough free space in
+  {directory}: need ~{needed / 1e6:,.0f} MB, have {free / 1e6:,.0f} MB".
+- def build_tar(folder: Path, dest: Path, root_name: str, console: Console) ->
+  list[str] - entries = sorted(_scandir_glob(folder, "*", recursive=True)); total =
+  sum of sizes of regular non-symlink files; ensure_space(dest.parent, total);
+  tarfile.open(dest, "w"): tar.add(folder, arcname=root_name, recursive=False), then
+  per entry (skipping dest itself) arcname str(Path(root_name) / p.relative_to(
+  folder)), recursive=False, advancing a rich bar (TextColumn("[bold]tar[/]"),
+  BarColumn, TaskProgressColumn, DownloadColumn, TransferSpeedColumn,
+  TimeElapsedColumn) by each regular file size; per-entry OSError appends
+  f"{p}: {exc}" to the returned skip list.
+- def resolve_algos(requested: Sequence[str], console: Console) -> list[str].
+- def print_report(console: Console, results: list[Result], orig: int, wall: float)
+  -> None - rich Table(header_style="bold", show_lines=False), columns
+  #/algorithm/size/ratio/saved/time/speed/verified/output (size..speed right-justified,
+  verified centered, output overflow="fold"); successes sorted by size ranked from 1
+  with the smallest size cell wrapped "[bold green]...[/]" and the fastest
+  f"{r.seconds:.1f}s" cell likewise; cells f"{r.size:,}", ratio f"{orig / r.size:.2f}x"
+  (0.0 when size 0), saved f"{(1 - r.size / orig) * 100:.1f}%" (0.0 when orig 0),
+  speed f"{orig / r.seconds / 1e6:.1f} MB/s" (0.0 when seconds 0), verified mark "-"
+  / "[green]yes[/]" / "[red]no[/]"; failures as rows ("-", name, "[red]ERROR[/]", "",
+  "", f"{r.seconds:.1f}s", "", "", "") plus a red Panel(Text(error), title=name) each;
+  final line f"Wall time: {wall:.1f}s".
+- def parse_args(argv: Sequence[str] | None) -> argparse.Namespace.
+- def _compress_one(src: Path, args: argparse.Namespace, console: Console) -> int -
+  orchestrates one input as described above; job phase runs under Progress(columns
+  TextColumn("[bold]{task.description:<8}"), BarColumn, TaskProgressColumn,
+  DownloadColumn, TransferSpeedColumn, TimeElapsedColumn,
+  TextColumn("{task.fields[status]}"), refresh_per_second=10) with
+  run_jobs(jobs, min(MAX_WORKERS, len(jobs)), progress).
+- def run(args: argparse.Namespace, console: Console) -> int - iterate args.paths; per
+  path call _compress_one; CliError -> print "[red]error:[/] {exc}", code 1; overall
+  exit code is the last non-zero per-path code.
+- def main(argv: Sequence[str] | None = None) -> int - parse_args, Console(); run();
+  CliError -> "[red]error:[/] {exc}" and 1; KeyboardInterrupt ->
+  "[yellow]interrupted[/]" and 130.
+- Entry guard: if __name__ == "__main__": raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Hard imports: argparse, bz2, hashlib, json, lzma, os, queue, re, shutil, struct, sys,
+  time, traceback, brotli, zstandard as zstd, loguru.logger, rich (Console, Progress,
+  BarColumn, DownloadColumn, TaskID, TaskProgressColumn, TextColumn,
+  TimeElapsedColumn, TransferSpeedColumn), and from dh: MAX_WORKERS, atomic_write
+  (shared external helper module: MAX_WORKERS is an int worker budget,
+  atomic_write(path, data: bytes) writes bytes atomically). brotli and zstandard are
+  required at import time; pyppmd and py7zr are imported lazily inside their functions
+  and skipped at selection time when absent.
+- Also: from concurrent.futures import Future, ProcessPoolExecutor, wait; contextlib
+  ExitStack; dataclasses asdict, dataclass; fnmatch.translate; pathlib.Path; typing
+  TYPE_CHECKING/Final/TypeAlias; under TYPE_CHECKING only: collections.abc
+  Callable/Iterator/Sequence and multiprocessing.queues.Queue as MPQueue.
+- Progress IPC: workers put (name, done, total, status) tuples on the spawn-context
+  queue installed by the pool initializer; the parent drains it between wait() polls
+  and mirrors it into rich tasks (status rendered via task.fields[status]).
+- Compression streams 1 MiB chunks through Codec.feed plus one Codec.finish; ppmd
+  writes its 17-byte header first; all outputs land in "<name>.part" files and are
+  atomically os.replace()d into place only after verification succeeds.
+- py7zr jobs are opaque to streaming progress (total=None, one report(0, None,
+  force=True)) and are verified by full extraction into a temp dir.
+
+EDGE CASES & ERROR HANDLING
+- Pre-existing outputs without --force abort before any work (CliError, exit 1).
+- Broken/unreadable tar entries are skipped and reported, never fatal.
+- A failed job or failed verification removes its .part file, shows its traceback in a
+  red panel, and forces exit code 2.
+- Free-space check (needed + ~3 percent + 1 MiB headroom) guards only tar creation.
+- KeyboardInterrupt removes unfinished .part files, cancels the pool, exits 130.
+- Only CliError and KeyboardInterrupt are handled at top level; anything else
+  propagates as a traceback.
+- Empty directory input still produces a tar (root entry only) that the codecs then
+  compress.
+
+NON-FUNCTIONAL
+- Results are always reported in the ORDER-derived job order; table ranking is by
+  archive size, fastest highlight by seconds.
+- Atomic publication everywhere: .part + os.replace for archives, dh.atomic_write for
+  the JSON report.
+- "spawn" start method keeps workers import-clean; 0.1 s report throttling and 0.05 s
+  polling bound the IPC overhead.
+- Python 3.11+ (X | Y type hints, slots dataclasses); stdlib + brotli + zstandard +
+  optional pyppmd/py7zr + rich + loguru + dh only."""
 
 from __future__ import annotations
 import argparse

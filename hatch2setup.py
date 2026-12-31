@@ -1,36 +1,257 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Convert a Hatch/Hatchling pyproject.toml to setuptools.
+"""PROMPT: hatch2setup.py (CLI name pyproject-convert), a
+TOML-preserving converter that rewrites Hatch/Hatchling pyproject.toml files to setuptools,
+migrating version sources, wheel packages/sources, optionally emitting MANIFEST.in and
+noxfile.py, with dry-run/stdout/diff/check/output modes, backups, stable diagnostic codes,
+optional validate-pyproject and python -m build verification.
 
-The tool is designed for one-shot migrations and CI enforcement.
-Supported features include:
+PURPOSE & SCOPE
+- Single-file executable, shebang "#!/data/data/com.termux/files/usr/bin/env python",
+  Python 3.11+, Linux and Termux/Android.
+- One-shot migrations and CI enforcement. Only Hatch -> setuptools is implemented:
+  --from accepts only "hatch", --to only "setuptools".
+- All TOML edits go through tomlkit so comments, ordering and formatting survive; the
+  tomlkit Table type is imported at top ("from tomlkit.items import Table") and tomlkit
+  itself is imported lazily inside the functions that use it. loguru is configured at
+  import time but no log calls are made.
 
-* In-place writes (atomic, permission- and mtime-preserving), plus
---dry-run, --stdout, --diff, --check (CI) and
--o/--output modes. * Backup (-b/--backup), -f/--force,
---keep-hatch and --no-version-file for fine-grained control. *
-A stable warning-code system with --strict and --ignore-check.
-* Version-source conversion for Hatch: * source = "vcs" ->
-setuptools-scm (+ version-file) * source = "path" ->
-[tool.setuptools.dynamic].version = {attr=...} * source =
-"regex" -> resolved to a *static* project.version * source =
-"code" -> explicit error (cannot be converted) * Wheel target
-packages -> [tool.setuptools.packages.find]. * Wheel target
-sources -> [tool.setuptools.package-dir]. * Optional
-emissions: MANIFEST.in (--emit-manifest) and noxfile.py
-(--emit-nox) derived from [tool.hatch.build.targets.sdist] and
-[tool.hatch.envs.*]. * Optional --validate (via
-validate-pyproject) and --build-check (runs python -m build in
-a temp copy of the project).
+STABLE DIAGNOSTIC SYSTEM
+- Diagnostic is a frozen dataclass (code: str, level: str in {"info","warning","error"},
+  message: str). Every diagnostic carries one of these stable codes (constant names map to
+  these strings): already-setuptools, unknown-backend, unsupported-source,
+  hatch-version-code, hatch-version-regex, hatch-version-path, hatch-envs, hatch-hooks,
+  hatch-metadata, wheel-packages, wheel-sources, wheel-force-include, wheel-artifacts,
+  wheel-include-exclude, sdist-include, version-file-conflict, validation-failed,
+  build-check-failed; ALL_CODES is the frozenset of all of them.
+- Backend constants: HATCH_BACKENDS = {"hatchling.build", "hatchling.build_meta"};
+  SETUPTOOLS_BACKENDS = {"setuptools.build_meta"}; KNOWN_BACKENDS maps those three plus
+  poetry.core.masonry.api, flit_core.buildapi, pdm.backend, uv_build to friendly names.
 
-Only Hatch/Hatchling is currently convertible; --from accepts only
-hatch and --to accepts only setuptools.
+FUNCTIONAL REQUIREMENTS - CLI SURFACE
+- argparse.ArgumentParser(prog="pyproject-convert", description=__doc__,
+  RawDescriptionHelpFormatter). Positional: paths nargs="*" type=Path metavar PATH
+  (pyproject.toml files or directories; default current directory, recursive; "-" reads
+  stdin).
+- Flags exactly: -F/--from (dest source_backend, choices ["hatch"], default "hatch");
+  -t/--to (dest target_backend, choices ["setuptools"], default "setuptools"); -d/--dry-run
+  (print converted TOML, never write); -s/--stdout (like dry-run, suppresses diagnostics);
+  -D/--diff (unified diff instead of full TOML); -c/--check (exit 1 if conversion needed,
+  never write); -o/--output type=Path (write to this file instead of in place); -b/--backup
+  (write .bak before in-place modify); -f/--force (rewrite even when already setuptools);
+  -S/--strict (warnings become errors); -k/--keep-hatch (keep [tool.hatch] for staged
+  migration); -n/--no-version-file (do not migrate Hatch's vcs version-file);
+  -m/--merge-policy choices [abort, keep, overwrite] default abort; -O/--follow-symlinks
+  (accepted and stored; the implementation resolves symlinked inputs unconditionally);
+  -p/--preserve-mtime; -e/--setuptools-version default ">=61" metavar SPEC;
+  -C/--scm-version default ">=8" metavar SPEC; -V/--validate (validate-pyproject);
+  -B/--build-check (python -m build in a temp copy); -j/--json (dest json_output,
+  diagnostics as JSON on stdout); -i/--ignore-check (append, metavar "CODE[,CODE...]",
+  repeatable, comma-separated); -q/--quiet (count); -v/--verbose (count);
+  -r/--recursive (accepted; directory arguments are always walked recursively in the
+  current implementation); -E/--exclude (append, metavar GLOB, excludes when recursing);
+  -N/--config type=Path (TOML file of default option values); -M/--emit-manifest;
+  -I/--emit-nox.
+- main(argv: Sequence[str] | None = None) -> int: parse; error out when --to is not
+  setuptools ("--to {value!r} is not implemented; only 'setuptools' is supported.");
+  apply the config file; split and validate --ignore-check codes against ALL_CODES
+  ("--ignore-check: unknown code {code!r}; valid codes: {sorted list}"); build
+  ConvertOptions; expand paths; run. Config file keys (applied only when the CLI value is
+  still the parser default): setuptools-version, scm-version, keep-hatch, strict, backup,
+  preserve-mtime, merge-policy, emit-manifest, emit-nox, validate (booleans cast), and
+  ignore-check (string or list of strings). Missing or unparseable --config is a
+  parser.error. Path expansion: empty paths become [Path()]; "-" passes through;
+  directories are walked with _scandir_glob(p, "pyproject.toml", recursive=True) sorted,
+  skipping files matching any --exclude glob via Path.match; other entries pass through
+  unchanged.
+- Entry guard: if __name__ == "__main__": raise SystemExit(main()).
 
-Diagnostics are emitted on stderr by default; use --json for
-machine readable output.
+FUNCTIONAL REQUIREMENTS - CONVERSION SEMANTICS (convert_document)
+- Parse with tomlkit. Require both [build-system] and [project] tables, else raise
+  ConversionError("expected [build-system] and [project] tables in pyproject.toml.").
+- Backend dispatch on build-system.build-backend: already setuptools -> without --force
+  emit info already-setuptools ("already using setuptools; nothing to do.") and return the
+  original text unchanged; with --force emit info "already using setuptools; re-running
+  due to --force." and continue. Any backend that is set but neither a Hatch nor a
+  setuptools backend raises ConversionError("build-backend is {backend!r} ({name}), not
+  Hatch; refusing to convert.") with name from KNOWN_BACKENDS. A --from value other than
+  "hatch" raises ConversionError.
+- Version conversion (only when "version" is in project.dynamic): inspect
+  [tool.hatch.version]:
+  - missing table -> warning unsupported-source ("project.dynamic contains 'version' but
+    no [tool.hatch.version]; assuming setuptools-scm."), treat as vcs;
+  - source = "vcs" -> keep dynamic, mark scm needed;
+  - source = "path" -> requires a non-empty path string (error unsupported-source
+    otherwise); derive the import attr by stripping ".py", dropping a leading "src"
+    component when more remain, joining with dots and appending ".__version__"
+    (e.g. "src/pkg/__about__.py" -> "pkg.__about__.__version__"); unconvertible path ->
+    warning hatch-version-path; an existing [tool.setuptools.dynamic].version -> warning
+    (not overwritten); otherwise set [tool.setuptools.dynamic].version to the inline table
+    {attr = "<attr>"} and emit info hatch-version-path; version stays dynamic;
+  - source = "regex" -> requires both path and pattern (error unsupported-source
+    otherwise); read the file (read failure -> warning hatch-version-regex); re.search the
+    pattern and require a capture group (match.lastindex), else warning; on success set
+    project.version to group(1), remove "version" from project.dynamic, emit info
+    ("resolved dynamic version to static {version!r}.");
+  - source = "code" -> error hatch-version-code ("source='code' cannot be converted
+    automatically; refactor to a static version or use setuptools-scm.");
+  - anything else -> error unsupported-source.
+- Wheel targets ([tool.hatch.build.targets.wheel]):
+  - packages list -> build [tool.setuptools.packages.find] with where = ["src"] when any
+    spec starts with "src" (else ["."]) and include = ["{last path component}*"] per
+    package (spec trailing "/" stripped, empty skipped); emit info wheel-packages; only
+    set where/include keys when absent;
+  - sources table -> map each entry to [tool.setuptools.package-dir] as {destination:
+    source}; entries whose destination is empty or "." emit warning wheel-sources and are
+    skipped; emit info wheel-sources;
+  - force-include, artifacts, or include/exclude/only-include present -> the respective
+    warning diagnostics (wheel-force-include, wheel-artifacts, wheel-include-exclude)
+    stating there is no automatic setuptools mapping.
+- Other hatch sections ([tool.hatch]): metadata keys -> warning hatch-metadata
+  ("allow-direct-references" gets its own message; any other key: "[tool.hatch.metadata].
+  {key} is not migrated."); non-empty envs -> warning hatch-envs listing the count and
+  names and suggesting nox/tox (see --emit-nox); build hooks other than "vcs" -> warning
+  hatch-hooks per hook; sdist include/exclude -> warning sdist-include pointing at
+  MANIFEST.in / --emit-manifest.
+- Rewrite [build-system]: requires = ["setuptools{setuptools_version}"] plus
+  ["setuptools-scm{scm_version}"] when the vcs source is active; build-backend =
+  "setuptools.build_meta"; delete backend-path if present.
+- Version-file migration (vcs source, not --no-version-file, hatch table present): read
+  [tool.hatch.build.hooks.vcs].version-file and write it to
+  [tool.setuptools_scm].version_file. Conflict with an existing different value: merge
+  policy "abort" raises ConversionError (message mentions --merge-policy=keep/overwrite);
+  "keep" emits warning version-file-conflict and keeps the existing value; "overwrite"
+  (and the no-conflict case) writes the Hatch value.
+- Unless --keep-hatch and a [tool] table exists, delete [tool.hatch] entirely.
+- Serialize with tomlkit.dumps; changed = (result_text != original_text).
 
-"""
+FUNCTIONAL REQUIREMENTS - PER-FILE DRIVER (run_one) AND RUNNER
+- Path "-" means stdin: reject --check and --output with ConversionError; display path
+  "<stdin>"; read sys.stdin.read(); output always goes to stdout. Regular files: the read
+  and write target is path.resolve() when the path is a symlink, else the path itself.
+  Read failures raise ConversionError("cannot read {path}: {exc}").
+- After conversion: --validate parses the converted TOML, unwraps it and runs
+  validate_pyproject's Validator (imported lazily; any failure, including a missing
+  package, is caught and appended as an error diagnostic with code validation-failed);
+  --build-check (file inputs only) copies the project directory to a temp dir ignoring
+  .git, __pycache__, *.egg-info, .venv, build, dist, .tox, .nox, writes the converted
+  pyproject.toml there, and runs [sys.executable, "-m", "build", "--sdist", "--wheel",
+  "--no-isolation"] with capture_output; a non-zero exit raises ConversionError
+  ("--build-check failed:" plus output), caught into an error diagnostic build-check-failed.
+- Diagnostics filtering: drop codes in --ignore-check; --strict promotes warnings to
+  errors; has_error is true when any error remains.
+- Modes: preview (dry-run, stdout, or stdin) prints the diff (with --diff) or the
+  converted text (ensuring a trailing newline) to stdout; check prints the diff or, unless
+  quiet, "{path}: needs conversion (setuptools)." and sets exit code 1 when changed;
+  write mode (the default for file inputs) first runs the side emissions, then when the
+  text changed: optional backup (copy2 to {name}.bak, message "{path}: backed up to
+  {backup}"), then atomic write to --output or the file itself (message "Converted
+  {path}"); "already setuptools; no changes." (unless quiet/json) when unchanged.
+  Side emissions run before the final diagnostic filter and only in write mode without
+  errors: --emit-manifest writes MANIFEST.in next to the (output or original) pyproject
+  from the ORIGINAL document's [tool.hatch.build.targets.sdist] include/exclude lists
+  ("include {pat}" / "exclude {pat}" lines); --emit-nox writes noxfile.py from
+  [tool.hatch.envs] with a header ("# Generated by pyproject-convert from
+  [tool.hatch.envs]." plus review notes), "import nox", and one @nox.session function per
+  env (decorator @nox.session, or @nox.session(name='X') when the env name is not
+  "default"; function name sanitized: non-word chars to "_", prefix "env_" when empty or
+  digit-leading; body: session.install('{dep}') per dependency, session.run('{cmd}',
+  external=True) per script value, or "pass"). Both refuse to overwrite existing files
+  (warning diagnostics) and emit info diagnostics after writing.
+- has_error -> exit code 2 (after printing diagnostics). Diagnostics print to stderr as
+  "{level}: {path}: [{code}] {message}"; info is shown only with --verbose and not
+  --stdout/--quiet; warnings hidden in --stdout/--quiet; nothing prints under --json.
+- run(paths, opts) iterates: ConversionError per file prints "error: {path}: {exc}" to
+  stderr and forces exit code >= 2 (others still process); the overall exit code is the
+  max; with --json a final payload {"results": [{path, changed, wrote_to, exit_code,
+  diagnostics: [{code, level, message}]}]} is printed to stdout with json.dumps indent=2.
+- Exit codes: 0 success/nothing to do; 1 --check found files needing conversion; 2 errors
+  (error-level diagnostics after filtering, unreadable inputs, conversion failures).
+
+PUBLIC INTERFACE (exact names and signatures)
+- Exceptions/dataclasses: ConversionError(Exception); Diagnostic(code: str, level: str,
+  message: str) frozen; ConvertOptions with fields dry_run=False, stdout=False, diff=False,
+  check=False, output: Path | None = None, backup=False, force=False, strict=False,
+  keep_hatch=False, no_version_file=False, setuptools_version=">=61", scm_version=">=8",
+  validate=False, build_check=False, json_output=False, ignore_checks=frozenset(),
+  follow_symlinks=False, preserve_mtime=False, merge_policy="abort", source_backend=
+  "hatch", emit_manifest=False, emit_nox=False, verbose=0, quiet=0; ConversionResult(path:
+  Path, original: str, converted: str, diagnostics: list[Diagnostic] = [], changed=False,
+  wrote_to: Path | None = None, exit_code=0) with property has_errors (any error-level
+  diagnostic).
+- Helpers: _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path] (drop-in Path.glob/rglob replacement over os.scandir: *, ?, [...],
+  whole-component **, dotfiles matched, no descent into symlinked dirs for **, absolute
+  patterns raise NotImplementedError, empty non-recursive pattern raises ValueError);
+  _diag(diags, code, level, message) -> None; _get_table(parent: Any, key: str) ->
+  Table | None; _ensure_table(parent: Any, key: str, *, super_table: bool = False) ->
+  Table (creates via tomlkit.table(is_super_table=...), ConversionError on failure);
+  _ensure_trailing_newline(text: str) -> str; _safe_py_name(name: str) -> str;
+  _path_to_attr(path: str) -> str | None; _render_diff(original: str, converted: str,
+  path: Path) -> str (unified diff labelled "{path} (original)" / "{path} (setuptools)");
+  _filter_diagnostics(diags, opts) -> tuple[list[Diagnostic], bool];
+  _print_diagnostics(result: ConversionResult, opts: ConvertOptions) -> None;
+  _print_json(results: Sequence[ConversionResult]) -> None.
+- Converters: _convert_hatch_version(document, opts, diags) -> tuple[bool, str | None];
+  _convert_wheel_targets(document, opts, diags) -> None; _convert_wheel_packages(
+  document, packages: Sequence[str], diags) -> None; _convert_wheel_sources(document,
+  sources: Table, diags) -> None; _handle_hatch_metadata(hatch: Table, diags) -> None;
+  _handle_hatch_envs(hatch, opts, diags) -> None; _handle_hatch_hooks(hatch, diags) ->
+  None; _handle_hatch_sdist(hatch, opts, diags) -> None; _apply_version_file(document,
+  hatch, opts, diags) -> None.
+- Emissions/checks: _write_manifest(pyproject_path: Path, original: str, diags) -> None;
+  _write_nox(pyproject_path: Path, original: str, diags) -> None; _validate_toml(text:
+  str) -> None; _build_check(source_dir: Path, converted_pyproject: str) -> None.
+- I/O and drivers: _backup(target: Path) -> Path; _atomic_write(target: Path, content:
+  str, *, preserve_mode: bool, preserve_mtime: bool) -> None; convert_document(
+  original_text: str, opts: ConvertOptions) -> tuple[str, list[Diagnostic], bool];
+  run_one(path: Path, opts: ConvertOptions) -> ConversionResult; run(paths:
+  Sequence[Path], opts: ConvertOptions) -> int; _apply_config(args: argparse.Namespace,
+  parser: argparse.ArgumentParser) -> None; _expand_paths(paths: Sequence[Path], *,
+  recursive: bool, excludes: Sequence[str]) -> list[Path]; _build_parser() ->
+  argparse.ArgumentParser; main(argv: Sequence[str] | None = None) -> int.
+
+ARCHITECTURE & ALGORITHMS
+- Stdlib: argparse, contextlib, difflib, fnmatch.translate, json, os, re, shutil, sys,
+  pathlib.Path, tempfile (lazy), typing (TYPE_CHECKING Any; collections.abc Iterator,
+  Sequence under TYPE_CHECKING). Third-party: loguru (import-time sink on stderr, level
+  from env LOGURU_LEVEL default INFO, format "<green>{time:HH:mm:ss}</green> | <level>
+  {level: <8}</level> | <level>{message}</level>"), tomlkit (required; Table imported at
+  top, rest lazily), validate-pyproject and build (optional, only under -V/-B).
+- Flow: main -> _expand_paths -> run -> run_one per path -> convert_document (pure text
+  transform) -> optional validators -> filter -> mode-specific output.
+- _atomic_write: write to a NamedTemporaryFile (utf-8, newline="", delete=False) in the
+  target's directory, os.chmod the temp file to the original mode when preserve_mode,
+  Path.replace over the target, os.utime to restore atime/mtime when preserve_mtime, and
+  best-effort unlink of the temp file in a finally block.
+- All side emissions (_write_manifest, _write_nox) re-parse the ORIGINAL text so they read
+  the pre-conversion hatch configuration.
+
+EDGE CASES & ERROR HANDLING
+- Missing [build-system]/[project], unsupported backends, unreadable files, and version
+  file conflicts under merge-policy=abort raise ConversionError; the runner catches them
+  per file, reports to stderr, and continues with the remaining paths.
+- Files already on setuptools are no-ops unless --force; unchanged conversions never
+  write (message "already setuptools; no changes.").
+- stdin ("-") cannot combine with --check or --output; its converted result always goes to
+  stdout with exit code semantics preserved.
+- Existing MANIFEST.in / noxfile.py are never overwritten (warning instead).
+- Regex version resolution tolerates unreadable files and missing capture groups by
+  downgrading to warnings and leaving the version dynamic.
+- Symlinked pyproject paths are resolved before reading and writing so the real file is
+  modified.
+
+NON-FUNCTIONAL
+- TOML fidelity: tomlkit round-trip preserves comments/formatting; only semantic keys
+  change.
+- Safety: atomic writes (temp file + replace) with mode preservation and optional mtime
+  preservation; optional .bak backups; default posture writes in place only when the
+  conversion changed something and no error-level diagnostics remain; --check never
+  writes.
+- Determinism: directory expansion sorted; diagnostics emitted in a fixed traversal
+  order; exit code is the max across files.
+- Portability: pure Python; subprocess only for the opt-in build check (sys.executable);
+  Termux shebang; no dh dependency."""
 
 from __future__ import annotations
 import argparse

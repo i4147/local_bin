@@ -1,9 +1,233 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Utilities for scraper.
+r"""PROMPT: scraper.py, an 11-subcommand web-scraping and crawling CLI.
 
-"""
+PURPOSE & SCOPE
+- Implement a single-file multipurpose scraper CLI with subcommands: pkg-updates, import-check,
+  coc-links, coc-youtube, movie-crawl, image-hunt, image-save, link-crawl, video-info,
+  google-search, web-size. Each subcommand dispatches via set_defaults(func=...) and
+  main() returns args.func(args) or 0.
+- Domains covered: PyPI-mirror version checks, site-packages import smoke tests, Clash of Clans
+  TH18 base-link harvesting (websites + YouTube), movie-index crawlers, image discovery and
+  download, generic link crawling, zzztube video inspection, a Google-search wrapper, and
+  page-weight measurement.
+
+CLI SURFACE (exact; parser has no description, subparsers dest="cmd")
+- pkg-updates: --mirror default "https://mirror-pypi.runflare.com/", --timeout int 15,
+  --state default "/sdcard/c4u.json".
+- import-check: positional paths nargs="*" ("Optional explicit .py files to test."), --log
+  default "check_modules.log".
+- coc-links: -l/--links default "links.txt", -o/--output default "th18_bases.html", --timeout
+  float 10, --delay float 1.
+- coc-youtube: --api-key default None, --channels default None (help "Override channels as
+  'name=id,name=id'."), --days int 30, --output-dir default "output".
+- movie-crawl: --engine choices basic|simple|parallel default basic, -u/--url default None,
+  -s/--size float 300 ("Max size in MB (default 300)."), --movies-file default "movies.txt",
+  --state-file default "crawler_state.json", --json-out default "movies.json" ("JSON output for
+  --engine parallel."), --timeout float 15, --extensions action append default [".mkv", ".mp4"],
+  --qualities action append default ["480p", "720p"].
+- image-hunt: positional url, -p/--print (dest print_urls), -d/--download (both store_true),
+  --max-pages int 100, --min-width int 300, --min-height int 400, --urls-file "img_urls.txt".
+- image-save: positional url, output_dir nargs="?" default "output", --timeout float 5.
+- link-crawl: positional url, --mode choices ext|pdf|keyword default ext, --ext, --keyword,
+  --max-pages int 1000, --delay float 1.0, --timeout float 10, -o/--output "urls.txt".
+- video-info: urls nargs="+", -o/--output default "zzztube_links.json", --timeout float 10.
+- google-search: positional query, -n/--num-results int 10.
+- web-size: positional url, --crawl store_true, --max-pages int 50, --user-agent default
+  "Mozilla/5.0 (size-checker)".
+
+OUTPUT CONVENTIONS
+- cprint(msg, color) prints with ANSI color: red/green/yellow/blue/magenta/white map to
+  chr(27)+"[31m".."[37m", reset chr(27)+"[0m"; unknown color prints plain.
+- Many status lines are emoji-prefixed; reproduce the prefixes via chr(): loaded/state
+  chr(0x1F4C2), success chr(0x2705), failure chr(0x274C), crawling chr(0x1F50D), warning
+  chr(0x26A0)+chr(0xFE0F) (followed by two spaces where the source shows it), interrupted
+  chr(0x23F9)+chr(0xFE0F), saved chr(0x1F4BE), resume chr(0x1F501), robots-deny chr(0x1F6AB),
+  document chr(0x1F4C4), simple check chr(0x2713), simple cross chr(0x2717), movie banner
+  chr(0x1F3AC), rocket banner chr(0x1F680), folder chr(0x1F4C1), chart chr(0x1F4CA), video
+  chr(0x1F4F9), memo chr(0x1F4DD), link chr(0x1F517), play chr(0x25B6)+chr(0xFE0F). Message
+  templates below omit the prefix; keep the prefix immediately before the text.
+
+SHARED HELPERS
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  os.scandir-based drop-in for Path.glob/rglob (same wildcards, dotfiles matched, '**'
+  whole-component only, never following symlinked dirs; NotImplementedError for absolute
+  patterns, ValueError for empty non-recursive patterns).
+- http_get(url, *, timeout: float = 15, headers: dict | None = None, stream: bool = False) ->
+  requests.Response: requests.get with User-Agent DEFAULT_UA ("Mozilla/5.0 (compatible;
+  MergedTools/1.0)") merged over headers, then raise_for_status.
+- make_session(headers=None) -> requests.Session: session headers default to DEFAULT_UA.
+- read_lines(path) -> list[str]: UTF-8 lines, stripped, blanks dropped; FileNotFoundError -> [].
+- write_lines(path, items): writes each item + "\n" (UTF-8, plain overwrite).
+- strip_fragment(url) -> str: urldefrag(url)[0]. same_site(a, b) -> bool: netloc lower compare.
+- fmt_bytes(n) -> str: divide by 1024 across B/KB/MB/GB returning "{n:.2f} {unit}", else TB.
+- get_installed_packages() -> dict[str, str]: importlib.metadata distributions -> name->version.
+- build_robots(session, base_url) -> RobotFileParser | None: robots.txt at urljoin(base,
+  "/robots.txt"); prints loaded message or a warning and returns None on any error.
+
+SUBCOMMANDS
+- pkg-updates: enumerate installed packages; load JSON state (args.state); reuse a cached entry
+  when its installed_version matches (and latest_version equals the string "null" forces a
+  re-check); otherwise query _latest_from_mirror(name, mirror, timeout) which GETs
+  urljoin(mirror, pkg), scrapes versions with regex r"{pkg}-([0-9][A-Za-z0-9.\-_]*?)\.(?:whl|
+  tar\.gz|zip)" (IGNORECASE, pkg re-escaped), parses with packaging.version.Version, prints
+  "{pkg}:{latest}" and returns the max (None on any failure). Per package print
+  "[{i}/{n}] {name}: {ver} -> {latest} (Updatable!)" (green, when Version(ver) < Version(latest))
+  or "[{i}/{n}] {name}: {ver} (Latest: {latest})" (white) or parse-error/could-not-get lines
+  (yellow). State {"name": {installed_version, latest_version, checked_at
+  (time.strftime "%Y-%m-%d %H:%M:%S")}} is atomically written (indent=4) every 10 checks and on
+  the last one ("Results saved periodically." blue). Finish with a summary block listing
+  updatable packages, a "pip install --upgrade ..." hint, and
+  "Finished in {seconds:.2f} seconds."; return 0.
+- import-check: configure loguru (logger.remove(); file sink args.log at DEBUG with format
+  "{time:YYYY-MM-DD HH:mm:ss} | {level:<8} | {message}", backtrace+diagnose; stderr sink at INFO
+  with "<level>{level:<8}</level> | {message}"). With positional paths use them; else scan
+  site.getsitepackages() dirs plus the user site-packages dir (return 2 with an error log when
+  none exist; print "Site-packages roots: [...]" and "Checking {n} file(s)..."). Walk *.py via
+  _scandir_glob; each file is imported via importlib.util.spec_from_file_location under a random
+  20-letter ascii name and exec_module'd; logger.success("OK   {path}") or logger.error("FAIL
+  {path}") + debug traceback. Prints "Done. OK={ok} FAIL={fail} TOTAL={ok+fail}"; return 1 when
+  any file failed else 0.
+- coc-links: read site URLs from args.links (error + return 1 when empty); per site print
+  "[{i}/{n}] Scraping {site}...", prefix "https://" when missing; _scrape_th18_from_site GETs
+  with a Windows UA, parses html.parser, collects <a href> whose text or href contains any of
+  _COC_KEYWORDS ["th18", "town hall 18", "townhall 18", "th-18"] (case-insensitive), dedupes by
+  absolute URL, prints "{check} Found {n} TH18 bases from {url}" or the cross-prefixed fetch
+  error; sleep(args.delay) between sites. _render_coc_report writes a styled standalone HTML
+  page (gradient background, stats counters for total bases and distinct sources, a card grid
+  with title, chr(0x1F517) "Open Base" link and source; empty-state message when no bases) via
+  atomic_write to args.output, then prints the saved message; return 0.
+- coc-youtube: api key from --api-key or env YOUTUBE_API_KEY (error + return 1 when missing);
+  channels start from _DEFAULT_CHANNELS {"Blueprint_CoC": "UCQJJGSWnPUCb8uKV_MoJeOA",
+  "iTzu": "UCLKKvlo0yK8OgWvjCiZQ3sA", "Clash_Champs": "UC_mD8S6pWpSstY3mXJ9nEqw"} plus
+  "name=id" pairs from --channels; googleapiclient build("youtube", "v3", developerKey=...);
+  _yt_recent_videos pages search().list(part snippet, channelId, publishedAfter = (now(UTC) -
+  timedelta(days)).isoformat(), maxResults 50, order date, type video), for each item fetches
+  videos().list(part snippet) for title/description, stops past max_videos=100. Links are
+  extracted with regex r"(https?://link\.clashofclans\.com/[^\s]+)" keeping matches when "TH18"
+  appears in the link or the surrounding text (uppercased). Per channel: write
+  {output_dir}/{%d-%m-%Y}_{channel}/bases.html (simple card HTML listing each video's title,
+  a "Watch Video" link and its base links) via atomic_write, print "Generated: {path}", or
+  "No TH18 links found for {name}."; return 0.
+- movie-crawl: dispatch on --engine (unknown engine prints and returns 2).
+  * basic: base URL default "https://dls2.aparatchi-dlcenter.top/DonyayeSerial/"; load state
+    {"visited": [...], "found_movies": [...]} (print loaded-state or load-error messages);
+    seed found from --movies-file when state has none. Recursive crawl(url, depth) printing
+    "{"  "*depth}Crawling: {url}"; skip URLs already visited or containing "movie"
+    (lowercased); GET (timeout args.timeout) with error line on failure; parse <tr> rows with
+    >= 3 <td> cells: first-cell <a>, skip "Parent directory"/"Parent Directory" names, size
+    text from the THIRD cell, href ending "/" recurses (depth+1) else when
+    _wanted_movie(name, size_mb, max_mb, extensions, qualities) print "{ok} Found: {full}
+    ({size:.2f} MB)", append the URL to movies file and atomically save state. KeyboardInterrupt
+    saves state and returns 0; normal end saves state and prints "Done. {n} movies saved to
+    {file}".
+  * simple: base default "https://dls2.aparatchi-dlcenter.top/DonyayeSerial/"; crawl same-host
+    pages (seen set, skip "movie" URLs) collecting from: table rows (size from the SECOND cell),
+    <textarea class="value"> lines ending with a wanted extension and containing a quality, and
+    <a> inside <p style*="text-align: center"> whose href matches extension+quality; prints
+    per-hit lines and banners; dedupe preserving order (dict.fromkeys), overwrite the movies
+    file, print done message; return 0.
+  * parallel: base default "https://sr.moviesho.com/Series/" (ensure trailing "/"); worker
+    count = dh.MAX_WORKERS; load state {"queue", "visited"} to resume; Manager() shared lists;
+    loop while queue non-empty and not _STOP (module-global flag flipped by a SIGINT handler
+    installed via signal.signal, which prints the interrupted message): pop up to `processes`
+    URLs, mark visited, pool.apply_async(_parallel_worker, (url, max_mb)); collect matches and
+    subdir URLs. _parallel_worker (timeout 10, UA "Mozilla/5.0") parses table rows (>= 3 cells,
+    skip "Parent directory"), hrefs ending "/" become subdirs, only ".mkv" names with quality
+    480p/720p and size (SECOND cell) <= max_mb are returned as
+    {"url", "quality", "size_mb"}. Matches append URL lines to movies file and one JSON object
+    per line to json_out; new subdirs enqueue. On exit: save queue+visited state atomically;
+    when stopped print "Progress saved. Run again to continue." else delete the state file and
+    print "Crawl completed successfully."; return 0.
+  * shared predicates: _parse_size_mb(text) regex r"([\d.]+)\s*([KMG]?)i?B?" -> MB (G*1024,
+    M as-is, K/1024, no unit /1024/1024; None for empty, "-", or no match); _quality_of(name)
+    -> "480"/"720"/None by substring; _wanted_movie(name, size_mb, max_mb, extensions,
+    qualities) = name endswith an extension AND (no qualities given OR contains one) AND size
+    is not None and < max_mb.
+- image-hunt: requires -p or -d ("Error: use -p and/or -d to select an action.", return 2).
+  _hunt_images: BFS from the fragment-stripped start URL over same-host links, at most
+  max_pages pages, session-based GETs (timeout 20, skip non-HTML Content-Type); collect image
+  URLs from <img> attrs src/data-src/data-lazy-src/data-original/data-image plus srcset
+  candidates (first token per comma entry), absolutized, fragment-stripped, http(s) only; check
+  each new image in a multiprocessing.Pool(max(1, cpu_count()-1)) via _check_image_size (GET
+  timeout 20, UA "Mozilla/5.0", Accept "image/*", Content-Type must start with "image/", size
+  via PIL.Image.open(BytesIO(...)); keep when width > min_width and height > min_height).
+  -p writes and prints "{w}x{h} {url}" per match plus "Saved URLs to {urls_file}"; -d downloads
+  matches via pool to images/ as "{stem}_{sha256(url)[:12]}{ext}" (ext from URL path, default
+  ".img"; stem fallback "image"), atomic byte writes, prints "Downloaded {n} image(s) to
+  images/". Final line: "Scanned {p} page(s), checked {i} image(s), found {m} matching
+  image(s)."; return 0.
+- image-save: mkdir output_dir; http_get the page (on failure print "Error: {e}", return 1);
+  for each <img src> absolutize and stream-download (chunk 1024) into output_dir keeping the
+  URL path basename, printing "Downloaded: {dest}" or "Failed to download {url}: {e}";
+  return 0.
+- link-crawl: --mode ext requires --ext, keyword requires --keyword (errors return 2). BFS from
+  the start URL (auto "https://" prefix), host = netloc lower sans port; robots.txt honored
+  only for ext/pdf modes (can_fetch with the session UA; disallowed URLs print the robots-deny
+  line and are skipped); same-domain (equal or "*.host") links only; at most max_pages visited;
+  skip enqueueing .jpg/.jpeg/.png/.gif/.css/.js. pdf mode records URLs with "pdf" in
+  Content-Type or ending ".pdf"; ext mode records ext in Content-Type or link suffix; keyword
+  mode records any visited/enqueued URL containing the lowercased keyword; only HTML pages are
+  parsed for links; sleep(delay) per page. Sorted results written via write_lines; prints
+  "Saved {n} URLs to '{output}'"; return 0.
+- video-info: for each URL print "Processing: {url}"; _inspect_video_page GETs with a Windows
+  UA (failure -> {"error": ...}), extracts the numeric id via regex r"zzztube\.com/(\d+)" (or
+  from the og:video meta content when it mentions zzztube, via r"/(\d+)"), og:title, and any
+  <iframe src> containing zzztube; returns {"video_id", "title", "playable_url"
+  ("https://zzztube.com/{id}"), "iframe_src", "direct_url"
+  ("https://player.zzztube.com/video/{id}")}. Prints id/title/playable/player lines or the
+  error; results atomically written as JSON (indent=2, ensure_ascii=False) to args.output with
+  "Results saved to: {absolute path}"; return 0.
+- google-search: lazily import googlesearch.search and print each result of
+  gsearch(args.query, num_results=args.num_results); return 0.
+- web-size: session with --user-agent; BFS over same-host http(s) pages only when --crawl
+  (max_pages cap; fragments stripped via urlparse()._replace); per page GET (timeout 15), add
+  len(r.content) to totals under "text/html"; collect sub-resources per _WEBSIZE_TAGS {link:
+  [href], script: [src], img: [src, srcset], source: [src, srcset], video: [src, poster],
+  audio: [src], iframe: [src], embed: [src], object: [data]} (srcset expanded, others
+  urljoin'd); _head_size GETs each unseen resource streaming 8192-byte chunks summing the
+  bytes and taking the Content-Type before ";" (failures print "  ! Failed: {url} ({e})" to
+  stderr). Report (exact labels with padding): "=" * 60; "Pages visited:      {n}";
+  "Sub-resources:      {n}"; "HTML total:         {x}"; "TOTAL DOWNLOAD:     {x}"; "=" * 40;
+  "Breakdown by content-type:" then "  {ctype:<30} {fmt_bytes(size):>12}" sorted by size desc;
+  return 0.
+
+ARCHITECTURE & ALGORITHMS
+- Third-party: requests, beautifulsoup4 (BeautifulSoup, Tag), dh (MAX_WORKERS int + atomic_write
+  used for every HTML/JSON/state/bytes artifact), loguru (lazy, in import-check and the parallel
+  worker), packaging.version (lazy), googleapiclient + python-dotenv (lazy, coc-youtube),
+  googlesearch (lazy), Pillow (lazy, image size checks). Stdlib: argparse, collections
+  (defaultdict, deque), contextlib, datetime (UTC), fnmatch.translate, hashlib, io.BytesIO,
+  json, multiprocessing (Manager/Pool, freeze_support in __main__), random, re, signal, site,
+  string, time, urllib.robotparser.
+- Crawlers are BFS with a deque/list queue and visited/seen sets; politeness via time.sleep
+  (delay) and robots.txt where specified; all persistence is atomic (dh.atomic_write) except
+  the append-style movies/json logs which are plain appends.
+- Concurrency: image-hunt uses mp.Pool(max(1, cpu_count()-1)); the parallel movie engine uses
+  Manager-shared queue/visited lists with pool.apply_async batches of at most MAX_WORKERS.
+- Constants: DEFAULT_UA; _COLORS; _COC_KEYWORDS; _COC_HTML_HEAD (the styled HTML head of the
+  CoC report); _DEFAULT_CHANNELS; _LINK_RE; _SIZE_RE; _STOP; _ZZZ_ID_RE; _WEBSIZE_TAGS.
+
+EDGE CASES & ERROR HANDLING
+- main() catches KeyboardInterrupt -> prints the interrupted line and returns 130.
+- Empty/missing inputs files (links.txt) return 1; misuse (-p/-d absent, ext/keyword mode
+  without its option) returns 2; no site-packages roots returns 2; failed page fetches print an
+  error line and continue; failed image/video fetches return None and are skipped.
+- pkg-updates state is corrupt-tolerant (warning + fresh start); cached entries keep their
+  original checked_at; a cached latest_version equal to the string "null" forces re-check.
+- The parallel movie engine resumes from its state file, is SIGINT-interruptible (state saved,
+  exit 0), and deletes the state file only on clean completion.
+- URL normalization: fragments stripped, relative hrefs joined, missing scheme defaulted to
+  https://, host comparison case-insensitive with port stripped.
+
+NON-FUNCTIONAL
+- Preserve the Termux shebang '#!/data/data/com.termux/files/usr/bin/env python' as line 1 and
+  the Android-flavored default state path "/sdcard/c4u.json".
+- Module wiring: 'if __name__ == "__main__":' must call mp.freeze_support() then
+  raise SystemExit(main()). main(argv: list[str] | None = None) -> int.
+- Heavy imports (loguru, packaging, googleapiclient, googlesearch, PIL, dotenv,
+  urllib.parse helpers) are deferred into the functions that use them.
+- Python 3.11+ (from __future__ import annotations, datetime.UTC)."""
 
 from __future__ import annotations
 import argparse

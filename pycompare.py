@@ -1,4 +1,101 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""PROMPT: pycompare.py, a CLI that analyzes Python
+files in parallel (top-level symbols plus significant-line sets), compares
+them for shared definitions and duplicate lines, and writes a JSON report.
+
+PURPOSE & SCOPE
+- Termux/Linux script with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python'. Detects overlap between Python files: common top-level functions,
+  classes and constants, plus counts of identical stripped source lines.
+- Deps: rich (Console/Progress, all on stderr). Stdlib: argparse, ast, json,
+  os, multiprocessing, datetime, itertools.combinations, pathlib.
+
+FUNCTIONAL REQUIREMENTS
+- CLI: positional 'inputs' (nargs='*', default=['.'], help "files or
+  directories to scan (default: '.')"); '-o/--output' (default
+  'py_compare_report.json', help 'JSON report path (default:
+  py_compare_report.json)'); '-j/--jobs' (type=int, default=cpu_count(),
+  help 'number of worker processes (default: CPU count)').
+- collect_files: a file input is kept only with suffix '.py' (else rich
+  warning "[yellow]Warning:[/] skipping non-.py file '<item>'"); a directory
+  is os.walk'ed with dirnames pruned to those not starting with '.' and not
+  in SKIP_DIRS, collecting '*.py'; a nonexistent input warns "[yellow]
+  Warning:[/] '<item>' does not exist". Output: sorted, de-duplicated,
+  resolved path strings.
+- When any input is a directory, collection runs under console.status
+  "Scanning for .py files..." and analysis shows a transient rich progress
+  bar; otherwise analysis runs silently.
+- Analyze each file: read utf-8, ast.parse; on SyntaxError, UnicodeDecodeError
+  or OSError produce {'path', 'error': f'{type(exc).__name__}: {exc}'}; else
+  {'path', 'error': None, 'symbols': ..., 'lines': ...}.
+- Analysis choice: zero valid files -> {'mode': 'none'}; exactly two valid ->
+  compare_pair; otherwise compare_all(valid).
+- Report file (json.dump, indent=2, utf-8) at args.output with keys:
+  'generated_at' (datetime.now(timezone.utc).isoformat()), 'inputs',
+  'files_analyzed' (to_rel of each valid path), 'skipped'
+  ([{'path': to_rel, 'error'}]), then the analysis dict merged in.
+- Console (stderr): 'Analyzed <N> file(s), skipped <M>.', then print_summary
+  when any file is valid, then 'Report saved to <output>' (green path).
+- Exit code 1 when no .py files found (rich '[red]Error:[/] no .py files
+  found') or when every file failed; else 0.
+
+PUBLIC INTERFACE
+- CATEGORIES: tuple[str, str, str] = ('functions', 'classes', 'constants').
+- SKIP_DIRS: set[str] = {'__pycache__', 'venv', 'env', 'node_modules',
+  'site-packages', 'build', 'dist'}.
+- console = Console(stderr=True).
+- to_rel(p: Path) -> str: os.path.relpath(p, Path(p).parent.resolve()); with
+  resolved inputs this is just the file's base name.
+- compare_all(results: list[dict]) -> dict: 'common_entities' maps each
+  category to {name: sorted files} for names defined by more than one file;
+  'pairwise' has one entry per 2-combination: {'files': [to_rel(a), to_rel(b)],
+  <cat>: sorted intersection, 'lines_common': len(a_lines & b_lines)}, and
+  with exactly two results also 'only_in_first'/'only_in_second' dicts
+  ({<cat>: len difference, 'lines': len difference}); more than two results
+  adds 'common_to_all' ({<cat>: sorted intersection over all, 'lines': len}).
+- is_constant_name(name: str) -> bool: strip '_' from both ends, non-empty
+  and .isupper() (e.g. MAX_SIZE, _DEBUG).
+- extract_symbols(tree: ast.Module) -> dict[str, set[str]]: top-level
+  FunctionDef/AsyncFunctionDef -> 'functions'; ClassDef -> 'classes';
+  Assign and AnnAssign Name targets passing is_constant_name -> 'constants'.
+- significant_lines(source: str) -> set[str]: stripped lines, dropping blanks
+  and lines starting with '#'.
+- analyze_file(path: str) -> dict: worker payload described above.
+- collect_files(inputs: list[str]) -> list[str].
+- run_analysis(files: list[str], jobs: int, show_progress: bool) ->
+  list[dict]: multiprocessing Pool with min(jobs, len(files)) processes;
+  pool.map without progress, pool.imap_unordered with Progress (columns:
+  SpinnerColumn, TextColumn('[bold blue]Analyzing'), BarColumn,
+  MofNCompleteColumn, TaskProgressColumn, TimeElapsedColumn,
+  TextColumn('[dim]{task.fields[current]}'); transient=True, console=console,
+  field 'current' = current file name); results always sorted by 'path'.
+- compare_pair(a: dict, b: dict) -> dict: {'mode': 'pairwise', 'symbols':
+  {<cat>: {'common': sorted &, 'only_in_first': sorted -, 'only_in_second':
+  sorted -}}, 'lines': {'common': len &, 'only_in_first': len -,
+  'only_in_second': len -}}.
+- compare_many(results: list[dict]) -> dict: {'mode': 'multi' when more than
+  one result else 'single', 'symbols': {<cat>: {'common_to_all': sorted}},
+  'lines': {'common_to_all': len}, 'per_file': {path: {<cat>: count,
+  'lines': count}}} (public helper; not used by main).
+- print_summary(analysis: dict) -> None: per category '<Cat> shared by 2+
+  files: <n>' with a bold label, then 'File pairs compared: <n>'.
+- main() -> int; __main__ guard: raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- CPU-bound parsing is parallelized with a multiprocessing Pool; analyze_file
+  must remain a module-level picklable function.
+- All human output goes through the rich stderr console; only the JSON report
+  is a file on disk.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable or unparsable files are reported under 'skipped' and excluded
+  from comparisons; they never abort the run.
+- Hidden directories and SKIP_DIRS are pruned during directory traversal.
+
+NON-FUNCTIONAL
+- Deterministic report: files sorted, symbol lists sorted, results ordered by
+  path; wall-clock time appears only in 'generated_at'."""
+
 from __future__ import annotations
 import argparse
 import ast

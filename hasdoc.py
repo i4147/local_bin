@@ -1,10 +1,171 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Audit Python source files for comments, docstrings, and bare string
-expressions.
+r"""PROMPT: hasdoc.py -- "pyaudit", a Python source auditor that reports
+leftover comments, docstrings, and bare string expressions per file, with LibCST-based
+docstring detection, tokenizer-based comment collection, multiprocessing, rich terminal
+rendering, and JSON output.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI for Linux/Termux (shebang
+  "#!/data/data/com.termux/files/usr/bin/env python"). Dependencies: libcst (+ its
+  libcst.metadata.PositionProvider), rich, loguru; stdlib argparse/ast/tokenize/io/json/os/re/
+  sys/fnmatch.translate/functools.partial/multiprocessing.
+- Reads files only; never modifies anything. Exit codes: 0 clean, 1 any actionable finding or
+  per-file error, 2 nonexistent input path.
+
+PUBLIC INTERFACE (exact)
+- FindingKind(StrEnum) with values COMMENT="comment", DOCSTRING="docstring",
+  BARE_STRING="bare_string", SHEBANG="shebang", ENCODING="encoding",
+  ALLOWED_COMMENT="allowed_comment".
+- @dataclass(frozen=True, slots=True) Finding(lineno: int, col: int, kind: FindingKind,
+  text: str, scope: str | None = None) with property is_special -> kind in {SHEBANG, ENCODING,
+  ALLOWED_COMMENT} and method preview(self, max_len: int = 72) -> str: first stripped line,
+  truncated to max_len-1 chars plus chr(8230) when longer; "first (+{n} lines)" suffix when the
+  text spans more lines; else the first line.
+- @dataclass(slots=True) FileReport(path: Path, findings: list[Finding] =
+  field(default_factory=list), errors: list[str] = field(default_factory=list)) with properties
+  actionable_findings (non-special) and special_findings.
+- @dataclass(frozen=True, slots=True) ScanConfig(ignore_comments: bool = False,
+  ignore_docstrings: bool = False, ignore_bare_strings: bool = False, ignore_module_docstrings:
+  bool = False, allow_patterns: tuple[str, ...] = ()).
+- Constants: DEFAULT_WORKERS: int = 4; DEFAULT_SKIP_DIRS: frozenset[str] containing
+  __pycache__, .git, .hg, .svn, .venv, venv, env, .tox, .nox, .mypy_cache, .pytest_cache,
+  .ruff_cache, build, dist, .eggs, node_modules, site-packages; DEFAULT_ALLOW_COMMENT_PATTERNS:
+  tuple of regexes r"^#\s*type:\s*ignore", r"^#\s*noqa\b", r"^#\s*pragma:\s*no\s*cover",
+  r"^#\s*pylint:", r"^#\s*pyright:", r"^#\s*fmt:\s*(off|on|skip)".
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]: a
+  drop-in replacement for Path.glob()/rglob() with identical pattern semantics (*, ?, [...],
+  whole-component **; dotfiles matched; ** never descends symlinked directories) but walked
+  with os.scandir() to avoid extra stat() calls. Must reject non-relative patterns with
+  NotImplementedError("Non-relative patterns are unsupported"), reject "**" inside a component
+  with ValueError("Invalid pattern: '**' can only be an entire path component") and an empty
+  non-recursive pattern with ValueError; recursive mode prepends "**"; trailing "/" keeps an
+  empty component; matchers built from re.compile(fnmatch.translate(part)).match; directories
+  iterated depth-first yielding parent before children; OSError during scandir/is_dir is
+  skipped; non-directory root yields nothing.
+- _classify_comment(text: str, lineno: int, compiled_patterns: tuple[re.Pattern[str], ...]) ->
+  FindingKind: SHEBANG when lineno == 1 and text starts with "#!"; ENCODING when lineno <= 2
+  and ("coding:" in text[:30] or "coding=" in text[:30] or "-*-" in text[:25]); else
+  ALLOWED_COMMENT when any compiled allow-pattern .search(text) matches; else COMMENT.
+- _collect_comments(raw: bytes, report: FileReport, config: ScanConfig) -> None: run
+  tokenize.tokenize over io.BytesIO(raw).readline; every COMMENT token becomes a Finding with
+  lineno/col from tok.start and kind from _classify_comment; catch
+  (tokenize.TokenError, SyntaxError, UnicodeDecodeError) and append "Tokenize error: {exc}" to
+  report.errors.
+- _first_expr(body: cst.BaseSuite | Sequence[cst.BaseStatement]) -> cst.Expr | None: the first
+  statement of a suite when it is an expression statement (handles SimpleStatementSuite,
+  IndentedBlock, plain sequences, SimpleStatementLine wrappers); else None.
+- class _StringAuditor(cst.CSTVisitor) with METADATA_DEPENDENCIES = (PositionProvider,):
+  __init__(self, config: ScanConfig) -> None; @staticmethod _string_value(expr) -> str | None
+  accepts only cst.SimpleString/cst.ConcatenatedString and evaluates
+  ast.literal_eval("(" + code_for_node + ")") (parenthesized so implicit multi-line
+  concatenation parses), returning None on ValueError/SyntaxError or non-str; _handle_docstring(
+  expr, scope, is_module=False) records the docstring expr id, suppresses the finding when
+  config.ignore_docstrings or (is_module and config.ignore_module_docstrings), else appends a
+  DOCSTRING Finding with PositionProvider start line/column and the given scope; visit_Module
+  uses scope "module <module>", visit_ClassDef f"class {name}", visit_FunctionDef "def {name}"
+  -- each on _first_expr(node.body); visit_Expr skips ids already handled as docstrings or when
+  ignore_bare_strings, otherwise emits a BARE_STRING Finding (no scope) for string-valued
+  expressions.
+- _collect_strings(raw: bytes, path: Path, report: FileReport, config: ScanConfig) -> None:
+  detect encoding via tokenize.detect_encoding, decode, cst.parse_module; on
+  SyntaxError/UnicodeDecodeError/LookupError/cst.ParserSyntaxError append "CST parse error in
+  {path.name}: {exc}" and return; run _StringAuditor under
+  cst.MetadataWrapper(module, unsafe_skip_copy=True).visit and extend report.findings.
+- scan_file(path: Path, config: ScanConfig) -> FileReport: read bytes ("OS read error: {exc}"
+  on OSError); collect comments unless ignore_comments; collect strings unless
+  (ignore_docstrings and ignore_bare_strings) are both set; sort findings by (lineno, col).
+- scan_all(files: Sequence[Path], config: ScanConfig, workers: int, show_progress: bool,
+  err_console: Console) -> dict[Path, FileReport]: serial loop when workers == 1 or a single
+  file; otherwise multiprocessing.Pool with partial(scan_file, config=config) over
+  imap_unordered while a rich Progress (SpinnerColumn, TextColumn, BarColumn,
+  MofNCompleteColumn, console=err_console, transient=True, disable=not show_progress) advances
+  per completed report; keyed by report.path.
+- collect_python_files(inputs: Sequence[Path], skip_dirs: frozenset[str], exclude_globs:
+  Sequence[str]) -> list[Path]: inputs default [Path()]; a file target needs suffix ".py"; a
+  directory target is walked with _scandir_glob(target, "*.py", recursive=True); a path is
+  excluded when any path part is in skip_dirs or it .match()es any exclude glob; returns a
+  sorted set-union.
+- parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace; _kind_badge(kind) ->
+  rich Text with a 9-char left-justified label and style per kind (COMMENT "bold yellow",
+  DOCSTRING "bold magenta", BARE_STRING "BARE STR" "bold red", SHEBANG/ENCODING "dim cyan",
+  ALLOWED_COMMENT "ALLOWED" "dim green"); render_rich_reports(reports, console, show_special,
+  quiet) -> None; emit_json(reports, show_special) -> None; main(argv: Sequence[str] | None =
+  None) -> int; __main__ guard: raise SystemExit(main()).
+
+CLI SURFACE (argparse; prog "pyaudit"; description "Audit Python files for unstripped comments,
+docstrings, and bare strings.")
+- Positional inputs: nargs "*", type Path, help "Files or directories to scan (defaults to
+  current directory recursively).".
+- -j/--workers: int, default DEFAULT_WORKERS, help "Number of parallel worker processes
+  (default: 4).".
+- -s/--skip-dir: append, default [], metavar DIR, "Additional directory name to skip
+  (repeatable).".
+- -n/--no-default-skips: store_true, "Do not skip default directories (.venv, __pycache__,
+  .git, etc.).".
+- -e/--exclude: append, default [], metavar GLOB, "Exclude paths matching glob pattern
+  (repeatable).".
+- -N/--no-comments: store_true, "Ignore regular comments."; -o/--no-docstrings: store_true,
+  "Ignore module, class, and function docstrings."; -O/--no-module-docstrings: store_true,
+  "Ignore top-level module docstrings only."; -b/--no-bare-strings: store_true, "Ignore
+  standalone bare string expressions.".
+- -a/--allow-directives: store_true, "Treat linter/type directives (# noqa, # type: ignore,
+  # pragma, # fmt) as allowed."; -A/--allow-pattern: append, default [], metavar REGEX, "Regex
+  pattern of comments to treat as allowed (repeatable).".
+- -S/--show-special: store_true, "Display special/allowed comments (shebangs, encoding,
+  directives) in output."; -q/--quiet: store_true, "Only print summary and errors (suppress
+  per-file findings)."; -J/--json (dest json_output): store_true, "Emit machine-readable JSON
+  output to stdout."; -c/--no-color: store_true, "Disable colored ANSI terminal output.".
+
+OUTPUT CONTRACTS
+- Rich mode (default): per dirty file (has errors, actionable findings, or --show-special with
+  special findings) print a blank line, a " {path} " header styled bold white on blue, one
+  "[bold red]ERROR:[...]" line per error, then a borderless headerless Table (padding (0,1),
+  pad_edge False) with columns loc ("  L{lineno}:{col}", cyan, no wrap), kind badge, scope (dim
+  italic), and repr(item.preview()). Summary via Panel.fit: when no actionable items and no
+  errors, a green panel starting "[bold green]" + chr(10004) + " Clean" then "Checked {N}
+  file(s); no leftover comments, docstrings, or bare strings found." (em dash chr(8212));
+  otherwise a red "Audit Summary" panel with "[bold red]" + chr(10006) + " Found {total}
+  item(s)", "{files_with_issues}/{total_files} file(s)" (em dash chr(8212)), bullet lines
+  (chr(8226)) for Comments (yellow), Docstrings (magenta), Bare strings (red), plus Parse
+  errors (bold red) when nonzero. Totals count actionable findings only. --quiet suppresses
+  the per-file sections.
+- JSON mode: stdout json.dumps(payload, indent=2) with keys files_checked, files_with_issues,
+  total_issues (len of actionable findings), results -- only reports having errors or (when
+  show_special) findings -- each {path: str, errors: [...], findings: [{line, col, kind
+  (enum value), scope, text}]}. No files found: {"files_checked": 0, "files_with_issues": 0,
+  "total_issues": 0, "results": []}.
+- Empty file set (non-JSON): print "[yellow]No Python files found to inspect.[/yellow]" and
+  return 0.
+
+ORCHESTRATION (main)
+- Configure loguru: logger.remove(); logger.add(sys.stderr, level="WARNING" when --quiet else
+  "INFO", colorize=not no_color). Build Console(no_color=...) for stdout and
+  Console(stderr=True, no_color=...) for progress/errors.
+- Missing input paths: logger.error("Path does not exist: {}", p) per path, return 2.
+- skip_dirs = DEFAULT_SKIP_DIRS unless --no-default-skips, unioned with --skip-dir values;
+  allow_patterns = --allow-pattern values extended with DEFAULT_ALLOW_COMMENT_PATTERNS when
+  --allow-directives; build ScanConfig from the -N/-o/-O/-b flags.
+- workers = max(1, args.workers); logger.info("Scanning {} file(s) with {} worker(s)", ...).
+  Progress shown only when neither --json nor --quiet. Reports are re-ordered to the collected
+  file order; per-file errors logged at DEBUG.
+- Return 1 when any report has actionable findings or errors, else 0.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable/unparseable files never abort the run: read, tokenize, encoding, and CST parse
+  failures become per-file error strings and still count toward exit 1.
+- Shebangs, encoding cookies, and allowed directive comments are "special": counted and shown
+  only with --show-special, never actionable.
+- Docstring first-statements are identified positionally and never double-reported as bare
+  strings (id-set bookkeeping).
+- Non-string expression statements (numbers, names) are ignored.
+
+NON-FUNCTIONAL
+- Deterministic: files sorted, findings sorted by (lineno, col), reports rendered in input
+  order (imap_unordered only fills a dict).
+- Multiprocessing pool defaults to 4 workers; single worker or single file runs inline.
+- Comment scanning operates on raw bytes (tokenize handles encoding itself); string scanning
+  decodes with the detected encoding."""
 
 from __future__ import annotations
 import argparse

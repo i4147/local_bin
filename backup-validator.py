@@ -1,10 +1,216 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Restore-drill MVP.
-Requires Python 3.11+; optional Ed25519 support uses cryptography.
+"""PROMPT: backup-validator.py, a restore-drill CLI
+("backup-validator", Python 3.11+) that verifies backups by sampling files
+from a configured source (directory, tar, restic, borg, rclone, or custom
+command), restoring them to a scratch directory, and checking existence,
+path safety, size, sha256 and mtime; it can also write full hashed
+inventories and Ed25519-sign drill reports.
 
-"""
+PURPOSE & SCOPE
+- Config-driven (TOML, default backup-validator.toml) with [[source]] and
+  [[drill]] tables; drills reference a source by name via "from".
+- Pure stdlib except the optional cryptography package used only for
+  Ed25519 report signing. POSIX-only (fcntl, os.killpg). Shebang
+  '#!/data/data/com.termux/files/usr/bin/env python'.
+- Nothing restored is kept: the restore destination and temp workspace are
+  always removed; the JSON report is the evidence artifact.
+
+CLI SURFACE (argparse, prog="backup-validator", subparsers dest="command"
+required=True)
+- drill: positional name (nargs="?", help "drill name; omit to run all");
+  -c/--config (type=Path, default Path("backup-validator.toml")); -j/
+  --json ("emit JSON"); -s/--sign (type=Path, "Ed25519 private key (PEM
+  or raw 32-byte key)"); -r/--report (type=Path, "write JSON report to
+  this path", written only when exactly one drill ran).
+- inventory: -f/--from (dest="source_name", required); -C/--config
+  (type=Path, default Path("backup-validator.toml")); -o/--output
+  (type=Path, default <config dir>/.backup-validator/inventory/
+  <source>.json).
+- Exit codes: 0 success (all drills passed / inventory written), 1 any
+  failure; DrillError/KeyError/OSError/ValueError print
+  "backup-validator: <msg>" to stderr and exit 1. Human drill output:
+  "<drill>: <status> <emdash> <summary or error>" (emdash = chr(8212))
+  then "  Duration: <n>s; report: <path or '(stdout only)'>"; --json
+  prints the report object (indent 2, sort_keys).
+- __main__ guard: raise SystemExit(main()).
+
+CONFIG & DATA MODEL
+- read_config(path) -> (sources, drills): tomllib; IO/TOML errors ->
+  DrillError "Could not read config <path>: <e>"; both [[source]] and
+  [[drill]] arrays are indexed by their "name" key; missing arrays ->
+  DrillError "Config must define at least one [[source]]" / "...[[drill]]".
+- @dataclass Item(path: str, size: int, mtime: float | None = None,
+  sha256: str | None = None).
+- norm_path(value) -> str: backslashes become "/", empty and "." parts
+  dropped, any ".." part -> DrillError "Unsafe path contains '..':
+  <value!r>"; result always starts with a single "/". disk_path(root,
+  source_path) -> Path maps a normalized path under root and raises
+  DrillError "Path escapes destination: <source_path!r>" when the resolved
+  target leaves root.
+- selected_by_prefix(path, prefixes) -> bool: no prefixes -> True; true
+  for an exact normalized match or a normalized prefix plus "/".
+- choose_sample(items, spec | None, seed=None) -> list[Item]: spec keys
+  files (default 25), strategy (default "largest+random"), largest, newest.
+  strategy "all"/"all-files" returns items[:files]. Otherwise the sample
+  is deliberately split: largest_n = min(largest override or
+  max(1, files*2//5), files) items by size descending, then newest_n =
+  min(newest override or max(0, files//5), files - largest_n) items by
+  mtime descending (mtime None excluded) from the remainder, then random
+ .Random(seed).sample fills the remaining slots from the rest; returns
+  items in selection order (deduped by path).
+- _parse_time(value) -> float | None: numbers pass through; ISO strings
+  via datetime.fromisoformat().timestamp(); failures -> None.
+- acquire_lock(key) -> file handle: exclusive non-blocking fcntl.flock on
+  ~/.cache/backup-validator/locks/<sha256(key)>.lock (directories created);
+  contention -> DrillError "Another drill is already running for source
+  <key!r>"; the handle is held for the process lifetime.
+- run_process(argv, *, timeout, env=None, cwd=None, stdout=PIPE):
+  Popen(start_new_session=True, stderr=PIPE); missing executable ->
+  DrillError "Required executable not found: <argv[0]>"; timeout ->
+  SIGKILL the process group then DrillError "Command timed out after
+  <timeout:g>s: <argv[0]>"; nonzero exit -> DrillError "Command failed
+  (<rc>): <shlex.join(argv)>" plus decoded stderr when present; returns
+  CompletedProcess(argv, rc, out, err).
+- nice_prefix() -> list: ["nice", "-n", "10"] when nice exists plus
+  ["ionice", "-c", "2", "-n", "7"] when ionice exists (best-effort low
+  priority for external tools).
+- source_env(source) -> env copy: password_file (expanduser) must exist
+  and be mode 0600 or stricter (DrillError "Password file does not exist:
+  <path>" / "Password file must be mode 0600 or stricter: <path>
+  (currently <mode:04o>)"), exported as RESTIC_PASSWORD_FILE and
+  BORG_PASSCOMMAND "cat <quoted>"; password_command (list or shlex string,
+  never a shell) executed with timeout 30, its stdout (trailing newlines
+  stripped) exported as RESTIC_PASSWORD and BORG_PASSPHRASE.
+
+ADAPTERS (class Adapter base with inventory() -> (items, snapshot|None),
+hash_path(path) -> sha256 hex, restore(paths, dest); constructor
+(source dict, timeout) builds env via source_env; ADAPTERS registry maps
+kind -> class for dir, tar, restic, borg, rclone, command; make_adapter
+raises DrillError "Unsupported source kind: <kind!r>")
+- dir (DirAdapter, key "root"): inventory walks the root recursively
+  (os.scandir glob, files only, symlinks skipped; missing root ->
+  DrillError "Directory source does not exist: <root>"); hash_path hashes
+  the local file (missing -> "File missing from source: <path>");
+  restore copies each file with shutil.copy2 into disk_path(dest, path),
+  creating parents.
+- tar (TarAdapter, key "archive"): tarfile.open "r:*"; inventory lists
+  regular members; hash_path extracts and hashes the matching member
+  (missing -> "File missing from tar archive: <path>"; unreadable ->
+  "Could not read tar member: <path>"); restore streams each wanted
+  member to disk_path, applies os.utime with the member mtime, and raises
+  DrillError "Files missing from tar archive: <sorted list>" when any
+  requested path was absent.
+- restic (ResticAdapter, keys "repo", optional "snapshot" default
+  "latest", "executable" default "restic"): commands run as nice_prefix +
+  [restic, -r, repo, ...] with the prepared env; "latest" snapshot is
+  resolved via "snapshots --json" taking max by "time" (errors ->
+  DrillError "No restic snapshots found" / "Could not determine latest
+  restic snapshot"); inventory parses "ls --json" NDJSON (both array and
+  single-object lines tolerated), keeping nodes with struct_type in
+  (None, "node") and type in ("file", "regular"), path from "path" or
+  "name" (empty parse -> DrillError "No files parsed from `restic ls
+  --json`; check restic version/output"); hash_path dumps the file and
+  hashes stdout; restore runs "restore <snapshot> --target <dest>" with
+  one "--include <path>" per file.
+- borg (BorgAdapter, keys "repo", "archive", "executable" default "borg",
+  archive ref "<repo>::<archive>"): inventory parses "list --json-lines"
+  (rows with type in (None, "f", "file"), path from "path" or "name";
+  empty -> DrillError "No files parsed from `borg list --json-lines`");
+  hash_path runs "extract --stdout <ref> <path without leading slash>";
+  restore runs "extract <ref> <paths...>" with cwd=dest.
+- rclone (RcloneAdapter, keys "remote", "executable" default "rclone"):
+  inventory parses "lsjson -R --hash <remote>" (rows with IsDir false,
+  Path/Size/ModTime; parse failure -> DrillError "Could not parse rclone
+  lsjson output"); hash_path runs "cat <remote>/<path>"; restore runs
+  "copyto" per file into disk_path(dest, path).
+- command (CommandAdapter, keys "inventory_file", "restore_command"):
+  inventory reads the JSON file (either a list or an object with "files"
+  and optional "snapshot"; each row feeds Item(**row)); hash_path looks up
+  the item's precomputed sha256 (missing -> DrillError "Command inventory
+  needs sha256 for <path>"); restore requires restore_command as a
+  non-empty argv list (else DrillError "command source requires
+  restore_command as an argv list"), expands a "{paths}" token into the
+  list of paths as separate argv items, substitutes "{dest}" and
+  "{source}" (source "name", default "") in other tokens, and runs it via
+  run_process with nice_prefix and the env; no shell is ever used.
+
+DRILL EXECUTION (do_drill(drill, source, config_path, *, json_output,
+sign_key) -> report dict)
+- Timeout budget = drill "max_minutes" (default 30) * 60 seconds for every
+  external command. Lock key = source "repo" or "archive" or "root" or
+  "name". Temp workspace via tempfile.mkdtemp(prefix="backup-validator-
+  <drill>-"); restore destination = drill "to" (default <work>/restore)
+  after substituting "{date}" with datetime.now().strftime("%Y%m%d") and
+  expanduser, resolved against the config directory when relative.
+- Report skeleton: format "backup-validator-report-v1", drill, source,
+  source_kind, started_at (UTC ISO), status "failed", files_selected 0,
+  files_verified 0, bytes_verified 0, verification (drill "verify" or
+  ["exists", "sha256", "path"]), files [].
+- Flow: inventory; filter items by drill "paths" prefixes (no match ->
+  DrillError "No files in source matched the drill paths"); choose_sample
+  with drill "sample" (empty -> DrillError "Sample selection returned no
+  files"); record snapshot, files_selected, files_in_scope, and
+  sample_strategy (default "largest+random"); create dest; restore the
+  sampled paths; then per item verify a configurable check set (default
+  exists+sha256+path; mtime_tolerance_seconds default 300):
+  exists = target.is_file(); path = is_file and resolved target stays
+  under dest; sha256 compares adapter.hash_path with sha256_file(target)
+  (both recorded); size compares stat size; mtime compares
+  abs(delta) <= tolerance (recorded as mtime_delta_seconds; None mtime
+  yields check None). A file passes when all non-None checks are True;
+  files_verified and bytes_verified (restored size) accumulate.
+- status "passed" only when every selected file verified; summary
+  "<verified> of <files_in_scope> files verified (<strategy> sample)".
+Any exception is captured into result["error"] with status "failed".
+- finally: duration_seconds (rounded to 3), finished_at (UTC ISO), the
+  restore destination and the temp workspace are removed
+  (shutil.rmtree ignore_errors) and the lock released.
+- sign_key: sign_manifest(report, key_path) attaches report["signature"]
+  = {"algorithm": "Ed25519", "manifest_sha256": sha256 of the canonical
+  JSON (sort_keys, separators (",", ":")), "signature_b64": base64
+  Ed25519 signature}; key loading accepts PEM (passwordless) or a 32-byte
+  raw/hex Ed25519 private key (DrillError "Signing key must be PEM or a
+  32-byte raw/hex Ed25519 key" / "Raw Ed25519 private key must be exactly
+  32 bytes" / "Signing key is not an Ed25519 private key"); a missing
+  cryptography package raises DrillError "Signing requires: pip install
+  cryptography".
+
+INVENTORY COMMAND
+- write_inventory(adapter, source_name, output) -> data: runs inventory
+  then hashes EVERY file via adapter.hash_path, writing {"format":
+  "backup-validator-inventory-v1", "source", "snapshot", "created_at"
+  (UTC ISO), "files": [asdict per item]} as JSON indent 2 sort_keys plus
+  trailing newline (parent dirs created); the command prints {"source",
+  "snapshot", "files": <count>, "inventory": <path>} indent 2 and exits 0.
+  Adapter timeout is 3600 s.
+
+MAIN FLOW
+- drill selection: no positional name runs all drills in config order;
+  a name not in drills -> DrillError "Unknown drill: <name>"; a drill
+  whose "from" is not a known source -> DrillError "Drill <name>
+  references unknown source <source!r>"; each report is printed (human or
+  --json) and, when --report was given and exactly one drill ran, written
+  to that path (indent 2, sort_keys, trailing newline, parents created);
+  exit 0 only when every report status is "passed", else 1.
+
+EDGE CASES & ERROR HANDLING
+- Path safety is enforced twice: norm_path rejects ".." and disk_path
+  re-checks containment after resolve.
+- External commands always run in their own session and are group-killed
+  on timeout; stderr text is surfaced in the error message.
+- Password files with group/other bits are rejected before use.
+- A failed drill never leaves restored data behind; report writing
+  failures and unknown names are user errors (exit 1, stderr message).
+- sha256_stream reads in 1 MiB chunks (bounded memory).
+
+NON-FUNCTIONAL
+- Deterministic sampling given an explicit seed; otherwise random.Random
+  seeded per call.
+- Locks prevent concurrent drills against the same source key.
+- Reports and inventories are stable JSON (sorted keys) suitable for
+  signing and diffing; timestamps are UTC ISO 8601.
+- Best-effort resource politeness via nice/ionice when available."""
 
 from __future__ import annotations
 import argparse

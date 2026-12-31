@@ -1,27 +1,126 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-I recommend replacing the custom pylineblocks.py parsing and reindentation logic entirely with LibCST.
+r"""PROMPT: reindenter.py, a LibCST-based CLI that converts Python
+files between indentation styles (tabs, 4-space, 2-space) with optional backups,
+trailing-whitespace cleanup and an output override.
 
-LibCST already understands Python's syntax, including:
+PURPOSE & SCOPE
+- Single-file Termux/Linux CLI (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env). It parses each .py file with LibCST,
+  replaces the module's default indent with the target style, optionally strips
+  trailing whitespace outside string literals, and writes the result (in place, to a
+  backup-protected original, or to an override output file).
+- Hard dependency: libcst. The conversion relies on LibCST round-tripping: multiline
+  strings, comments, and formatting are preserved because only the indent token and
+  trailing whitespace are changed.
+- The module also carries an inert standalone string literal (a descriptive banner
+  about "pyreindent") placed after the from __future__ import; it is a plain expression
+  statement with no runtime effect.
 
-- Single- and multiline strings.
-- Comments and inline comments.
-- Nested blocks and expressions.
-- Parentheses, brackets, and braces.
-- Explicit line continuations.
-- Formatting and whitespace preservation.
+SHARED GLOB HELPER
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/Path.rglob() that walks the tree with os.scandir
+  (entries classified from directory data, no extra stat() calls); pathlib pattern
+  semantics: *, ?, [...] and whole-component ** wildcards; dotfiles are matched; **
+  never descends into symlinked directories; recursive=True prepends a ** component
+  (rglob behavior); raises NotImplementedError if the pattern starts with "/", ValueError
+  for an empty non-recursive pattern or for ** embedded in a larger component; ".." parts
+  are traversed literally, never pattern-matched; yields nothing when root is not a
+  directory; de-duplicates (keeping first occurrence) when two ** components occur.
 
-Most importantly, you no longer need to manually track quotes, braces, or multiline strings.
+PUBLIC INTERFACE
+- INDENT_STYLES = {"hard": "\t", "soft4": "    ", "soft2": "  "} -- style name to
+  literal indent unit.
+- class TrailingWhitespaceCleaner(cst.CSTTransformer): leave_TrailingWhitespace(self,
+  original_node, updated_node) returns updated_node.with_changes(whitespace=
+  cst.SimpleWhitespace("")) -- removes the whitespace before a newline without touching
+  string literals.
+- reindentCode(source: str, inTabSymbol: str, outTabSymbol: str,
+  cleanTrailingTabsAndSpaces: bool = False) -> str: cst.parse_module the source (on
+  cst.ParserSyntaxError raise ValueError(f"Invalid Python source: {exc}") from the
+  original error); optionally visit with TrailingWhitespaceCleaner; then
+  module.with_changes(default_indent=outTabSymbol) and return module.code. The
+  *inTabSymbol* parameter is accepted for API compatibility but never used: LibCST
+  re-derives the existing indentation while reparsing, so only the output style matters.
+- reindentFile(filePath, inTabSymbol, outTabSymbol, cleanTrailingTabsAndSpaces=False,
+  backupPostfix=None, outputOverride=None) -> None: coerce filePath to Path; read with
+  encoding="utf-8" and run reindentCode, converting ValueError or UnicodeError into
+  ValueError(f"While processing file {filePath}:\n{exc}") chained to the original;
+  outPath is Path(outputOverride) when given else the input path; when writing in place
+  (no override) and backupPostfix is truthy, copy the original with
+  shutil.copy2(filePath, str(filePath) + backupPostfix) BEFORE writing; finally
+  outPath.write_text(result, encoding="utf-8"). Returns None.
+- main() -> int: argparse(description="Freely switch between Python indentation
+  styles") with:
+  - paths: nargs="*", type=Path, help "Files or directories to process (default: *.py
+    under the current directory, recursive)".
+  - A required-flags argument group (title "required flags") holding -f/--from-tabs
+    (choices=INDENT_STYLES, required, help "Style of indentation to convert from") and
+    -t/--to-tabs (choices=INDENT_STYLES, required, help "Style of indentation to
+    convert to").
+  - -r/--recursive: store_true, help "Recursively find all .py files" (accepted for
+    compatibility; directory arguments are always searched recursively, so this flag
+    changes nothing).
+  - -b/--backup-postfix: type=str, default="~", metavar="postfix", help "Backup
+    postfix. Empty string disables backups."
+  - -rt/--remove-trailing: store_true, help "Remove trailing whitespace outside string
+    literals".
+  - -q/--quiet: store_true, help "Suppress messages and prompts except errors".
+  - -o/--output: type=Path, default None, metavar="output_file", help "Output file
+    (cannot be used with --recursive)".
+  - Local helpers: printMessage(message) prints unless --quiet; prompt(message) returns
+    True immediately under --quiet, otherwise returns
+    input(f"{message} (y/n) ").strip().lower() == "y" with EOFError answered as False.
+  - File collection: iterate args.paths or [Path()]; a directory contributes sorted
+    _scandir_glob(inPath, "*.py", recursive=True); a file contributes itself; anything
+    else prints f"warning: path not found: {inPath}" to stderr and is skipped;
+    de-duplicate by resolved path (falling back to the unresolved path on OSError).
+  - Validation: --output with more than one collected file ->
+    parser.error("--output requires exactly one input file"); no files ->
+    parser.error("No .py files found in the given paths").
+  - Summary (suppressed by --quiet): with --output, print "A version of", a blank
+    line, the single input path, blank line, then f"indented with {args.to_tabs}
+    instead of {args.from_tabs} will be written to", blank line, the output path and a
+    trailing blank line; without --output, print f"Indentation will be changed from
+    {args.from_tabs} to {args.to_tabs} in:" plus a blank line, one line per file path,
+    a blank line, then either f"Original files will be backed up with
+    {args.backup_postfix} appended." (truthy postfix) or "Original files will not be
+    preserved."; additionally, under --remove-trailing print "Trailing whitespace will
+    be removed where possible.".
+  - Confirmation: prompt("Proceed?"); when declined print "Exiting" and return 0.
+  - Conversion: map both style names through INDENT_STYLES; per file print
+    f"Processing {file}..." then reindentFile(filePath=file, inTabSymbol=inSymbol,
+    outTabSymbol=outSymbol, cleanTrailingTabsAndSpaces=args.remove_trailing,
+    backupPostfix=(None if args.output else args.backup_postfix),
+    outputOverride=args.output); ValueError or OSError aborts with
+    print(f"Error: {exc}", file=sys.stderr) and return 1; otherwise print "Done!" and
+    return 0.
 
-Below is a standalone implementation that combines your __init__.py, cli.py, and pylineblocks.py into one file.
+ENTRY POINT
+- Standard guard: if __name__ == "__main__": raise SystemExit(main()).
 
-Single-file implementation: pyreindent.py
+ARCHITECTURE & ALGORITHMS
+- Indentation conversion is delegated entirely to LibCST: parse, set default_indent to
+  the target unit, re-emit. No manual line/quote tracking.
+- Trailing whitespace removal is a CSTTransformer on TrailingWhitespace nodes, so
+  multiline string contents are never modified.
+- Backups use shutil.copy2 (metadata preserved) with the postfix appended to the full
+  path string; they are only made for in-place rewrites.
 
-Writing
+EDGE CASES & ERROR HANDLING
+- Invalid Python source raises ValueError (chained) and aborts the run with exit 1 and
+  the "Error: ..." stderr line naming the failing file inside the message.
+- Non-UTF-8 files fail the read (UnicodeError path) with the same wrapper message.
+- Under --quiet the confirmation prompt auto-answers yes, enabling scripted use; an
+  EOF on stdin (no --quiet) answers no and exits 0 with "Exiting".
+- Backup postfix of empty string disables backups; with --output no backup is ever
+  made and the original file is untouched.
+- Missing input paths warn on stderr; duplicate paths (same resolved target) are
+  processed once.
 
-python
-
-"""
+NON-FUNCTIONAL
+- Writes are plain write_text (not atomic); files are only rewritten when processed
+  successfully; deterministic output given LibCST; interactive by default with a
+  y/n confirmation gate before any write."""
 
 from __future__ import annotations
 

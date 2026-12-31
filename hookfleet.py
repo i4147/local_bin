@@ -1,23 +1,153 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Manage pre-commit hook configurations across multiple repositories.
+r"""PROMPT: hookfleet.py -- a CLI that manages pre-commit hook
+configurations (.pre-commit-config.yaml) across many repositories: discover configs,
+detect drift against a baseline, merge baseline state, and pin hook revisions.
 
-Requires Python 3.11+ and ruamel.yaml: python -m pip install
-ruamel.yaml
+PURPOSE & SCOPE
+- Single-file executable for Linux and Termux (shebang
+  '#!/data/data/com.termux/files/usr/bin/env python'); Python 3.11+.
+- Subcommands: scan, drift, report, sync, pin. All operate on .pre-commit-config.yaml
+  files found under a root directory (or a single file when --root points at one).
+- Hard dependency: ruamel.yaml (round-trip mode to preserve comments). If import fails,
+  print "hookfleet requires ruamel.yaml; install it with: python -m pip install
+  ruamel.yaml" to stderr and exit with status 2.
 
-Optional policy file (hookfleet.toml): [hooks.ruff] required = true
-allowed_revs = ["v0.7.4"]
+FUNCTIONAL REQUIREMENTS
+- Common options on every subparser: -r/--root (type Path, default Path.cwd(), help
+  "directory to scan (default: current directory)"); -b/--baseline (path or HTTP(S) URL,
+  default .pre-commit-config.yaml in the current directory); -d/--depth (int, default 8,
+  help "maximum discovery depth"); -f/--follow (store_true, follow symlinked directories
+  and include symlinked configs).
+- scan: print "No .pre-commit-config.yaml files found under {root}" and exit 0 when empty;
+  otherwise per config print "{path} ({n} hooks)" then one line per hook (sorted by
+  (repo, hook_id)): two leading spaces, "{repo}  {hook_id}  rev={rev or '-'}".
+- drift: extra flag -F/--format choices text|markdown|json, default text. Load baseline,
+  print "Baseline: {label}", then formatted findings. Exit 1 if any finding kind is one
+  of error, missing, drifted, forbidden, required, stale-rev; else 0.
+- report: identical to drift except flag is -o/--format with default markdown.
+- sync: extra flags -a/--all, -y/--yes (write changes; default dry-run), -p/--prune
+  (remove extra non-local hooks/repos), -n/--no-autoupdate. Without --all, target only
+  .pre-commit-config.yaml in the current working directory if present. If no paths:
+  "No .pre-commit-config.yaml files selected under {root}" to stderr, exit 1. Per file:
+  merge baseline; on --yes write config then run pre-commit maintenance, print
+  "UPDATED {path} (baseline: {label})", each problem as "  WARNING: {problem}" (problem
+  sets failed); without --yes print "DRY-RUN {path}: would merge baseline {label}";
+  always print merge notes as "  NOTE: {note}". Load/merge errors print
+  "FAILED {path}: {exc}" to stderr and set failed. Exit 1 if failed else 0.
+- pin: extra flags --hook (required, hook id), -R/--rev (required, tag/revision),
+  -Y/--yes. If no configs found: "No .pre-commit-config.yaml files found under {root}"
+  handled as error exit 2. Group non-local repo entries containing the hook by remote
+  URL. No matches: print "Hook {hook!r} was not found in any discovered config." exit 1.
+  Verify every remote tag before writing; on failure print "Pin aborted; revision
+  verification failed:" then "  {remote}: {detail}" per line to stderr, exit 1. Dry-run:
+  "DRY-RUN: would pin {hook} to {rev}", one "  {path}" per changed file, then
+  "Remote tags verified. Pass --yes to write changes." exit 0. With --yes write each
+  changed config, print "PINNED {path}: {hook} -> {rev}"; write errors to stderr set
+  failed; exit 1 if failed else 0.
+- Any OSError/ValueError escaping the command body: print "hookfleet: {exc}" to stderr
+  and return 2.
 
-[hooks.check-yaml] forbidden = true
+PUBLIC INTERFACE
+- CONFIG_NAME: str = ".pre-commit-config.yaml"; SKIP_DIRS: set[str] containing .git, .hg,
+  .svn, .venv, venv, node_modules, __pycache__, .tox, .mypy_cache, .ruff_cache.
+- @dataclass(frozen=True) Hook(repo: str, hook_id: str, rev: str | None,
+  details: dict[str, Any]); property key -> tuple[str, str] returning (repo, hook_id).
+- @dataclass Finding(path: str, kind: str, repo: str, hook_id: str, message: str,
+  baseline_rev: str | None = None, local_rev: str | None = None).
+- yaml_instance() -> YAML: ruamel YAML(typ="rt"), preserve_quotes=True, width=100.
+- load_config(path: Path) -> Any: utf-8 load; empty doc becomes CommentedMap; non-mapping
+  -> ValueError "{path}: YAML document must be a mapping"; non-list 'repos' -> ValueError
+  "{path}: 'repos' must be a list".
+- discover(root: Path, depth_limit: int = 8, follow: bool = False) -> list[Path]:
+  expanduser/resolve root; os.scandir walk skipping SKIP_DIRS and names starting with ".";
+  skip symlinked configs unless follow; recurse only below depth_limit; if root is a file
+  return [root] when named CONFIG_NAME else []; return sorted(set(...)).
+- extract_hooks(document) -> list[Hook]: for each dict repo entry take repo (str), rev
+  (str or None), and each dict hook entry with non-None id; details = normalised hook
+  mapping.
+- load_baseline(value: str | None, cwd: Path) -> tuple[Any, str]: empty -> cwd config
+  (FileNotFoundError "No baseline at {path}; pass --baseline PATH_OR_URL" if absent);
+  http(s):// URL -> urllib GET with User-Agent "hookfleet/0.1", 15 s timeout, utf-8
+  decode, YAML parse, validate mapping with 'repos' list (ValueError "Baseline {url}:
+  expected a mapping with a 'repos' list"); URLError/TimeoutError wrapped as OSError
+  "Could not fetch baseline {url}: {exc}"; else file path expanduser/resolve
+  (FileNotFoundError "Baseline file not found: {path}"). Second element is the label
+  (resolved path string or URL).
+- load_policy(root: Path) -> dict[str, Any]: read root/"hookfleet.toml" via tomllib;
+  absent -> {}; return data["hooks"] when a dict else {}.
+- compare(path, document, baseline_hooks, policy=None) -> list[Finding]: keyed by
+  (repo, hook_id). Baseline keys missing locally -> kind "missing" ("Hook is missing");
+  rev mismatch -> "drifted" ("Revision differs (baseline {b!r}, local {l!r})"); equal rev
+  but differing normalised details -> "drifted" ("Hook configuration differs"); local
+  keys not in baseline -> "extra" ("Hook is not in the baseline"). Policy rules keyed by
+  hook id: required=true and no match -> kind "required", repo "*", message "Required
+  hook is missing"; forbidden=true -> one kind "forbidden" finding per match ("Hook is
+  forbidden"); allowed_revs (list) -> one kind "stale-rev" finding per match whose rev is
+  not in the allowed set ("Revision {rev!r} is not in allowed_revs").
+- merge_config(target, baseline, prune: bool = False) -> tuple[dict, list[str]]: mutate
+  and return target plus warning strings. Always preserve repo == "local" entries and
+  warn "preserved local hook {id}" per hook. For each non-local baseline repo: append a
+  deep copy if new; otherwise merge hooks by id in place (recursive mapping merge that
+  deletes absent keys but keeps comments on kept keys), drop or keep non-baseline hooks
+  depending on prune (warn "pruned extra hook {repo} / {id}" or "preserved extra hook
+  {repo} / {id}"), set rev from baseline, copy other keys except repo/rev/hooks, replace
+  hooks with CommentedSeq. prune removes non-local repos absent from baseline (warn
+  "pruned extra repository {repo}"); otherwise warn "preserved extra repository {repo}".
+  Finally sort repos by repo string and each repo's hooks by id string.
+- write_config(path: Path, document) -> None: open "w", encoding utf-8, newline "\n",
+  YAML dump.
+- verify_tag(remote: str, rev: str) -> tuple[bool, str]: run
+  git ls-remote --exit-code --tags {remote} refs/tags/{rev} "refs/tags/{rev}^{{}}" with
+  20 s timeout; (True, "tag verified") when returncode 0 and stdout non-empty; else
+  (False, stderr or "tag {rev!r} was not found"); OSError/timeout -> (False, str(exc)).
+- pin_config(document, hook_id, rev) -> int: for each non-local repo entry containing the
+  hook id, set rev when different; return number of changed repos.
+- run_precommit(path: Path, autoupdate: bool) -> list[str]: locate "pre-commit" via
+  shutil.which; missing -> ["pre-commit not found; autoupdate/install-hooks skipped"].
+  Run ["autoupdate"] (only when autoupdate) then ["install-hooks"] with cwd=path.parent,
+  300 s timeout; collect human-readable problems ("{label} failed (exit {rc}): {detail}",
+  "{label} timed out", "{label} could not run: {exc}").
+- format_findings(findings, output_format) -> str: "json" -> json.dumps of asdict list,
+  indent=2; "markdown" -> table header "| Repository config | Finding | Hook | Details |"
+  plus "|---|---|---|---|" and rows with "`{repo}` / `{hook_id}`" and pipes in messages
+  escaped as \| ; "text" -> "No drift found." when empty, else
+  "{path}: {kind}: {repo} / {hook_id}: {message}" per line.
+- add_common_options(parser) -> None: attach the four common options described above.
+- main(argv: list[str] | None = None) -> int: argparse prog "hookfleet", required
+  subcommand (dest "command"); implements all commands; returns exit code.
+- Guard "if __name__ == '__main__': raise SystemExit(main())".
 
-Examples:
-    python hookfleet.py scan ~/code python hookfleet.py drift --root
-    ~/code python hookfleet.py sync --all --root ~/code --yes python
-    hookfleet.py pin --hook ruff --rev v0.7.4 --root ~/code --yes
-    python hookfleet.py report --root ~/code --format markdown
+ARCHITECTURE & ALGORITHMS
+- Use ruamel.yaml round-trip API (YAML, CommentedMap, CommentedSeq) so comments, quotes
+  and ordering survive sync/pin rewrites; deepcopy values when inserting baseline nodes.
+- _normalise_value(value): recursively convert mappings to plain dicts with str keys
+  sorted by key string, sequences to lists, scalars unchanged -- used for detail
+  comparison so ruamel types never affect equality.
+- Baseline load order in main: drift/report use load_baseline(args.baseline, Path.cwd());
+  policy loaded from the resolved root; sync defaults to the current directory's config
+  unless --all.
+- Tag verification is a pre-write gate: all remotes verified before any file changes.
+- stdlib only otherwise: argparse, copy, json, os, pathlib, shutil, sys, typing,
+  urllib.request/error; tomllib and subprocess imported lazily inside functions.
 
-"""
+EDGE CASES & ERROR HANDLING
+- Broken/unreadable directories during discovery are silently skipped (OSError guard
+  around scandir and is_dir).
+- Depth is clamped with max(0, args.depth).
+- Non-dict or id-less hook entries, missing 'hooks' key, and non-list shapes are skipped
+  or tolerated at every parse site; load errors surface as findings of kind "error"
+  (drift/report) or "FAILED {path}" stderr lines (sync/pin).
+- Symlinked configs excluded unless --follow (vendored monorepo configs).
+- Baseline URLs limited to http/https schemes; 15 s fetch timeout.
+
+NON-FUNCTIONAL
+- Deterministic output: findings iterated in sorted key order; merged configs sorted by
+  repo then hook id.
+- All writes are opt-in (--yes); default behaviour everywhere is dry-run reporting.
+- UTF-8 everywhere; YAML dumped with newline="\n".
+- Exit codes: 0 success/no drift, 1 findings or per-file failures, 2 baseline/config
+  errors or missing ruamel.yaml."""
 
 from __future__ import annotations
 import argparse

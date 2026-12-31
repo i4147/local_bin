@@ -1,14 +1,192 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Compare local LLMs for fit, latency, throughput, and human preference.
+r"""PROMPT: prompt-bench.py implements model-bench, a CLI that
+benchmarks local LLMs served by Ollama or any OpenAI-compatible endpoint for memory fit,
+latency (TTFT), throughput, and blind pairwise human preference, saving JSON reports.
 
-Requires Python 3.11+ and httpx.
-The fit calculation is an estimate, not a guarantee: backend
-offloading, GPU memory fragmentation, and model architecture can
-affect whether a model actually loads.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI in a Linux/Termux bin repo; first line is the Termux env-python
+  shebang (hash-bang followed by /data/data/com.termux/files/usr/bin/env python); begins with
+  "from __future__ import annotations".
+- Third-party dependency httpx only: wrap "import httpx" in try/except ImportError, on failure
+  print "Missing dependency: install httpx with `python -m pip install httpx`." to stderr and
+  raise SystemExit(2). Stdlib: argparse, dataclasses, hashlib, json, os, pathlib.Path, random,
+  re, shutil, sys, time, typing.Any; statistics, subprocess imported lazily where used.
+- Module constants: DEFAULT_OLLAMA_URL = os.environ.get("OLLAMA_HOST",
+  "http://localhost:11434"); DEFAULT_OPENAI_URL = os.environ.get(
+  "MODEL_BENCH_OPENAI_BASE_URL", "http://localhost:8000/v1"); DEFAULT_REPORT =
+  Path("model-bench-report.json"). Env var OPENAI_API_KEY is read by the OpenAI backend.
 
-"""
+FUNCTIONAL REQUIREMENTS
+- Subcommands (argparse prog "model-bench", description "Measure local model fit, latency,
+  throughput, and preference.", add_subparsers dest="command" required=True); global options
+  -o/--ollama-url (default DEFAULT_OLLAMA_URL), -O/--openai-url (default DEFAULT_OPENAI_URL),
+  -t/--timeout (float, default 300.0):
+  - list: prints a table of installed Ollama models (MODEL, SIZE, DIGEST columns; digest
+    truncated to 20 chars, em-dash placeholder chr(0x2014) when absent); "No Ollama models
+    found." (exit 0) when empty; unreachable server prints "Could not reach Ollama at {url}:
+    {exc}" to stderr and exits 1.
+  - run: options -m/--models (required, help "ollama:*, or comma-separated names."),
+    -p/--prompt-file, -P/--prompt, -r/--runs (int, default 3), -c/--context (type=parse_size,
+    default 8192), -u/--out (default str(DEFAULT_REPORT)). Requires a prompt: --prompt-file
+    content (utf-8) overrides --prompt; neither -> "Provide --prompt or --prompt-file." on
+    stderr, exit 2. Prints machine info, benchmarks each model, prints the results table and
+    writes the JSON report; always returns 0 (partial results saved on Ctrl-C).
+  - fit: options -M/--models (required), -C/--context (type=parse_size, default 8192). Prints
+    machine info then a table (MODEL, SIZE, MEM EST., FIT, ESTIMATE BASIS) with fit verdicts
+    and the line "Fit is a heuristic; verify with an actual run on your hardware."; exit 0.
+  - compare: options -d/--models (required), -a/--cases (required, help "Directory of prompt
+    files."), -n/--context (type=parse_size, default 8192), -s/--seed (int, default 42),
+    -U/--out (default str(DEFAULT_REPORT)). Needs >= 2 models (else "Compare needs at least two
+    models.", exit 2) and an existing cases directory (else "Cases directory not found: {dir}",
+    exit 2) containing at least one non-empty file (else "No non-empty case files found.",
+    exit 2). Interactive blind pairwise voting, then a Bradley-Terry table and JSON report.
+  - report: options -i/--input (default str(DEFAULT_REPORT)), -j/--json (store_true),
+    -T/--out. Missing file -> "Report not found: {path}" stderr, exit 1; unreadable JSON ->
+    "Could not read report: {exc}" stderr, exit 1; with --out re-serializes (indent 2,
+    ensure_ascii False, trailing newline) and prints "Report written to {out}"; with --json
+    prints the JSON; elif the report has a non-empty "models" list of dicts, prints the run
+    table; else prints the JSON. Exit 0.
+- Model spec syntax (resolve_models): comma-separated names; "ollama:*" or "*" expands to all
+  installed Ollama models; "openai:NAME" and "ollama:NAME" select a backend explicitly; bare
+  names default to Ollama; an empty name after a prefix raises ValueError("A model name must
+  follow the backend prefix."); results deduplicated by (backend, model) preserving order; an
+  empty selection raises ValueError("No models selected."). Resolution failures in run/fit/
+  compare print "Could not resolve models: {exc}" to stderr and exit 1.
+- Generation requests are deterministic: temperature 0, seed 42, and Ollama option num_ctx =
+  context; OpenAI payload adds stream_options include_usage and max_tokens =
+  min(context, 4096). Both stream responses line by line. Ollama: POST /api/chat, JSON lines,
+  message.content chunks, error field raises RuntimeError(str(error)), the final done chunk
+  supplies eval_count/eval_duration (nanoseconds) for server-side tokens_per_second and
+  load_duration for load_seconds. OpenAI: POST /chat/completions, SSE "data:" lines,
+  [DONE] terminates, delta.content chunks, usage.completion_tokens gives the token count and
+  throughput is client wall clock. Both return dicts with keys text, ttft_seconds,
+  wall_seconds, tokens, tokens_per_second, throughput_source ("Ollama eval_count/
+  eval_duration" / "client wall clock (includes network)" / "unavailable"), load_seconds
+  (None for OpenAI). Ollama metadata comes from GET /api/tags plus POST /api/show; the
+  modelfile text is hashed (sha256, stored as details["modelfile_sha256"]); an unknown model
+  raises ValueError("Ollama model {model!r} is not installed.").
+- Benchmark record (run_one): per model a dict with model, context, runs list, status ("ok",
+  "skipped", "oom", "error", "interrupted"), backend ("ollama" or "openai-compatible"),
+  size_bytes, digest, modelfile_sha256, model_details, estimated_memory_bytes,
+  memory_estimate_method and a summary. Models whose file size exceeds detected VRAM + 60% of
+  RAM are skipped with error "model file exceeds detected VRAM + 60% of system RAM". Each run
+  records run_number (1-based), phase ("cold" for the first, else "warm"), vram_delta_bytes
+  (nvidia-smi used-memory delta around the call, None when unavailable). Generation failures
+  classify as "oom" when the message contains "out of memory" or "oom" (case-insensitive),
+  else "error"; KeyboardInterrupt marks "interrupted" with "Interrupted; partial results
+  retained." and keeps completed runs. The summary holds median_spread strings for ttft_seconds
+  and tokens_per_second, the first cold load_seconds, and the first non-unavailable
+  throughput_source.
+- Memory estimate (model_memory_estimate): (size_bytes * 1.12 + kv_bytes_per_token *
+  context), where kv_bytes_per_token = 2 * layers * kv_heads * head_dim * 2 from GGUF metadata
+  keys llama.block_count, llama.attention.head_count_kv, llama.embedding_length and
+  llama.attention.head_count (head_dim = embedding // heads), method "model metadata KV
+  estimate"; on any lookup/arith failure, parse details["parameter_size"] with regex
+  ([\d.]+)\s*([BM]) and use count * 0.00002, else the constant 160000, method "fallback KV
+  heuristic"; a missing size gives (None, "model size unavailable"). Fit verdicts in the fit
+  command: estimate None -> "unknown"; fits in total VRAM -> "GPU estimate: yes"; fits in
+  VRAM + 60% of RAM -> "may fit with RAM/offload"; else "likely too large".
+- Compare flow: generate every case against every model serially (failures stored as
+  "[generation failed: {exc}]"); Ctrl-C during generation prints "Interrupted during
+  generation." and exits 130. All unordered model pairs are shuffled once with
+  random.Random(seed), then re-shuffled per case, and sides are swapped when rng.random() <
+  0.5. For each pair the CLI prints the case name, "A" and "B" outputs (label lines "A" +
+  space + em-dash chr(0x2014) + space + model name), then loops on input("Prefer A, B, tie,
+  or q to stop? ") accepting a, b, tie, t, q (reprompt prints "Enter A, B, tie, or q.");
+  "q" stops all voting. Votes are dicts {case, a, b, winner} where winner is a, b or "tie".
+  Ranking uses bradley_terry (minorization-maximization, 1000 iterations, ties count 0.5 per
+  side, strengths normalized to mean 1, convergence at max delta < 1e-10), printed under the
+  header "Bradley-Terry relative strengths (not absolute quality scores):" as a RANK, MODEL,
+  RELATIVE STRENGTH table (strengths formatted .3f, ranked descending).
+- Reports: run reports are {"tool": "model-bench", "version": 1, "created_at" (UTC
+  "%Y-%m-%dT%H:%M:%SZ" via time.strftime/gmtime), "context", "runs_per_model", "temperature":
+  0, "seed": 42, "hardware", "prompt_file", "models": [...]}; compare reports are {"tool":
+  "model-bench", "kind": "blind-pairwise-comparison", "created_at", "context", "seed",
+  "models", "cases", "votes", "bradley_terry", "note": "Relative human preference estimate;
+  not an absolute benchmark."}. save_report writes json.dumps(report, indent=2,
+  ensure_ascii=False) + "\n" and prints "Report saved to {path}".
+- Hardware detection: total RAM from /proc/meminfo MemTotal (KiB * 1024) falling back to
+  os.sysconf SC_PHYS_PAGES * SC_PAGE_SIZE; GPUs from "nvidia-smi --query-gpu=name,
+  memory.total,memory.used --format=csv,noheader,nounits" (MiB values * 1024 * 1024); CPU
+  model from "bash -lc grep -m1 'model name' /proc/cpuinfo" (text after the first colon)
+  falling back to env PROCESSOR_IDENTIFIER then "unknown CPU"; detector is "nvidia-smi" when
+  GPUs were found else "CPU / GPU not detected". Machine line: "MACHINE  {gpus} " + chr(0x00B7)
+  + " {ram} RAM " + chr(0x00B7) + " {detector}" where gpus joins "name total" per GPU or says
+  "GPU not detected". All subprocess probes use call_command (which() gate, 3 s timeout,
+  stdout only on exit code 0, None on any failure).
+- Table rendering (format_table): columns joined by two spaces, cells left-justified to the
+  max width of header and values, a dash rule under the header. The run table headers are
+  MODEL, SIZE, TTFT, "tok/s (median " + chr(0x00B1) + " IQR)", MEM EST., CTX, STATUS, NOTE
+  where NOTE is the error truncated to 45 chars and TTFT strings are converted from seconds
+  to "Xms" + " " + chr(0x00B1) + " " + "Yms" (both parts times 1000, .0f).
+- main(): parse argv; if getattr(args, "runs", 1) < 1 -> parser.error("--runs must be at
+  least 1"); dispatch to command_list/run/fit/compare/report; KeyboardInterrupt prints
+  "Interrupted." to stderr and returns 130; OSError/ValueError/httpx.HTTPError print
+  "Error: {exc}" to stderr and return 1. __main__ guard: raise SystemExit(main()).
+
+PUBLIC INTERFACE
+- parse_size(value: str) -> int: argparse type for token counts; accepts forms like 8192, 8k,
+  1m (case-insensitive, commas allowed, optional decimal); raises argparse.ArgumentTypeError
+  ("Invalid size {value!r}; use a token count, e.g. 8192 or 8k." / "Context must be at least
+  one token."); k = 1000, m = 1_000_000.
+- human_size(size: float | None) -> str: decimal B/KB/MB/GB/TB with .1f; None -> chr(0x2014).
+- percentile(values: list[float], fraction: float) -> float: linear interpolation on sorted
+  values, 0.0 when empty. median_spread(values: list[float]) -> str: "{median:.3g}" + " " +
+  chr(0x00B1) + " " + "{iqr:.2g}" (statistics.median, IQR = p75 - p25), chr(0x2014) when empty.
+- call_command(args: list[str], timeout: float = 3.0) -> str | None; total_ram_bytes() ->
+  int | None; hardware_info() -> dict[str, Any]; gpu_memory() -> tuple[int | None, int | None]
+  (first GPU total/used).
+- @dataclass Model: name: str, backend: str = "ollama", size_bytes: int | None = None, digest:
+  str | None = None, details: dict[str, Any] = field(default_factory=dict).
+- class Backend (abstract): metadata(self, model: str) -> Model and generate(self, model: str,
+  prompt: str, context: int) -> dict[str, Any], both raising NotImplementedError.
+- class OllamaBackend(Backend): __init__(base_url: str, timeout: float); _json(method, path,
+  **kwargs); installed_models() -> list[Model]; metadata; generate. class OpenAIBackend(
+  Backend): __init__(base_url: str, timeout: float) also reads OPENAI_API_KEY; metadata
+  returns Model(name=model, backend="openai-compatible"); generate. Both use
+  httpx.Client(timeout=httpx.Timeout(timeout, connect=10.0)) and base_url.rstrip("/").
+- class Backends: __init__(args: argparse.Namespace); select(name: str) -> tuple[Backend,
+  str, str] implementing the prefix rules above.
+- resolve_models(spec: str, backends: Backends) -> list[tuple[str, Backend, str]];
+  model_memory_estimate(model: Model, context: int) -> tuple[int | None, str]; run_one(model:
+  str, backend: Backend, prompt: str, context: int, runs: int, hardware: dict[str, Any]) ->
+  dict[str, Any]; format_table(headers: list[str], rows: list[list[Any]]) -> str;
+  display_run_records(records: list[dict[str, Any]]) -> None; print_machine(hw: dict[str,
+  Any]) -> None; save_report(report: dict[str, Any], path: Path) -> None; command_list/
+  command_run/command_fit/command_compare(args: argparse.Namespace, backends: Backends) ->
+  int; command_report(args: argparse.Namespace) -> int; bradley_terry(names: list[str],
+  votes: list[dict[str, Any]], iterations: int = 1000) -> dict[str, float]; load_cases(path:
+  Path) -> list[tuple[str, str]] (sorted file names with stripped non-empty text);
+  build_parser() -> argparse.ArgumentParser; main() -> int.
+
+ARCHITECTURE & ALGORITHMS
+- Backend abstraction: Ollama native API (/api/tags, /api/show, /api/chat NDJSON streaming)
+  versus OpenAI-compatible /chat/completions SSE streaming; both measured with
+  time.perf_counter around first content token (TTFT) and full wall time.
+- Bradley-Terry strength estimation via multiplicative MM updates: expected wins
+  denominator sum over games of count / (strength_a + strength_b); strengths renormalized to
+  mean 1 each iteration; result sorted descending.
+- No concurrency: models run strictly sequentially to keep memory measurements meaningful.
+- parse_size uses re.fullmatch(r"(\d+(?:\.\d+)?)\s*([km]?)", text) after lowercasing and
+  comma removal.
+
+EDGE CASES & ERROR HANDLING
+- Unreachable backends, unknown models, malformed reports and missing directories all produce
+  one-line stderr messages with nonzero exits (1 or 2), never tracebacks.
+- Ollama /api/show failures degrade to empty details; per-run generation errors are captured
+  in the record (status oom/error) without aborting the whole benchmark.
+- Ctrl-C during benchmarking keeps and saves partial results; during generation of compare
+  cases it exits 130 immediately.
+- GPU probes silently return None on non-NVIDIA systems and Termux; RAM detection falls back
+  through two mechanisms before returning None.
+- httpx import failure exits 2 before any parsing.
+
+NON-FUNCTIONAL
+- Reports are written non-atomically with a trailing newline; output is UTF-8 (tables use
+  the characters chr(0x2014), chr(0x00B1), chr(0x00B7)).
+- Deterministic model selection order and compare shuffling given the same --seed.
+- Timeouts: 300 s default per request (10 s connect); hardware probes 3 s."""
 
 from __future__ import annotations
 import argparse

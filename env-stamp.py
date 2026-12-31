@@ -1,20 +1,195 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-env-stamp: capture, redact, compare, and bisect Python environments.
+r"""PROMPT: env-stamp.py, a CLI that captures a redacted, hash-stamped
+fingerprint of the current Python environment (interpreter, OS/libc, installed packages,
+environment-variable names, tool versions), ranks differences between two stamps, and bisects
+package differences against a test command in a throwaway virtualenv.
 
-Single-file implementation for Python 3.11+.
+PURPOSE & SCOPE
+- Single-file CLI, prog "env-stamp", description "Capture and compare reproducible environment
+  fingerprints."; three subcommands (required): capture, diff, bisect.
+- Stdlib core (argparse, dataclasses, fnmatch, hashlib, importlib.metadata, json, os, pathlib,
+  platform, re, shutil, sys, sysconfig, time, typing); subprocess imported lazily where used.
+  Third-party: packaging (lazily, for platform_tag). Python 3.11+; Termux env-python shebang.
+- Privacy by default: environment values are never serialized in cleartext; only variable names
+  plus explicitly allowed values appear, with credential URLs masked.
 
-Usage:
-    python env_stamp.py capture --out broken.json python env_stamp.py
-    capture --out good.json --allow-values TZ,LANG,PYTHONHASHSEED
-    python env_stamp.py diff good.json broken.json python env_stamp.py
-    diff good.json broken.json --stdin python env_stamp.py diff
-    good.json broken.json --format markdown python env_stamp.py bisect
-    --baseline good.json --test "pytest -x tests/test_x.py" --venv
-    .venv
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND capture
+- Options: --out/-o (write the stamp to this file; otherwise print to stdout);
+  -n/--no-redact (flag; prints the stderr warning "WARNING: --no-redact was requested.
+  Environment values are not serialized by this implementation." - values still never leak);
+  -a/--allow-values (default "", comma-separated variable names allowed in env_redacted);
+  -N/--no-paths (flag, "Strip local/file and editable paths" - skips packages whose version
+  contains "/ " or starts with file:, git+, http:, https: or /).
+- Builds the stamp (see ARCHITECTURE), writes it with --out (printing "Wrote {path}") or prints
+  json.dumps(stamp, indent=2, ensure_ascii=False) + "\n" to stdout. Returns 0.
 
-"""
+FUNCTIONAL REQUIREMENTS - STAMP DOCUMENT (SCHEMA = 1)
+- Key order (write_stamp preserves insertion order, indent=2, one trailing newline): schema,
+  captured_at (UTC "%Y-%m-%dT%H:%M:%SZ"), host (platform.node()), python {version (python
+  version), implementation (lowercased), abiflags (sys.abiflags or ""), executable_kind ("venv"
+  when a pyvenv.cfg sits two levels above the executable or sys.prefix differs from
+  sys.base_prefix, else "system"), platform_tag}, os {name (lowercased system), distro
+  (PRETTY_NAME from /etc/os-release or /usr/lib/os-release, quoting stripped; fallback
+  platform.system() or "unknown"), kernel (platform.release()), libc (platform.libc_ver() as
+  "name version", else "unknown")}, packages, env_keys (sorted os.environ keys), env_redacted,
+  tools {"pip", "uv", "gcc" - each "<command> --version" first line via PATH lookup, 3 s
+  timeout, whitespace-normalized, truncated to 200 chars, null when unavailable)}, hash.
+- packages: one {"name" (PEP 503 normalized), "version", "direct": False, "installer": None,
+  "wheel_tags"} per installed distribution (importlib.metadata), deduplicated by normalized
+  name, sorted by name; wheel_tags reads every "*.dist-info/wheel" file of the distribution and
+  collects its "Tag:" lines (sorted); unreadable metadata yields [].
+- hash: "blake2b:" + blake2b(digest_size=16) hexdigest of json.dumps(stamp, sort_keys=True,
+  separators=(",", ":")) computed while the hash field is still "".
+- platform_tag: first of packaging.tags.sys_tags() lowercased, falling back to
+  sysconfig.get_platform() with "-" and "." replaced by "_", then "unknown".
+- A "_redaction_audit" key (list of leaked-name warnings) is added when redaction produced
+  warnings.
+- read_stamp(path) rejects non-object roots ("stamp root must be a JSON object") and mismatched
+  schemas ("unsupported stamp schema: {schema}") with ValueError; stdin_stamp() applies the
+  same checks to JSON from stdin ("stdin is not a supported env-stamp document").
+
+FUNCTIONAL REQUIREMENTS - REDACTION (redact_environment)
+- Inputs: the environment mapping, an allowed-name iterable (compared case-insensitively via
+  uppercased keys), and the no_redact flag. Returns (redacted mapping, warning list).
+- no_redact: every value becomes "[REDACTED:NO-REDACT-BUT-NOT-SERIALIZED]" and every key is
+  listed as a warning (values still never serialized).
+- Allowed keys: kept verbatim, except credential URLs (regex "://user:password@" shape) are
+  masked to "://<masked>@".
+- Every other key whose name matches the deny regex (?i)(key|token|secret|pass|cred|auth|dsn|
+  url) is dropped entirely; unallowed values containing a credential URL are dropped; all
+  remaining keys map to "[REDACTED]".
+
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND diff
+- Positional baseline and candidate (each nargs="?"); -s/--stdin reads the candidate from stdin
+  (baseline still required; usage errors: "diff requires a baseline file when --stdin is used"
+  and "diff requires BASELINE and CANDIDATE stamp files"); -f/--format choices terminal,
+  markdown, json (default terminal).
+- Ranking (render_diff) produces ordered Change records (rank starts at 1 and increments only
+  for categories with details), each compared field rendered "{label}: {old or <missing>} ->
+  {new or <missing>}":
+  1. interpreter/native - "Interpreter or native runtime differs": python version,
+     implementation, ABI flags, executable kind, platform tag; then OS name, distribution,
+     libc, kernel.
+  2. binary packages - "Binary/C-extension packages differ": BINARY_PACKAGES members present in
+     only one stamp ("present -> absent" for baseline-only, "absent -> present" for
+     candidate-only).
+  3. binary package versions - "Binary/C-extension package versions differ": "{name}: {v1} ->
+     {v2}" for binary packages present in both with different versions.
+  4. package presence - "Packages are absent/present": all presence flips, but the category is
+     emitted only when at least one non-binary package flipped.
+  5. major package change - "A package changed major version": non-binary packages whose
+     leading number (regex ^[^\d]*(\d+)) differs.
+  6. minor package change - "A package changed minor or patch version": non-binary packages
+     changed within the same major.
+  7. environment keys - "Environment variable names differ": name-only additions then removals
+     from env_keys (values are never compared).
+- At most MAX_DIFF_LINES (10) changes are emitted. Formats: terminal lines "{rank}.
+  [{category}] {summary}: {details joined by ', '}" (colon+details omitted when empty); markdown
+  "## Ranked environment differences" header then "{rank}. **{category}:** {summary}" plus
+  "<br>" + joined details; json = json.dumps of the dataclass dicts (asdict) with indent=2.
+  No differences in terminal mode yield "No ranked differences found.\n".
+
+FUNCTIONAL REQUIREMENTS - SUBCOMMAND bisect
+- Options: -b/--baseline (required, known-good stamp); -t/--test (required, shell command);
+  -v/--venv (default ".env-stamp-venv"); -m/--max-runs (int, default 12, must be >= 1 else
+  "max-runs must be at least 1" usage error); -p/--parallel (reserved flag, no effect).
+- The CLI wires bisect_packages with an empty candidate dict (there is no candidate argument);
+  the result JSON is printed (indent=2, trailing newline) and 0 is returned.
+- bisect_packages(baseline, candidate, test_command, venv, max_runs) semantics:
+  - Refusals (return {"refused": True, "reason": ...}): differing implementation or major
+    version ("Cannot bisect interpreter major/minor implementation differences. Bisecting
+    package sets alone would give a misleading result."); differing full version ("Cannot
+    safely bisect interpreter patch/build differences. Native and Python-build differences
+    require separate interpreter environments."); differing OS name/distro/kernel/libc ("OS,
+    libc, distro, or kernel differs. C-level/native behaviour cannot be reliably attributed to
+    package changes in a throwaway virtualenv."); no package differences ("No package
+    differences exist, and package bisect requires at least one differing package.").
+  - Creates the venv with "sys.executable -m venv" when missing; locates bin/python (or
+    Scripts/python.exe) via find_venv_python.
+  - differences = sorted package names whose version differs between the stamps. apply_and_
+    test(changed_names) computes a target set (baseline version when baseline has the package,
+    else mark absent), keyed by sha256 of the sorted JSON of {name: version} plus
+    {"name": "__absent__"} markers; cached results are reused; otherwise install_delta runs and
+    the test command executes (shell=True, cwd=Path.cwd(), 300 s timeout, success = exit 0);
+    runs are capped at max_runs (RuntimeError "maximum run count reached").
+  - install_delta: uninstalls absent packages ("{python} -m pip uninstall -y ...") then installs
+    "name==version" requirements, preferring "uv pip install --python {python}" when uv is on
+    the PATH, else "{python} -m pip install"; any nonzero exit fails the step.
+  - Search: first applies the full difference set, then binary-searches the prefix length of the
+    differences list (lo/hi), recording the last failing midpoint as minimal_name.
+  - Returns {"refused": False, "candidate_packages": len(differences), "runs": n,
+    "cache_entries": n, "minimal_name": str | None, "result": "candidate package set isolation
+    could not determine a unique package"}.
+
+FUNCTIONAL REQUIREMENTS - MAIN BEHAVIOUR
+- main(argv=None) dispatches on args.command; unknown commands hit parser.error. OSError,
+  ValueError, subprocess.CalledProcessError and RuntimeError print "error: {exc}" to stderr and
+  return 2; KeyboardInterrupt prints "interrupted" and returns 130.
+- __main__ guard: raise SystemExit(main()).
+
+PUBLIC INTERFACE
+- Change dataclass: rank: int; category: str; summary: str; details: list[str] = field(
+  default_factory=list); terminal() renders the terminal line, markdown() the markdown line
+  (formats above).
+- Top-level functions (exact signatures):
+  - _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]
+  - utc_now() -> str; norm_package_name(name: str) -> str; distro_name() -> str
+  - libc_string() -> str; executable_kind(executable: str) -> str
+  - wheel_tags(dist: importlib.metadata.Distribution) -> list[str]
+  - command_version(command: str) -> str | None
+  - packages_from_venv(venv_path: Path) -> list[dict] (reads a foreign venv's distributions by
+    running its Python with an inline metadata-dump script, 20 s timeout, dedup + sort, [] on
+    any failure, ValueError "venv Python executable not found: {path}" when the interpreter is
+    missing)
+  - capture_stamp(allow_values: Iterable[str] = (), no_redact: bool = False, no_paths: bool =
+    True) -> dict
+  - redact_environment(env: os._Environ | dict[str, str], allowed: Iterable[str] = (),
+    no_redact: bool = False) -> tuple[dict[str, str], list[str]]
+  - platform_tag() -> str; sysconfig_platform() -> str
+  - write_stamp(path: str | Path, stamp: dict) -> None; read_stamp(path: str | Path) -> dict;
+    stdin_stamp() -> dict
+  - package_map(stamp: dict) -> dict[str, str]; major_version(version: str) -> str
+  - render_diff(baseline: dict, candidate: dict, fmt: str) -> str
+  - find_venv_python(path: Path) -> Path
+  - package_requirement_name_from_dist_info(dist_info: Path) -> str | None (reads Name: from a
+    .dist-info/METADATA)
+  - discover_local_wheels(directory: Path) -> dict[str, Path] (maps normalized package names to
+    *.whl files under the directory by reading each wheel's METADATA; bad archives skipped)
+  - cache_key(packages: dict[str, str]) -> str; run_test(test_command: str, cwd: Path) -> bool
+  - install_delta(venv_python: Path, package_delta: dict[str, str], absent: set[str]) -> bool
+  - bisect_packages(baseline: dict, candidate: dict, test_command: str, venv: Path, max_runs:
+    int) -> dict
+  - build_parser() -> argparse.ArgumentParser; main(argv: Sequence[str] | None = None) -> int
+- Module constants: SCHEMA = 1; DENY_NAME = re.compile(r"(?i)(key|token|secret|pass|cred|auth|
+  dsn|url)"); CREDENTIAL_URL = re.compile(r"://[^/\s:@]+:[^@\s]+@"); SAFE_VALUES = {"TZ",
+  "LANG", "PYTHONHASHSEED"}; MAX_DIFF_LINES = 10; BINARY_PACKAGES = {numpy, cryptography,
+  pydantic-core, lxml, pyarrow, torch, tensorflow, opencv-python, opencv-python-headless,
+  polars, pillow, cffi, greenlet, psutil, regex, orjson, charset-normalizer}.
+
+EDGE CASES & ERROR HANDLING
+- Distribution metadata without a Name or with an unreadable version is skipped; duplicate
+  distributions collapse to the first occurrence.
+- Environment comparison is name-only by design: redacted values are not portable across hosts
+  and are never diffed.
+- Diff stamps with missing fields render "<missing>" rather than crashing.
+- The bisect venv is created on demand and reused; per-run results are cached by content key so
+  identical package sets are not reinstalled; the run cap aborts with RuntimeError (exit 2 via
+  main's error handler).
+- Foreign-venv inspection never activates the target environment; failures degrade to empty
+  results.
+- Bad stamp files, wrong schemas, and non-object roots are ValueError failures (exit 2).
+
+NON-FUNCTIONAL
+- Determinism: stamps are deterministic except captured_at and host; package lists sorted; the
+  hash covers the exact serialized document; diff categories have a fixed order.
+- Redaction is conservative and fail-closed: unknown keys are redacted, deny-listed and
+  credential-bearing entries are dropped entirely, and --no-redact still never serializes
+  values.
+- Writes: only the stamp file (parents created) and the throwaway venv are written; diffs and
+  bisect results go to stdout.
+- Subprocess timeouts everywhere (3 s version probes, 20 s venv metadata, 300 s installs and
+  tests); uv is preferred over pip when available."""
 
 from __future__ import annotations
 import argparse

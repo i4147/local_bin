@@ -1,27 +1,165 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Bundle a regular Python package into a portable single Python file.
+r"""PROMPT: cond.py bundles a Python package into a portable single file.
 
-Usage:
-    python consolidate.py path/to/package python consolidate.py
-    path/to/package --verify python consolidate.py path/to/package -o
-    /somewhere/package.py The output retains separate module
-    namespaces.
-    This is essential for correct Python name resolution: flattening
-    definitions and hoisting conditional imports can silently change
-    behavior.
-    Relative imports are rewritten as absolute imports in embedded
-    Python sources; imports inside those sources retain their original
-    execution points.
-    Package resources are embedded and extracted on first import.
-    Requires libcst (python -m pip install libcst).
-    Uses four worker processes.
-    The input must be trusted. --verify imports and executes both
-    copies in fresh Python processes.
-    See --help for limitations.
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI that consolidates a regular Python package
+  directory (one containing __init__.py) into one portable .py file: every submodule's
+  source is embedded in a separate namespace dict, relative imports are rewritten to
+  absolute imports with LibCST (preserving comments/formatting), package data files are
+  embedded base64, and an embedded runtime materializes everything into a temp directory
+  with a custom meta-path finder so imports keep their original semantics and execution
+  points.
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux).
+- Stdlib: argparse, base64, fnmatch.translate, os, pathlib.Path, re, shutil, sys,
+  tokenize, typing (TYPE_CHECKING, Any); under TYPE_CHECKING import Iterator from
+  collections.abc; concurrent.futures.ProcessPoolExecutor and subprocess/tempfile are
+  imported lazily inside the functions that use them.
+- Third-party: loguru (module-level logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format= the single-line template
+  "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}
+  </level>"; the logger is configured but never used for messages) and libcst (imported
+  at module level as cst; on ImportError raise SystemExit("libcst is required; install
+  it with: python -m pip install libcst")).
+- IMPORTANT: argparse uses description=__doc__ with RawDescriptionHelpFormatter, so this
+  module docstring is also the parser help text; keep it self-describing.
 
-"""
+PUBLIC INTERFACE (exact)
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: drop-in scandir-based replacement for Path.glob()/Path.rglob() with
+  identical pattern semantics (*, ?, [...], whole-component **; dotfiles matched; no
+  descent through symlinked directories); recursive=True mirrors root.rglob(pattern).
+  Leading "/" raises NotImplementedError("Non-relative patterns are unsupported");
+  empty pattern without recursive raises ValueError(f"Unacceptable pattern:
+  {pattern!r}"); "**" inside a partial component raises ValueError("Invalid pattern:
+  '**' can only be an entire path component"); non-dir root yields nothing; matching
+  via re.compile(fnmatch.translate(part)).match per component; "" (trailing slash)
+  matches the directory itself; ".." components traverse upward.
+- class RewriteRelativeImports(cst.CSTTransformer): __init__(self, package: str,
+  filename: str) -> None; leave_ImportFrom(self, original_node: cst.ImportFrom,
+  updated_node: cst.ImportFrom) -> cst.CSTNode: count the import's dots (level =
+  len(updated_node.relative)); non-relative imports pass through; split the current
+  package dotted name into parts (empty list for a top-level module); level beyond the
+  package depth raises ValueError(f"{filename}: relative import beyond top-level
+  package"); otherwise build the absolute prefix parts[: len(parts) - level + 1], append
+  the textual module name when present (via cst.Module([]).code_for_node), and return
+  the node with module=cst.parse_expression(".".join(prefix)) and relative=().
+- def process_module(task: Any) -> tuple[dict[str, str],]: task is (path_string,
+  relative_path, name, is_package); package = name for packages else the parent dotted
+  path (name.rpartition(".")[0]); read via tokenize.open; cst.parse_module; rewrite
+  relative imports with RewriteRelativeImports(package, path); compile(text, path,
+  "exec", dont_inherit=True) as a syntax gate; SyntaxError/UnicodeError/ValueError/
+  cst.ParserSyntaxError re-raise as ValueError(f"Cannot process {path}: {exc}").
+  Returns (name, {"path": relative_path, "package": is_package, "source": text}).
+  Runs in worker processes, so it must stay module-level and picklable.
+- def collect(root: Path, output: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+  require root/__init__.py (else ValueError("Input must be a regular package directory
+  containing __init__.py")) and root.name.isidentifier() (else ValueError("Package
+  directory name must be a Python identifier")). Walk sorted(_scandir_glob(root, "*",
+  recursive=True)), skipping the output file itself and any path under an excluded build
+  directory (root/"output", plus output.parent when it lies inside root but is not root
+  itself); any symlink raises ValueError(f"Symlinks are not supported: {path}"); skip
+  non-files and paths containing __pycache__ or .git components; .so/.pyd/.dll/.dylib
+  raise ValueError(f"Native libraries cannot be bundled: {path}"); .py files map to
+  dotted module names "{root.name}.{relative path minus .py}" (dropping the __init__
+  component for packages), every component must be an identifier (else ValueError
+  "Invalid module path: {rel}"), duplicate names raise ValueError("A module and package
+  have the same name: {name}"); all other files except .pyc/.pyo are embedded as
+  base64 in the data dict keyed by the POSIX relative path. Process the .py tasks with
+  ProcessPoolExecutor(max_workers=4).map(process_module, tasks). Returns (modules,
+  data).
+- RUNTIME: str = a module-level raw string literal (delimited with a triple-quoted raw
+  string in the source) containing the embedded bundle runtime source. Its required
+  contents: import base64, hashlib, importlib.abc, importlib.machinery, importlib.util,
+  os, pathlib, sys, tempfile, threading under names prefixed "_bundle_"; a threading.RLock
+  and a module-global temp-dir handle; _bundle_materialize() that, under the lock, on
+  first call creates tempfile.TemporaryDirectory(prefix="pybundle-"), writes each
+  module's source (utf-8) and each base64 data file under <tempdir>/_bundle_name/<path>,
+  and returns that root Path; class _BundleLoader(importlib.abc.SourceLoader) with
+  get_filename (raises ImportError for foreign names), get_data, get_source,
+  is_package, exec_module (compile with dont_inherit=True into module.__dict__), and
+  get_resource_reader returning importlib.readers.FileReader for packages (None
+  otherwise); class _BundleFinder(importlib.abc.MetaPathFinder) whose find_spec builds a
+  spec via importlib.util.spec_from_file_location with the loader and
+  submodule_search_locations for packages; insert the finder at sys.meta_path[0];
+  materialize the root; build the root package spec; then two branches: when run as
+  __main__ (mirror python -m package): create and exec the package __init__ via the
+  spec, register it in sys.modules, and runpy.run_module("<name>.__main__",
+  run_name="__main__", alter_sys=True), raising SystemExit("This package has no
+  __main__.py") when absent; otherwise (imported): execute the original initializer in
+  an isolated module from the spec, publish it as sys.modules[_bundle_name], and remove
+  it on any BaseException during execution. Runtime helpers must stay out of the
+  package namespace.
+- def render(name: str, modules: dict[str, Any], data: str) -> str: parse the root
+  module source with cst to extract its docstring. Output lines: the original docstring
+  via repr() when present, else a triple-double-quoted docstring containing the text
+  "Single-file package bundle."; the comment "# Generated by consolidate.py; do not
+  edit embedded sources."; f"_bundle_name = {name!r}"; "_bundle_modules = {}"; then for
+  each module (blank line, f"# ===== {mod} =====", f"_bundle_modules[{mod!r}] =
+  {entry!r}"); then a blank line, "# ===== package data (base64) =====",
+  f"_bundle_data = {data!r}", and RUNTIME. Join with "\n" plus a trailing newline.
+- def verify(root: Path, output: Path) -> None: differential smoke test. Probe script:
+  import importlib, json, sys; import the package named by sys.argv[1]; print
+  json.dumps of {"name", "doc", "public": sorted non-underscore dir() entries, "all":
+  getattr(m, "__all__", None)} with sort_keys=True, default=repr. In a
+  tempfile.TemporaryDirectory(prefix="bundle-check-"): copy the bundle to
+  <td>/{root.name}.py; run [sys.executable, "-c", probe, root.name] with cwd=td and
+  PYTHONPATH set first to root.parent, then to td (subprocess.run, capture_output,
+  text=True, timeout=60); a non-zero exit raises RuntimeError("Verification import
+  failed for {location}:\n{stderr}"); differing stdout raises RuntimeError(
+  "Verification mismatch:\noriginal: {first}\nbundle: {second}"). On success print to
+  stderr "Verification passed: initializer import and public-name smoke test." and
+  "Run the package{chr(0x2019)}s own test suite against the bundle for stronger
+  verification." (chr(0x2019) is a right single quotation mark).
+- def main(argv: list[str] | None = None) -> int: see CLI. Entry guard:
+  raise SystemExit(main()).
+
+CLI SURFACE
+- argparse.ArgumentParser(description=__doc__, formatter_class=
+  argparse.RawDescriptionHelpFormatter, epilog= the exact text "Limitations: no native
+  extensions/shared libraries; distribution metadata, entry-point registration,
+  namespace root packages, external files and dynamic relative imports are not bundled.
+  Import timing is preserved rather than hoisted. LibCST preserves source comments and
+  formatting when rewriting imports. Uses four worker processes. Resource files are
+  extracted to a temporary directory. Verification is a smoke test only.").
+- "package": type=Path, nargs="*", default=[Path()], metavar="PACKAGE", help "path(s)
+  to the regular package director(y/ies) (default: current directory)".
+- -o/--output: type=Path, help "output file, named <package>.py (default:
+  ./output/<package>.py)".
+- -v/--verify: store_true, help "compare root import and public names in subprocesses".
+
+MAIN FLOW
+- packages = args.package or [Path()]; --output with more than one package prints
+  "error: --output cannot be combined with multiple packages" to stderr and returns 1.
+- Per package: root = package.resolve(strict=True); output = (args.output when given,
+  else Path("output") / (root.name + ".py")).resolve(); root must be a directory
+  (ValueError "Package path must be a directory"); output.name must equal root.name +
+  ".py" (ValueError f"Output must be named {root.name}.py so imports resolve
+  correctly"); collect, render, compile(content, str(output), "exec") as a gate,
+  mkdir output.parent, write_text(content, encoding="utf-8"); optional verify; print
+  "Wrote {output} ({n} modules, {m} data files)" to stdout.
+- OSError/ValueError/RuntimeError/subprocess.TimeoutExpired per package print
+  "error: {exc}" to stderr and set exit code 1; other packages still process. Return 0
+  when all succeeded.
+
+EDGE CASES & ERROR HANDLING
+- Missing libcst: immediate SystemExit with the install hint (exit code 1).
+- Non-package directories, non-identifier names, symlinks, native libraries, invalid
+  module paths, name collisions, unparseable sources: per-package ValueError, message
+  on stderr, exit 1, nothing written for that package.
+- Build artifacts under root/output (or the actual output parent) are excluded from
+  the bundle so reruns do not embed previous output.
+- __pycache__, .git, .pyc, .pyo are always excluded; everything else non-.py is data.
+- Verification failures raise RuntimeError (caught in main); import of either copy
+  failing is an error, not a pass.
+
+NON-FUNCTIONAL
+- Four worker processes for module rewriting (ProcessPoolExecutor max_workers=4); the
+  parent only assembles. Output file is written once after a successful compile gate;
+  no atomic rename is required.
+- The bundle preserves per-module namespaces, import ordering, comments, and formatting
+  (LibCST); resource files extract lazily on first import into a per-process temp dir.
+- Deterministic: files walked sorted; module dicts keyed by dotted names."""
 
 from __future__ import annotations
 import argparse

@@ -1,21 +1,184 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Generate deterministic, schema-validated fixture data.
+r"""PROMPT: schema-faker.py, a deterministic JSON-Schema/OpenAPI
+fixture-data generator that validates every row with jsonschema and writes JSON, JSONL,
+CSV or SQL output.
 
-Examples:
-    python schema_faker.py api.yaml --out fixtures --entities 500
-    --seed 42 python schema_faker.py schema.json --format jsonl --seed
-    42 python schema_faker.py --pydantic myapp.models:User --entities
-    30 Dependencies: pip install jsonschema pip install Faker #
-    optional, improves semantic values For relational fields, either
-    use an x-faker extension: "user_id": {"type": "integer",
-    "x-faker": {"foreignKey": "users.id"}} or use the conventional
-    <entity>_id field name, where the target entity has an "id"
-    property.
-    Every generated row is checked with jsonschema before output.
+PURPOSE & SCOPE
+- Implement schema-faker.py, a single-file CLI that reads a JSON Schema / OpenAPI
+  document (or a Pydantic model), generates a configurable number of rows per named
+  entity, fills conventional foreign-key fields from generated id pools, validates
+  every row against its schema with jsonschema, and writes per-entity files in one of
+  four formats. Same seed -> identical output.
+- Shebang: "#!/data/data/com.termux/files/usr/bin/env python" (Termux).
+- Dependencies: jsonschema (validate_rows; required, guarded import raising
+  RuntimeError "Validation requires jsonschema: pip install jsonschema" when missing);
+  PyYAML (only for .yaml/.yml inputs; guarded import raising RuntimeError "YAML input
+  requires PyYAML: pip install PyYAML"); faker (optional; when importable, seeded per
+  instance with the CLI seed to produce realistic values); importlib, urllib.parse
+  unquote, csv, decimal, uuid, random from stdlib.
+- The argparse parser is built with description=__doc__, so the module docstring
+  (this specification) is also the parser description shown in --help.
+- Entry: "if __name__ == '__main__': raise SystemExit(main())".
 
-"""
+FUNCTIONAL REQUIREMENTS
+- CLI (main(argv: list[str] | None = None) -> int):
+  - paths: nargs="*", type=Path, metavar "SCHEMA", help "Schema files or directories
+    (default: collect *.json/*.yaml/*.yml recursively from '.')."
+  - --pydantic: "Import model as module:ClassName".
+  - --out: type=Path, default Path("fixtures").
+  - --entities: type=int, default 10, help "Rows per named schema".
+  - --seed: type=int, default 42.
+  - --format: choices ("json", "jsonl", "csv", "sql"), default "json".
+  - --attempts: type=int, default 20, help "Bounded generation attempts".
+  - --use-examples: store_true, help "Prefer schema examples".
+- Validation via parser.error (exit 2): --pydantic together with paths ("Provide
+  either --pydantic or schema paths, not both."); no paths and no --pydantic with no
+  schemas found under "." ("No schema files (*.json, *.yaml, *.yml) found under '.';
+  give a path or --pydantic."); --entities < 0 or --attempts < 1 ("--entities must be
+  non-negative and --attempts must be at least 1.").
+- Input resolution: with no paths and no --pydantic, collect schema files recursively
+  from "." (sorted, deduplicated by resolved path; missing paths warned as
+  "schema-faker: warning: path not found: {p}" on stderr). A --pydantic spec loads a
+  model from "package.module:ModelName" (ValueError "--pydantic must be in
+  'module:ClassName' form." without a colon; Pydantic v2 via model_json_schema(), v1
+  via schema(); otherwise TypeError "'{spec!r}' is not a Pydantic model.").
+- Entity discovery (find_entities): OpenAPI "components.schemas" first, then Swagger 2
+  "definitions", else the whole document as one entity keyed by its "title" or
+  "data". No dict-valued entities -> ValueError "No schemas were found."
+- Generation (generate): one random.Random(seed) shared by the Generator and relation
+  assignment; per entity, per row index, up to --attempts GenerationError retries
+  (final failure: "Unable to generate {entity}[{index}] after {attempts} attempts:
+  {exc}"). After all rows: apply_relations, then validate_rows.
+- Validation: Draft202012Validator with RefResolver.from_schema(document); errors
+  sorted by path; first failure raises GenerationError "Validation failed for
+  {entity}[{index}] at {location}: {message}. Retry limit: {attempts}." (location is
+  dot-joined path or "<root>").
+- Output (write_output to out dir, created with parents): single schema -> the --out
+  directory itself; multiple schemas -> out/{schema stem}/ per document. Per entity:
+  - json: {entity}.json with json_dumps(documents) + "\n".
+  - jsonl: {entity}.jsonl, one json_dumps(item, indent=None) + "\n" per row.
+  - csv: {entity}.csv via csv.DictWriter (newline=""), fieldnames = sorted union of
+    row keys; dict/list/Decimal cell values serialized with json_dumps(indent=None);
+    non-object rows -> ValueError "CSV output requires object rows ({entity}).".
+  - sql: {entity}.sql with one INSERT per row: INSERT INTO "{table}" ("{col}", ...)
+    VALUES (...); identifiers double-quote escaped; values via _sql_value (NULL /
+    TRUE / FALSE, numbers verbatim, containers via compact JSON, strings single-quoted
+    with '' escaping). Non-object rows -> ValueError "SQL output requires object
+    rows ({entity}).".
+- Console: per schema "Wrote {total} rows across {n} entities to {out_dir}" and
+  "Validated {total} documents; 0 schema violations." on stdout; failures print
+  "schema-faker: error: {label}{exc}" to stderr (label "{path}: " only when several
+  schemas were given).
+- Exit codes: 0 success; 2 when any schema failed (or the pydantic path raised);
+  argparse errors exit 2.
+
+PUBLIC INTERFACE
+- _MISSING = object() sentinel; SCHEMA_EXTS = (".json", ".yaml", ".yml").
+- class GenerationError(RuntimeError): "A schema could not be satisfied within the
+  configured attempt limit."
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob()/Path.rglob() (same
+  semantics: *, ?, [...], whole-component **, dotfiles matched, no descent into
+  symlinked directories); NotImplementedError for patterns starting with "/",
+  ValueError for an empty non-recursive pattern or a misplaced "**".
+- def load_document(path: Path) -> dict[str, Any]: read utf-8 text; .yaml/.yml via
+  yaml.safe_load, else json.loads; non-dict -> ValueError "The schema document must
+  be a JSON/YAML object."
+- def load_pydantic_model(spec: str) -> dict[str, Any].
+- def json_pointer(document: Any, pointer: str) -> Any: only local pointers "#/..."
+  (ValueError "Only local JSON Pointer references are supported: {pointer}");
+  ~0/~1 unescaping and URL unquoting; list indices via int().
+- def dereference(schema: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]:
+  resolve a local $ref and merge sibling keywords over the target (non-dict target ->
+  ValueError "$ref does not point to a schema object: {ref}").
+- def find_entities(document: dict[str, Any]) -> dict[str, dict[str, Any]].
+- def semantic_value(name: str, schema: dict[str, Any], fake: Any) -> Any: normalized
+  field name (lowercase alphanumerics only) mapped to faker providers: email, name,
+  firstname/givenname -> first_name, lastname/surname -> last_name, username,
+  phone/phonenumber, company, address (newlines replaced with ", "), street,
+  city, zipcode/postalcode -> postcode, url, uuid, date, datetime (iso8601 UTC),
+  country -> country_code, currency -> currency_code, slug (sentence lowercased,
+  non-alphanumerics to "-", stripped). Without faker -> _MISSING; provider errors ->
+  _MISSING.
+- class Generator: __init__(document: dict[str, Any], rng: random.Random, seed: int,
+  *, use_examples: bool = False, max_depth: int = 12, field_attempts: int = 100)
+  creating faker.Faker() seeded with seed when importable (else self.fake = None);
+  make(schema, field_name="", depth=0) -> Any implementing, in order: depth limit
+  (GenerationError "Maximum recursion depth ({max_depth}) reached at {field_name or
+  '<root>'}."), dereference, --use-examples ("example" then random choice of
+  "examples" list or dict values), x-faker {"value": ...} constant, x-faker string
+  shorthands (email/name/company/address/uuid via semantic_value), "const",
+  "enum" (empty enum -> GenerationError), oneOf/anyOf (random branch, empty ->
+  GenerationError), allOf (merge dereferenced parts plus siblings), nullability
+  (type "null" or nullable: 10% None), type lists (choose a non-null member, 10% None
+  when "null" present), inferred kind (properties -> object, items -> array, else
+  string), then per kind: object (skip each non-required property with 25%
+  probability), array (minItems..max( maxItems, min(minItems,3) ), count =
+  rng.randint(minimum, min(maximum, 8)); uniqueItems dedupe plus backfill to
+  minimum; maxItems < minItems -> GenerationError), string (_string), integer/number
+  (_number), boolean (getrandbits(1)), null; unknown type -> GenerationError
+  "Unsupported schema type {kind!r} at ...".
+  - _string(schema, field_name): per format - date-time (datetime in years
+    2020..2026 plus up to 365 days of seconds, isoformat with "+00:00" replaced by
+    "Z"), date (isoformat), time ("HH:MM:SSZ"), uuid (uuid.UUID(int=
+    rng.getrandbits(128), version=4)), email (semantic), else semantic by field name
+    falling back to _plain_string; candidates are padded to minLength with "x",
+    truncated to maxLength, and must re.search-match "pattern"; up to field_attempts
+    tries then GenerationError "Could not generate a string satisfying constraints
+    at {field_name!r} after {field_attempts} attempts (...)".
+  - _plain_string(schema): random alphanumeric string, length rng.randint(minLength
+    (default 1), min(maxLength (default max(minimum, 24)), 48)); maxLength <
+    minLength -> GenerationError.
+  - _number(schema, kind, field_name) -> int | decimal.Decimal: decimal-based bounds
+    (minimum defaulting to exclusiveMinimum then 0; maximum defaulting to
+    exclusiveMaximum then 1000); exclusive bounds tightened by 1 (integer) or 0.01
+    (number); multipleOf honored (integer options list / Decimal step * randint);
+    otherwise cents-granular Decimal (randint(low*100, high*100) / 100). Inverted
+    ranges or unsatisfiable multiples -> GenerationError.
+- def json_dumps(value: Any, *, indent: int | None = 2) -> str: hand-rolled serializer
+  emitting Decimal as exact JSON numbers (format(value, "f"); non-finite ->
+  ValueError "JSON does not support non-finite numbers."), floats via json.dumps
+  (allow_nan=False), strings with ensure_ascii=False, and 2-space-per-level indented
+  or compact (indent=None) containers; unknown types -> TypeError.
+- def entity_id_property(schema, document) -> str | None: "id" when the (dereferenced)
+  entity has an "id" property, else None.
+- def infer_foreign_target(field_name, entities, pools) -> str | None: a field ending
+  "_id" whose prefix matches an entity name or its singular (removesuffix "s") with a
+  non-empty id pool.
+- def apply_relations(rows, entities, document, rng) -> None: build id pools per
+  entity; for every entity property, a dict x-faker {"foreignKey": "users.id"}
+  names the target entity (text before the first "."), falling back to
+  infer_foreign_target when that target has no pool; every matching row field is
+  (re)assigned rng.choice(pool).
+- def validate_rows(rows, entities, document, attempts) -> int: number of documents
+  checked; raises GenerationError on the first invalid row.
+- def generate(document, entities, count, seed, attempts, use_examples) ->
+  dict[str, list[Any]].
+- def write_output(rows: dict[str, list[Any]], out: Path, output_format: str) -> None;
+  def _sql_value(value: Any) -> str; def collect_schema_paths(paths: "list[Path]") ->
+  "list[Path]"; def main(argv: list[str] | None = None) -> int.
+
+EDGE CASES & ERROR HANDLING
+- Missing PyYAML/jsonschema/faker degrade with clear RuntimeErrors (faker optional:
+  generation falls back to structural random values).
+- Recursion-bounded generation (max_depth 12) prevents schema-cycle blowups; every
+  generation path is bounded by --attempts at the row level and field_attempts (100)
+  at the string level.
+- Optional object properties are randomly omitted (25%); foreign keys may therefore
+  be re-added by apply_relations even when the generator skipped them.
+- Multiple schema documents each get their own output subdirectory and error
+  isolation (one bad schema does not stop the others).
+- CSV/SQL formats require object rows and raise ValueError otherwise.
+- jsonschema validation is the final gate: no row is written before the whole
+  entity set validates.
+
+NON-FUNCTIONAL
+- Determinism: single seeded random.Random(seed) (default 42) drives the generator,
+  faker instance and relation assignment; identical inputs and seed produce byte-
+  identical outputs.
+- Exactness: numbers stay integers or Decimals end to end (no float rounding).
+- Output files are written per entity; directories are created on demand."""
 
 from __future__ import annotations
 import argparse

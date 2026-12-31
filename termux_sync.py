@@ -1,12 +1,251 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Back up and restore a Termux environment across devices.
+r"""PROMPT: termux_sync.py - interactive Termux backup/restore CLI that
+tars the Termux environment and syncs it to local storage, Google Drive or GitHub Releases.
 
-CLI entry point; creates tar backups, can upload them to Google Drive,
-and installs its dependencies on demand.
+PURPOSE & SCOPE
+- Implement termux-sync (VERSION '1.2.4', APP_NAME 'termux-sync'), a rich-console CLI for
+  Android/Termux that backs up installed package lists plus tar archives of the Termux home
+  directory and $PREFIX/etc, uploads them to a configurable storage backend, restores them
+  with checksum verification and package reinstallation, and offers scheduling (daemon),
+  status, logs, disk-usage and cache-cleaning helpers. Begin the file with the Termux
+  env-python shebang.
+- Hard imports: 'from dh import atomic_write' (helper writing bytes to a path atomically;
+  vendor a temp-file + os.replace equivalent if dh is unavailable) and 'from loguru import
+  logger'. loguru is configured at import: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get('LOGURU_LEVEL', 'INFO'), format '<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>').
+- The rich library is imported in a try/except that sets RICH_AVAILABLE, but a module-level
+  global 'console = Console()' then requires rich in practice; keep that structure and the
+  global console used by every command. ensure_dependencies() must exist as a no-op stub
+  (try: pass / except ImportError: install rich via pip and exit 0).
+- Non-ASCII literals (rich markup uses them heavily): check mark chr(0x2713), cross
+  chr(0x2717), warning sign chr(0x26A0), ellipsis chr(0x2026), em dash chr(0x2014), en dash
+  chr(0x2013), star chr(0x2605), bullet chr(0x2022), full block chr(0x2588), light shade
+  chr(0x2591), folder chr(0x1F4C1), page chr(0x1F4C4).
 
-"""
+CONSTANTS & PERSISTED STATE
+- CONFIG_DIR = Path.home() / '.config' / 'termux-sync'; CONFIG_FILE = CONFIG_DIR /
+  'config.json'; CRON_FILE = CONFIG_DIR / 'cron.json'; LOG_FILE = CONFIG_DIR / 'sync.log';
+  DEFAULT_DEST = Path.home() / 'termux-backups'.
+- TERMUX_HOME = Path(os.environ.get('PREFIX', '/data/data/com.termux/files/usr'));
+  TERMUX_FILES = Path(os.environ.get('HOME', str(Path.home()))).
+- BACKUP_ITEMS: list of (key, label, root) tuples: ('packages', 'Installed package list',
+  None), ('home', 'Home directory (~)', TERMUX_FILES), ('usr_etc', 'Termux config
+  (/usr/etc)', TERMUX_HOME / 'etc'), ('usr_lib', 'Shared libraries (/usr/lib)',
+  TERMUX_HOME / 'lib'). Used only to validate restore targets.
+- BANNER: a 6-line figlet-style block logo (lines 1-2 render the letters T E R M U X, lines
+  3-6 render S Y N C) drawn with box-drawing and full-block characters; print centered in
+  bold green. Any equivalent block-art banner of these characters is acceptable.
+- DEFAULT_CONFIG dict: storage 'local', local_path str(DEFAULT_DEST), gdrive_folder_id '',
+  github_token '', github_repo '', github_branch 'main', compression 'gz',
+  exclude_patterns ['.cache', '.npm', '__pycache__', 'node_modules', '.gradle', '.android',
+  '.thumbnails', 'DCIM', 'Movies', 'Music', '.local/share/Trash', '.local/lib', '.java',
+  '.m2', '.ivy2', 'go/pkg', '.rustup/toolchains', '.cargo/registry', '.cargo/git'],
+  max_backups 5, encrypt False, encrypt_password ''.
+- CACHE_TARGETS: ($PREFIX/tmp, ~/.cache, ~/.npm, ~/.cargo/registry, ~/.cargo/git,
+  ~/__pycache__, ~/.gradle/caches, ~/.m2/repository, ~/go/pkg/mod/cache).
+- load_config(): mkdir CONFIG_DIR, read CONFIG_FILE, setdefault every DEFAULT_CONFIG key,
+  else return a copy of the defaults. save_config(cfg): json.dump indent=2 to CONFIG_FILE.
+- log(level, message): append '[{YYYY-MM-DD HH:MM:SS}] [{LEVEL}] {message}' to LOG_FILE
+  (creating CONFIG_DIR first); level is uppercased on write.
+
+CLI SURFACE
+- argparse.ArgumentParser(prog='termux-sync', description='Termux Backup & Restore ' +
+  chr(0x2014) + ' sync your environment across devices', formatter_class=
+  RawDescriptionHelpFormatter, epilog listing the commands and examples exactly as a help
+  screen: backup, restore, list, delete, setup, schedule, daemon, status, logs, clear-logs,
+  check, clear-cache, export-config, import-config, each with a one-line description).
+- Positional command nargs='?' default 'help' with those 15 choices including 'help';
+  positional target nargs='?' default '' (help text: Optional path for check /
+  import-config); --label/-l default '' (Label for this backup); --name/-n default ''
+  (Backup name to restore / delete); --lines type=int default 40; --version/-v flag.
+- main(): call ensure_dependencies(), parse, then: --version prints 'termux-sync v{VERSION}'
+  and returns; command 'help' or None prints the banner then parser help and returns; else
+  load_config() and dispatch to the cmd_* function (backup takes label=args.label, restore
+  and delete take backup_name=args.name, logs takes lines, check/export-config/
+  import-config take args.target or ''). KeyboardInterrupt anywhere -> _abort(): print a
+  yellow 'Operation cancelled' panel mentioning Ctrl+C and cleaned temp files, then
+  sys.exit(0). Guard: if __name__ == '__main__': raise SystemExit(main()).
+
+STORAGE BACKENDS (get_storage(cfg): 'gdrive' -> GDriveStorage, 'github' -> GitHubStorage,
+anything else -> LocalStorage)
+- LocalStorage: root = Path(cfg['local_path']). upload copies every file from the backup
+  dir into root/{backup_name} with shutil.copy2 (mkdir parents); list_backups returns the
+  parsed manifest.json of each subdirectory (sorted by name, descending; PermissionError ->
+  []); download copies files back (FileNotFoundError 'Backup not found: {path}' when the
+  source is missing); delete_old keeps the newest max_keep directories by mtime;
+  delete_backup rmtree's one directory.
+- GDriveStorage: remote name 'termux-sync-gdrive'; __init__ fails with the red message
+  'rclone not found. Install: pkg install rclone' and sys.exit(1) when the rclone binary is
+  absent; remote path is '{REMOTE}:{folder_id}/{name}' (folder_id optional); upload runs
+  rclone copy <dir> <remote> --progress; list_backups runs rclone lsjson <remote>
+  --dirs-only, sorts entries by ModTime descending and rclone-cats each manifest.json
+  (fallback entry {'name', 'date'}); download runs rclone copy <remote> <dest>; delete_old
+  purges entries past max_keep; delete_backup runs rclone purge (CalledProcessError ->
+  RuntimeError 'Failed to delete backup from Google Drive: {e}').
+- GitHubStorage: API base 'https://api.github.com'; requires github_token and github_repo
+  (red message 'GitHub token and repo are required. Run: termux-sync setup' + sys.exit(1)).
+  _headers: Authorization 'token {t}', Accept vnd.github.v3+json; _asset_headers: Accept
+  application/octet-stream; asset URL /repos/{repo}/releases/assets/{id}. _api(method,
+  endpoint, **kwargs): urllib Request with JSON body when kwargs['json'] exists; 204 or
+  empty body -> {}; HTTPError -> RuntimeError 'GitHub API error {code}: {body}'. Class
+  constants CHUNK_SIZE = 200*1024*1024 and MAX_RETRIES = 8. _split_file(src, tmp_dir):
+  files larger than CHUNK_SIZE split into '{name}.part{index:04d}' pieces written with
+  atomic_write. _upload_one_asset: POST to uploads.github.com asset endpoint ?name={name}
+  with octet-stream headers and Content-Length, timeout 120; URLError/OSError/
+  ConnectionError retried up to 8 times sleeping 15*(attempt+1); HTTP 422 -> treat as
+  'already uploaded, skipping'; other HTTPError -> RuntimeError 'Asset upload failed
+  {code}: {body}'. upload: reuse or create the release tagged {backup_name} (create body
+  f'termux-sync backup {em dash} {backup_name}', draft False, prerelease False,
+  target_commitish branch), skip chunks already present as assets, upload the rest, clean
+  the split temp dir, return the release html_url. list_backups: releases (per_page=100)
+  filtered to tags starting 'termux_backup_', reading the manifest.json asset when present
+  (fallback {'name': tag, 'date': created_at, 'label': release name}). download: assets
+  sorted by name, each downloaded with 8 retries (sleep 15*(attempt+1)) via atomic_write,
+  then part files matching r'^(.+)\.part(\d{4})$' are concatenated in name order and the
+  parts unlinked. delete_old: releases by created_at descending, past max_keep deleted via
+  DELETE /releases/{id} then DELETE /git/refs/tags/{tag}. delete_backup: FileNotFoundError
+  "Backup '{name}' not found in GitHub Releases." or RuntimeError 'Failed to delete backup
+  from GitHub: {e}'. A _push_file method (contents API PUT with sha) exists but is unused.
+
+BACKUP / RESTORE SEMANTICS
+- cmd_backup(cfg, label=''): backup_name = 'termux_backup_' + now strftime '%Y%m%d_%H%M%S'
+  plus '_{label with spaces replaced by _}' when a label is given. Work in
+  $TMPDIR (default '/data/data/com.termux/files/usr/tmp') / {backup_name}. Step 1: packages
+  via dpkg --get-selections (lines whose second field is 'install'), written as
+  packages.txt via atomic_write. Step 2: create_archive over exactly two items: home
+  (TERMUX_FILES) and usr_etc (TERMUX_HOME/'etc'), skipping missing sources with a warning;
+  each archive named '{key}.tar.{compression}' with meta['files'][key] = {archive, size,
+  checksum (sha256 of the archive), source}. Step 3: manifest.json written into the temp
+  dir (meta: name, date isoformat, label, termux_home, termux_usr, storage, compression,
+  version, files, packages). Step 4: storage.upload then storage.delete_old(max_backups);
+  failure prints the error, logs, cleans the temp dir and returns; success removes the temp
+  dir and prints a green 'Backup Summary' panel (Name, Date, Packages, Total size, Storage,
+  Location). create_archive(source, archive_path, compression, excludes, label, progress):
+  mode map gz->'w:gz', bz2->'w:bz2', xz->'w:xz' (unknown falls back to gz; extension
+  rewritten to .tar.{compression}); tar adds the source with arcname = its name and a
+  filter that drops any member whose name contains any exclude pattern as a substring;
+  before archiving a directory it best-effort chmods unreadable dirs to +0o500 and files to
+  +0o400, restoring the original modes afterwards; the whole file (not just dirs) is added
+  without the filter when the source is not a directory.
+- cmd_restore(cfg, backup_name=''): list backups; when no name was given, show a rich table
+  (#, Name, Date, Label, Packages, Storage) and Prompt.ask 'Enter backup number or name'
+  (default '1'; a number indexes the list, anything else is a name). Sanitize: take
+  Path(name with backslashes swapped for '/').name, reject '', '.', '..' or embedded '/'.
+  Download into $TMPDIR/restore_{name}; read manifest.json (missing -> red 'Could not read
+  manifest. Backup may be corrupted.' and clean up). Verify each archive's sha256 against
+  the manifest (missing checksum counts as passing); on any mismatch Prompt Confirm 'Some
+  checksums failed. Continue anyway?'. Show a 'Restore Preview' panel (Backup, Date,
+  Packages, Archives) and Confirm 'Proceed with restore? This will overwrite existing
+  files.'. Extract each archive into the allowed root for its key: allowed roots are the
+  resolved PARENT directories of the BACKUP_ITEMS roots (home -> parent of $HOME, usr_etc
+  and usr_lib -> $PREFIX); unknown manifest keys are refused with a red message and a
+  logged warning. extract_archive opens 'r:*', validates every member via
+  _safe_extract_member (rejecting absolute member paths, '..' components, paths or links
+  escaping the destination, absolute link targets, and device/fifo entries; unsafe members
+  are skipped with log WARNING 'Skipped unsafe archive member during restore: {e}'),
+  extracts with filter='data' when tarfile.data_filter exists, and retries once with
+  uid/gid forced to the current user and set_attrs=False on failure. Finally reinstall the
+  manifest packages via install_packages (running 'pkg install -y {pkg}' per package,
+  exceptions suppressed, rich progress), clean the temp dir and print a green 'Restore
+  Summary' panel asking the user to restart Termux.
+- cmd_list(cfg): one rounded box table per backup (Name, Date, Label, Packages, Files,
+  Version, Compression, Total size when files exist). cmd_delete(cfg, backup_name=''):
+  table of backups, prompt number-or-name, red confirm 'Are you sure? This cannot be
+  undone.' (default False), then storage.delete_backup with success/error output.
+
+OTHER COMMANDS
+- cmd_setup(): banner; storage choice Prompt choices 1/2/3 default '3' mapping to local/
+  gdrive/github; local asks for the backup path (non-empty); gdrive reminds that rclone
+  remote 'termux-sync-gdrive' must exist and asks for the folder ID (blank = root); github
+  asks for the token (password prompt, Enter keeps the saved one, must be non-empty), repo
+  in 'owner/repo' form (must contain '/', not start or end with it) and branch (default
+  main); then compression Prompt choices gz/bz2/xz, max_backups int prompt, and an optional
+  comma-separated exclude-pattern override (blank keeps current; preview shows the first
+  five patterns plus an ellipsis); save_config and a green panel with the config path.
+- Scheduling: load_schedule/save_schedule persist {'enabled': False, 'hour': 2,
+  'minute': 0, 'label': 'auto'} to cron.json. cmd_schedule(): show the current state,
+  Confirm to enable, validate hour 0-23 and minute 0-59 (reprompt on bad input), ask for
+  the label, save, then _write_daemon_script() which writes ~/.termux/boot/
+  termux-sync-daemon.sh (Termux sh shebang, comment 'Auto-generated by termux-sync', line
+  'python3 "{abs path of this script}" daemon &') atomically and chmods it 0o755.
+  cmd_daemon(cfg): refuse when disabled ('Run: termux-sync schedule'), then loop forever:
+  compute the next occurrence of hour:minute, log 'Next backup in {hours}h at {HH:MM}',
+  sleep, reload the config, run cmd_backup(label=schedule label) logging any exception.
+- cmd_status(cfg): rounded config table (storage backend and its key settings, compression,
+  max backups, auto-backup ENABLED/DISABLED with schedule, app version, config and log file
+  paths) plus an environment table checking shutil.which for python3, dpkg, tar, rclone,
+  git, curl; for local storage also count stored backup directories.
+- cmd_logs(lines=40): print the last N lines of LOG_FILE, red when containing '[ERROR]',
+  yellow when containing '[WARN]', dim otherwise; missing file -> 'No log file yet.'
+- cmd_clear_logs(): show the file size via human_size, Confirm 'Clear all log entries?'
+  (default False), then atomic_write(LOG_FILE, '') and log 'Log file cleared by user'.
+- cmd_check(target=''): default scans three paths (Termux root '/data/data/com.termux/
+  files', Home, $PREFIX); a target of '~'/'$HOME'/'home', '$PREFIX'/'prefix'/'usr' or
+  'termux'/'root' selects the matching alias, anything else is expanduser+resolve'd
+  (missing -> red 'Path not found'); dir_size (os.scandir recursion skipping symlinks and
+  swallowing permission errors) under a transient spinner; a table of Location, Size and a
+  percentage bar (_pct_bar: chr(0x2588) filled and chr(0x2591) empty over width 24, green
+  below 50 percent, yellow below 80, red otherwise, formatted '[{color}]{bar}[/{color}]
+  [dim]{pct*100:.1f}%[/dim]'); a single target also shows the top 12 children (folder/page
+  icons, same bar) via _check_subdir_table.
+- cmd_clear_cache(): list existing CACHE_TARGETS with sizes, Prompt 'Target (e.g. 1,3 or
+  Enter=all)' selecting indices or all, two Confirm gates ('Proceed with clearing cache?'
+  then 'Are you sure? This cannot be undone.', both default False), then delete the
+  CHILDREN of each selected directory (rmtree subdirectories, unlink others with
+  missing_ok) reporting freed bytes; per-item failures are logged.
+- cmd_export_config(output_path=''): dump the config with github_token and
+  encrypt_password replaced by '*** REDACTED ***' (prompt default path
+  ~/termux-sync-config-export.json); cmd_import_config(input_path=''): read JSON (missing
+  file or JSONDecodeError -> red message, return), skip incoming string values containing
+  'REDACTED', force compression back to 'gz' when invalid, save_config.
+
+PUBLIC INTERFACE - pin these top-level names exactly
+- VERSION: str, APP_NAME: str, CONFIG_DIR/CONFIG_FILE/CRON_FILE/LOG_FILE/DEFAULT_DEST,
+  TERMUX_HOME, TERMUX_FILES, BACKUP_ITEMS, BANNER, DEFAULT_CONFIG, CACHE_TARGETS, console.
+- def log(level: str, message: str) -> None; def load_config() -> dict; def save_config(cfg:
+  dict) -> None; def print_banner() -> None; def print_section(title: str, subtitle: str =
+  '') -> None; def status_icon(ok: bool) -> str; def human_size(size_bytes: int) -> str;
+  def sha256(path: Path, chunk: int = 1 << 20) -> str; def get_installed_packages() ->
+  list[str]; def install_packages(pkg_list: list[str], console: Console) -> None;
+  def create_archive(source_path: Path, archive_path: Path, compression: str, excludes:
+  list[str], label: str, progress: Progress) -> Path; def _safe_extract_member(member:
+  tarfile.TarInfo, dest_path: Path) -> None; def extract_archive(archive_path: Path,
+  dest_path: Path, label: str, progress: Progress) -> None; def write_manifest(backup_dir:
+  Path, meta: dict); def read_manifest(backup_dir: Path) -> dict | None; def get_storage(
+  cfg: dict); def cmd_backup(cfg: dict, label: str = '') -> None; def cmd_restore(cfg:
+  dict, backup_name: str = '') -> None; def cmd_list(cfg: dict) -> None; def cmd_delete(
+  cfg: dict, backup_name: str = '') -> None; def cmd_setup() -> None; def load_schedule()
+  -> dict; def save_schedule(sched: dict) -> None; def cmd_schedule() -> None; def
+  _write_daemon_script() -> None; def cmd_daemon(cfg: dict) -> None; def cmd_status(cfg:
+  dict) -> None; def cmd_logs(lines: int = 40) -> None; def cmd_clear_logs() -> None; def
+  dir_size(path: Path) -> int; def _pct_bar(part: int, total: int, width: int = 24) -> str;
+  def cmd_check(target: str = '') -> None; def _check_subdir_table(path: Path,
+  parent_total: int) -> None; def cmd_clear_cache() -> None; def cmd_export_config(
+  output_path: str = '') -> None; def cmd_import_config(input_path: str = '') -> None; def
+  ensure_dependencies() -> None; def main() -> None; def _abort() -> None.
+- class LocalStorage, class GDriveStorage, class GitHubStorage: each with __init__(cfg:
+  dict) plus upload(backup_dir: Path, backup_name: str, progress: Progress) -> str,
+  list_backups() -> list[dict], download(backup_name: str, dest: Path, progress: Progress)
+  -> None, delete_old(max_keep: int) -> None and delete_backup(backup_name: str) -> None.
+
+EDGE CASES & ERROR HANDLING
+- dpkg failures return an empty package list; pkg install failures are suppressed per
+  package; archive and extract failures print red output and log ERROR but never abort the
+  whole run; unsafe tar members are skipped, never fatal; restore refuses unknown manifest
+  keys and paths escaping the destination; every temp directory is cleaned on cancel,
+  failure and success; KeyboardInterrupt triggers the cancelled panel and exit code 0.
+- human_size formats one decimal with units B, KB, MB, GB (1024-based) and falls through to
+  TB; sha256 streams 1 MiB chunks; date display truncates ISO strings to 19 chars and swaps
+  'T' for a space.
+
+NON-FUNCTIONAL
+- Backups are content-addressed only by name+timestamp; uploads to GitHub are resumable at
+  asset granularity (422 conflicts skipped, 200 MB chunks, 8 retries with linear backoff);
+  all small writes (packages.txt, manifest pieces, downloaded assets, boot script, cleared
+  log) use atomic_write; destructive operations (delete, restore, clear-cache, clear-logs)
+  require explicit confirmation; the daemon is designed for Termux:Boot autostart."""
 
 from __future__ import annotations
 import argparse

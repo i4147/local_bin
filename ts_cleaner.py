@@ -1,5 +1,160 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+r"""PROMPT: ts_cleaner.py, a tree-sitter based CLI that strips comments
+(and the blank lines they leave behind) from source files across many languages, validates that
+the cleaned output still parses, and reports bytes freed.
+
+PURPOSE & SCOPE
+- Implement "ts_cleaner": for each supported file, parse it with the matching tree-sitter
+  grammar, remove comment nodes, remove blank lines and trailing horizontal whitespace, verify
+  the result did not lose non-whitespace bytes and did not regress syntactically, then write the
+  file in place (or only report with --check). HTML files get extra handling: comments inside
+  <script>/<style> raw-text bodies are cleaned with the embedded JavaScript/TypeScript/CSS
+  grammars, and pre/textarea content is protected.
+- Language support by extension (suffix lowercased): .rs rust; .sh/.bash bash; .zsh zsh; .c c;
+  .h .cc .cpp .cxx .hh .hpp .hxx cpp; .js .jsx .mjs .cjs javascript; .ts .mts .cts typescript;
+  .tsx tsx; .css css; .html .htm html; .toml toml; .lua lua; .vim vim.
+- Shebang detection overrides extension: read the first line (up to 512 bytes); if it starts
+  with b"#!", match against regexes (bytes, IGNORECASE): bash
+  (?:^|[/ ])(?:ba|da|k|mk|pdk|a)?sh(?:[\s-]|$) and zsh (?:^|[/ ])zsh(?:[\s-]|$), applied to the
+  text after "#!".
+
+PUBLIC INTERFACE (exact signatures)
+- Constants (typing.Final): _EXTENSION_TO_LANGUAGE (mapping above); _GRAMMAR_FACTORIES:
+  dict[str, tuple[str, str]] mapping language key to (module_name, factory_name): bash/c/css/
+  html/javascript/lua/rust/toml/vim/zsh -> ("tree_sitter_<key>", "language"); typescript ->
+  ("tree_sitter_typescript", "language_typescript"); tsx -> ("tree_sitter_typescript",
+  "language_tsx"); cpp -> ("tree_sitter_cpp", "language"). _SHEBANG_PATTERNS: the two compiled
+  regex/label pairs above. _COMMENT_NODE_TYPES: frozenset {"comment", "line_comment",
+  "block_comment", "js_comment"} (js_comment is tree-sitter-css's // comment). _SCRIPT_TYPE_
+  LANGUAGES: dict mapping script type="" or MIME to grammar: ""/"module"/"text/javascript"/
+  "application/javascript"/"text/ecmascript"/"application/ecmascript"/"application/x-javascript"/
+  "text/x-javascript"/"text/jscript"/"text/livescript"/"text/babel"/"text/jsx" -> "javascript";
+  "text/typescript"/"application/typescript"/"text/ts" -> "typescript"; "text/tsx" -> "tsx".
+  _STYLE_TYPE_LANGUAGES: {"": "css", "text/css": "css"}. _PROTECTED_NODE_TYPES: frozenset
+  {"template_string", "heredoc_body", "raw_string_literal", "string_literal",
+  "concatenated_string", "verbatim_string_literal", "string", "block_string"}.
+  _HTML_PREFORMATTED_TAGS: frozenset({b"pre", b"textarea"}). _PARSERS: dict[str, Parser] cache.
+- @dataclass(frozen=True, slots=True) ProcessResult: path: Path; original_bytes: int;
+  reduced_bytes: int; status: str; detail: str = "". Status values: "skipped", "unsupported",
+  "invalid", "error", "changed", "unchanged".
+- @dataclass(frozen=True, slots=True) _EmbeddedBlock: language: str | None; start: int; end: int
+  (byte span of a script/style body; language None when the type attribute is not code).
+- _make_parser(language_key: str) -> Parser; get_parser(language_key: str) -> Parser (cached).
+- detect_language(path: Path, source: bytes | None = None) -> str | None
+- is_valid(parser: Parser, source: bytes) -> bool
+- collect_comment_ranges(root: Node, source: bytes) -> list[tuple[int, int]]
+- remove_comment_ranges(source: bytes, ranges: list[tuple[int, int]]) -> bytes
+- remove_blank_lines(source: bytes, protected: list[tuple[int, int]] | None = None) -> bytes
+- process_file(path: Path, *, check_only: bool = False) -> ProcessResult
+- find_files(inputs: list[Path]) -> list[Path]
+- build_table(results: list[ProcessResult], total: int, width: int) -> rich.table.Table
+- build_parser() -> argparse.ArgumentParser
+- main(argv: list[str] | None = None) -> int
+- Private helpers grouped by responsibility: parse-tree analysis (_defect_counts, _regressed,
+  _attribute_text, _embedded_language, _element_name); HTML embedded-code handling
+  (_html_raw_text_blocks, _legacy_html_comment_ranges, _html_embedded_comments, returns a tuple
+  of (absolute comment ranges, validation tuples)); whitespace protection (_protected_spans,
+  _protected_regions); discovery (_is_candidate, _scandir_glob); byte comparison
+  (_significant_bytes).
+
+FUNCTIONAL REQUIREMENTS - CLEANING PIPELINE (process_file)
+- Skip symlinks and non-regular files: ProcessResult(path, 0, 0, "skipped", "not a regular
+  file"). Unreadable/undetectable language: (len(source), 0, "unsupported", "no supported
+  extension or shebang").
+- Parse the original bytes; collect comment ranges (shebang preserved: a comment node starting
+  at byte 0 is kept when source starts with b"#!"); for html also collect embedded ranges.
+- remove_comment_ranges: sort and merge overlapping/touching ranges; delete each comment but
+  keep any 0x0A/0x0D bytes it contained (line structure preserved); when an inline comment (no
+  line breaks) is surrounded on both sides by non-whitespace bytes, emit exactly one space in
+  its place.
+- remove_blank_lines over the comment-free bytes: lines intersecting a protected span are kept
+  verbatim; other lines have trailing b" \t" stripped; lines whose body is empty after strip are
+  dropped; CRLF, LF, and CR line endings are all preserved on retained lines.
+- Validation gates (any failure -> status "invalid", no write):
+  1. _significant_bytes (all non-whitespace bytes, order preserved) of cleaned must equal that
+     of the comment-free source, else detail "cleanup would have dropped non-whitespace bytes".
+  2. Tree must not regress: cleaned tree has no ERROR -> pass; original had none but cleaned
+     does -> fail; both dirty -> fail only if ERROR count or missing-node count increased
+     (counted over the whole tree). Detail: "cleaned output failed tree-sitter validation".
+  3. HTML only: number of embedded script/style blocks must be unchanged, per-index language
+     must match ("HTML embedded block changed during cleanup"), and each block that parsed
+     cleanly before must still parse cleanly ("cleaned embedded code failed tree-sitter
+     validation").
+- reduced_bytes = max(0, len(source) - len(cleaned)); when cleaned differs from source and not
+  check_only, write via atomic_write(path, cleaned). Status "changed" or "unchanged".
+- Any Exception during processing: ProcessResult(path, 0, 0, "error", str(exc)).
+
+FUNCTIONAL REQUIREMENTS - HTML EMBEDDED CODE
+- _html_raw_text_blocks walks the tree: for script_element/style_element nodes take the
+  raw_text child span (or an empty span right after the start_tag); inside ERROR nodes (caused
+  by unclosed tags) recover start_tag + following raw_text sibling pairs whose tag name is
+  script or style. Language comes from the type attribute: strip quotes, take the part before
+  ";", strip, lowercase; unknown/absent types (e.g. application/ld+json) yield language None and
+  are never touched.
+- For each code block: parse the embedded bytes with its grammar, collect its comment ranges
+  (offset-adjusted to absolute positions); for javascript/typescript/tsx additionally remove
+  legacy whole-line html_comment wrappers (b"<!--" / b"-->" lines that are the only content on
+  their line, removed from line start through the comment end).
+- _protected_regions adds, for HTML, the protected spans found inside each code block by
+  parsing the block with its own grammar and offsetting.
+
+FUNCTIONAL REQUIREMENTS - DISCOVERY AND CLI
+- find_files: for each input, a plain file (not a symlink) that is a candidate is kept; a
+  directory is walked recursively; files whose path relative to the walk root has any parent
+  component starting with "." are skipped; symlinks skipped; candidates only. Deduplicate by
+  resolved path (first occurrence wins); return sorted by str(path).lower().
+- _is_candidate: supported suffix, or a shebang detectable from the first 512 bytes.
+- CLI (argparse description "Strip comments from source files using tree-sitter."):
+  --check (flag, "report potential savings without writing"); positional paths (nargs="*",
+  type=Path, "files/directories (default: current directory)"). Default input: Path.cwd().
+- Output: with no supported files print "[yellow]No supported files found.[/]" and exit 0.
+  Otherwise render progress with rich Live (refresh_per_second=12) showing a Table
+  (show_header=False, box=None, padding=(0, 1), expand=True, width=console.width) with three
+  columns: "[i/total]" counter (right, no_wrap, width=len of "[N/N]"), filename (ellipsis,
+  no_wrap, ratio=1), bytes freed (right, no_wrap, width=10; green style when > 0 else dim).
+  After processing print f"\n[bold]{label}:[/] [green]{total}[/] bytes" where label is
+  "Potential space freed" under --check, else "Total space freed". Then one line per failed
+  file: f"[red]{path}: {detail}[/]". Exit code 1 when any result status is "invalid" or
+  "error", else 0.
+
+ARCHITECTURE & ALGORITHMS
+- Parser construction (_make_parser): first try tspack.get_parser(language_key), catching
+  (ImportError, LookupError); on failure import the grammar wheel named in _GRAMMAR_FACTORIES
+  via importlib, call its factory to get a language pointer, wrap in tree_sitter.Language, and
+  construct Parser(language); if the Parser constructor raises TypeError (older API), create
+  Parser() and assign parser.language. Unknown key -> ValueError "Unsupported language:
+  {language_key}". Parsers cached per language in _PARSERS by get_parser.
+- Tree walks use an explicit stack, pushing children reversed (document order); comment
+  collection stops descending into comment nodes.
+- _protected_spans: spans are recorded only for protected node types containing a newline, and
+  for HTML pre/textarea elements the span runs from the start_tag end to the end_tag start.
+- Must use: tree_sitter (Language, Node, Parser), rich (Table in build_table; Console, Live,
+  Text imported lazily inside main/build_table), loguru logger configured at import time with
+  logger.remove() then logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"),
+  format= the exact tag string "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level>
+  | <level>{message}</level>").
+- External sibling modules (import at top level; they live outside this file): "dh" provides
+  atomic_write(path, data) for atomic in-place writes; "tspack" provides get_parser(key).
+- _scandir_glob(root, pattern, *, recursive=False): drop-in Path.glob/rglob replacement built
+  on os.scandir (same wildcard semantics, dotfiles matched, no descent into symlinked dirs).
+
+EDGE CASES & ERROR HANDLING
+- Never crash the batch loop: per-file exceptions become "error" results.
+- Unparsable/dirty inputs are not automatically rejected: the regression check is relative
+  (dirty input may not get dirtier), so imperfect real-world HTML is still cleaned.
+- Windows line endings, old Mac CR endings, and files without a trailing newline are handled.
+- An inline comment between two tokens becomes a single space so tokens do not fuse.
+- Shebang lines are never removed even though some grammars tag them as comments.
+- Symlinked files and files inside hidden directories are skipped during discovery.
+
+NON-FUNCTIONAL
+- Atomic in-place writes (dh.atomic_write); --check performs no writes at all.
+- Deterministic ordering: candidates sorted case-insensitively by path string.
+- Byte-accurate accounting: only byte lengths are reported; reduced_bytes never negative.
+- Target environment: Linux and Termux/Android (shebang: env python), Python 3.11+; performance
+  is one parse per file plus one parse per embedded block, with parsers cached per language."""
+
 from __future__ import annotations
 import argparse
 from dataclasses import dataclass

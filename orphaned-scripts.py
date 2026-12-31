@@ -1,10 +1,212 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Read-only archaeology for one-off scripts.
-Requires Python 3.11+.
+r"""PROMPT: orphaned-scripts.py implements script-inventory, a read-only
+CLI that archaeologizes a repository's one-off scripts -- discovering scripts, indexing
+references, runtime/history usage, git history, broken imports, env/binary/date/self-declared
+signals, and near-duplicate modern replacements -- then classifies each script and prints text,
+Markdown-checklist or JSON reports. It never modifies anything.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI in a Linux/Termux bin repo; first line is the Termux env-python
+  shebang (hash-bang followed by /data/data/com.termux/files/usr/bin/env python); begins with
+  "from __future__ import annotations".
+- Stdlib only: argparse, ast, collections (Counter, defaultdict), dataclasses (asdict,
+  dataclass, field), datetime as dt, fnmatch.translate, json, os, pathlib.Path, re, shlex,
+  sys, tokenize, typing (TYPE_CHECKING, Iterable); subprocess imported lazily in git_history;
+  collections.abc.Iterator under TYPE_CHECKING. No third-party dependencies.
+- The tool is strictly read-only: it may invoke git once with "git log" but never writes,
+  deletes or stages anything.
+
+FUNCTIONAL REQUIREMENTS
+- Discovery: scan each root (positional paths plus repeatable -R/--root, resolved against the
+  repository root when relative; default root "." i.e. the current directory). A root that is
+  a file is included when it looks like a script; a directory is walked recursively with
+  _scandir_glob("*", recursive=True) keeping regular files that are not under a SKIP_DIRS
+  component and look like scripts (suffix in SCRIPT_SUFFIXES, or first 4096 bytes start with
+  the two-byte shebang marker "#!"). Scripts deduplicate by resolved path and sort by
+  casefolded repo-relative posix path. Language: .py -> "Python"; .sh/.bash/.zsh/.fish ->
+  "shell"; any other suffix -> "other"; extensionless files use the first line (contains
+  "python" -> Python; "bash"/"sh"/"zsh"/"fish" -> shell; else "other").
+- Reference index: for every non-script text file in the repo (is_text_file: name in
+  IGNORE_NAMES, or suffix in TEXT_SUFFIXES, or lowercased name in {makefile, dockerfile,
+  justfile, crontab}, or name starts with "dockerfile."/"crontab", or name ends with
+  ".timer"/".service"), scan lines for three per-script regexes (all case-insensitive): the
+  full repo-relative path; the basename with boundaries (?<![\w./-])name(?![\w.-]); the stem
+  with the same boundaries. Each matching line yields Evidence kind "reference" with the
+  message "{category}: {line truncated to 240 chars}" where category comes from
+  reference_category(path): cron/systemd reference (path contains "cron" or "systemd", or name
+  ends .timer/.service), CI reference (.github/workflows, "/ci/", jenkins, buildkite),
+  Makefile/justfile reference, documentation reference (readme in name or docs/ path),
+  Dockerfile reference, else "repository caller/reference". Same (source, line) is recorded
+  once per script.
+- Runtime index: candidate files are repeatable --history arguments, ~/.bash_history when it
+  exists, and every non-skipped *.log under the repo; deduplicated by expanded resolved path;
+  matching lines yield Evidence kind "runtime" with message "runtime/history match: {first 240
+  chars}".
+- Broken imports (Python scripts only): parse with ast; a SyntaxError yields Evidence kind
+  "parse" ("Python parse error: {msg}" at the failing line). Every ast.Import alias name and
+  ast.ImportFrom module is checked: when the top-level package appears to exist in the repo
+  (repo, repo/src or repo/lib contains the name as a path or a .py file) but the full dotted
+  module does not resolve to a local .py/.pyi file or package __init__ (repo plus src/lib
+  layouts), record Evidence kind "broken-import" with message "imports missing project module
+  `{module}`" (backtick-quoted).
+- Environment signals: names used via os.environ/os.environ.get/getenv (regex capturing
+  upper-case identifiers) that are not declared (KEY= or "export KEY=") in repo/.env.example
+  or repo/.env.sample produce Evidence kind "environment" ("uses `{name}` absent from
+  .env.example/.env.sample") once per line containing the name.
+- Binary signals: collect candidate command names from Dockerfiles (name "dockerfile" or
+  "dockerfile.*", stripping a leading "RUN " case-insensitively) and .github/workflows files
+  via shlex.split (plain split on ValueError), keeping words matching [A-Za-z0-9_.+-]+ (basename
+  only). Any subprocess.run/call/Popen or os.system first argument in a script whose leading
+  word's basename is not in that set yields Evidence kind "binary" ("calls `{binary}`, not
+  found in Dockerfiles or CI command lines").
+- Date signals: hard-coded dates matched by the regex \b(19\d{2}|20\d{2})[-_/](0?[1-9]|1[0-2])
+  (optional day group)[-_/](0?[1-9]|[12]\d|3[01])?\b that parse as a real (year, month) and are
+  older than today minus 365*2 days yield Evidence kind "old-date" ("hard-coded date `{date}`
+  is older than two years").
+- Self-declared signals: any of the first 10 lines containing TODO, FIXME (word-bounded,
+  case-insensitive) or "sys.exit(" yields Evidence kind "self-declared" ("one-off marker in
+  first 10 lines: {line, 200 chars}").
+- Maintained-tool guard: True when the language is Python and the first 5000 chars contain
+  "#!/usr/bin/env", contain "argparse", and match \b(?:usage|examples?|options?)\b
+  case-insensitively.
+- Duplicate detection: tokenize scripts (Python: tokenize.generate_tokens over the source
+  lines keeping NAME/STRING/NUMBER/OP tokens except ()[]{}:, .=, falling back to the regex
+  [A-Za-z_]\w*|quoted string|\d+ on TokenError/IndentationError/StopIteration; non-Python:
+  regex [A-Za-z_][A-Za-z0-9_.-]*|\d+ minus {if, then, fi, do, done, echo}). Build 5-token
+  shingle sets; Jaccard similarity between a script (with at least 30 significant tokens and a
+  non-empty shingle set) and every other repo *.py file with at least 30 tokens (excluding the
+  scripts themselves and skipped dirs). The best match with similarity >= 0.80 becomes
+  script.replacement = (relative path of the modern file, its first non-blank non-comment
+  line number, score).
+- Git evidence: one subprocess call "git -C {repo} log --follow --format=@@%H%x09%aI%x09%an%
+  x09%s --name-only -- {all script paths}" (timeout 15 s, check=False); absent .git, errors or
+  nonzero exit yield no evidence. Blocks are split on "@@"; the tab-separated header gives
+  commit/date/author/message and the remaining lines the touched files; per script with
+  history, Evidence kind "git" states: "last modified {latest date[:10]}; last commit:
+  {message!r} by {author}; touched in {n} commit(s); first recorded commit {first date[:10]}".
+- Classification per script: protected = any reference whose message contains one of
+  "cron/systemd", "CI", "documentation", "Makefile/justfile", "Dockerfile"; broken = any
+  broken-import evidence. Rules in order: protected and broken -> "LIVE BUT FRAGILE";
+  protected or any reference or any runtime use -> "DO NOT TOUCH" when protected else
+  "REVIEW"; broken and not maintained-tool guard -> "HIGH CONFIDENCE DEAD"; otherwise
+  "REVIEW".
+- Reports (mutually exclusive, first match wins: --explain, --export-candidates, --json,
+  --dead-only, default full text):
+  - --explain PATH: resolve the path (against the repo unless absolute) and match by resolved
+    path or relative posix path; unknown -> stderr "script not found among scanned roots:
+    {path}", exit 2. Prints "{rel}: {classification}", the maintained-tool guard line when
+    applicable ("  maintained-tool guard: shebang, argparse, and usage-style documentation
+    detected"), "  no signals found" when evidence is empty, one "  [{kind}] {display}" line
+    per evidence item (display is "source:line: message", "source: message" or the bare
+    message), a "  [similarity] {score:.2f} similarity to {path}:{line} (candidate
+    replacement; review manually)" line for replacements, and a trailing note "  runtime
+    matches are usage evidence, not proof of an automated reference" when runtime uses exist.
+  - --export-candidates: a Markdown checklist starting with a level-one heading reading
+    "Script cleanup candidates" (hash + space prefix), a blank line, a blockquote line
+    "> Review every item before acting. This tool never deletes files or runs `git rm`." and a
+    blank line; then either "- [ ] No high-confidence candidates found." or, per HIGH
+    CONFIDENCE DEAD script, "- [ ] Review `{rel}` " + chr(0x2014) + " broken dependency and no
+    indexed reference/runtime match." followed by "  - Suggested command for a human-reviewed
+    PR: `git rm -- {shlex-quoted rel}`"; printed with end="".
+  - --json: an object {"summary": {"total", "languages" (Counter dict), "classifications"
+    (Counter dict)}, "scripts": [{"path", "language", "classification",
+    "maintained_tool_guard", "replacement" ({"path", "line", "similarity"} or null),
+    "evidence": [asdict per evidence]}], "duplicate_candidates": [{"script", "similar_script",
+    "similarity"}]} printed with json.dumps(indent=2).
+  - --dead-only: "HIGH CONFIDENCE DEAD ({n})" then per script "  {rel}  {first broken import
+    display or 'broken dependency'}; no indexed caller/runtime use".
+  - default: the full text report: "INVENTORY {n} scripts ({p} Python, {s} shell, {o}
+    other)"; "HIGH CONFIDENCE DEAD ({n})" and "LIVE BUT FRAGILE ({n})" sections ("  {rel}
+    {broken display}; no indexed caller/runtime use" and "  {rel}  {cron reference display;
+    }{broken display}" + " " + chr(0x2192) + " may fail at next run"); "DUPLICATE PAIRS ({n})"
+    with "  {a} " + chr(0x2248) + " {b} ({score:.2f})" lines or "  (none detected)";
+    "DO NOT TOUCH ({n} shown) " + chr(0x2014) + " referenced by CI, cron, docs, Makefile, or
+    Dockerfile" with "  {rel}  {first reference display}"; finally "REVIEW ({n}) " +
+    chr(0x2014) + " no confident deletion recommendation".
+- Exit codes: 0 on success, 2 when --explain names an unknown script. __main__ guard:
+  raise SystemExit(main()).
+
+PUBLIC INTERFACE
+- Constants (exact): SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "node_modules",
+  "__pycache__", "build", "dist", ".tox", ".mypy_cache"}; SCRIPT_SUFFIXES = {".py", ".sh",
+  ".bash", ".zsh", ".fish", ".pl", ".rb", ".js"}; TEXT_SUFFIXES = {".py", ".pyi", ".sh",
+  ".bash", ".zsh", ".fish", ".pl", ".rb", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
+  ".kt", ".scala", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".md", ".rst", ".txt",
+  ".json", ".xml", ".properties", ".service", ".timer", ".dockerfile"}; IGNORE_NAMES =
+  {".env", ".env.example", ".env.sample"}; OLD_DATE_YEARS: int = 2; SIMILARITY_THRESHOLD:
+  float = 0.80; MIN_SIGNIFICANT_TOKENS: int = 30.
+- @dataclass Evidence(kind: str, message: str, source: str | None = None, line: int | None =
+  None) with display() -> str. @dataclass Script(path: Path, rel: str, language: str, text:
+  str, evidence: list[Evidence] = [], references: list[Evidence] = [], runtime_uses:
+  list[Evidence] = [], imports_broken: list[Evidence] = [], maintained_tool: bool = False,
+  token_set: set[tuple[str, ...]] = set(), significant_tokens: int = 0, classification: str =
+  "REVIEW", replacement: tuple[str, int, float] | None = None).
+- Functions (exact signatures): _scandir_glob(root: Path, pattern: str, *, recursive: bool =
+  False) -> Iterator[Path] (os.scandir-based Path.glob/rglob drop-in: same pattern semantics,
+  NotImplementedError for absolute patterns, ValueError for empty non-recursive patterns or
+  non-component "**", nothing yielded for non-directory roots); read_text(path: Path) -> str
+  (utf-8, errors="replace", "" on OSError/ValueError); relpath(path: Path, repo: Path) -> str;
+  should_skip(path: Path) -> bool; looks_like_script(path: Path) -> bool; language_of(path:
+  Path, text: str) -> str; discover_scripts(repo: Path, roots: Iterable[Path]) -> list[Script];
+  is_text_file(path: Path) -> bool; line_matches(text: str, patterns: list[re.Pattern[str]])
+  -> Iterable[tuple[int, str]]; reference_patterns(script: Script) -> list[re.Pattern[str]];
+  reference_category(path: Path) -> str; index_references(repo: Path, scripts: list[Script])
+  -> None; index_runtime(repo: Path, scripts: list[Script], history_files: list[Path]) ->
+  None; local_module_exists(module: str, repo: Path) -> bool; python_imports(script: Script,
+  repo: Path) -> list[Evidence]; env_signals(script: Script, repo: Path) -> list[Evidence];
+  binary_signals(script: Script, repo: Path) -> list[Evidence]; date_signals(script: Script)
+  -> list[Evidence]; self_declared_signals(script: Script) -> list[Evidence];
+  maintained_tool_guard(script: Script) -> bool; significant_tokens(script: Script) ->
+  tuple[list[str], int]; shingles(tokens: list[str], size: int = 5) -> set[tuple[str, ...]];
+  similarity(a: set[tuple[str, ...]], b: set[tuple[str, ...]]) -> float; modern_files(repo:
+  Path, scripts: list[Script]) -> list[tuple[Path, str, set[tuple[str, ...]], int]];
+  find_replacements(repo: Path, scripts: list[Script]) -> list[tuple[str, str, float]];
+  git_history(repo: Path, scripts: list[Script]) -> dict[str, list[dict[str, str]]];
+  apply_git_evidence(scripts: list[Script], history: dict[str, list[dict[str, str]]]) -> None;
+  analyze(repo: Path, scripts: list[Script], history_files: list[Path]) -> list[tuple[str,
+  str, float]]; script_counts(scripts: list[Script]) -> str; format_report(scripts:
+  list[Script], duplicates: list[tuple[str, str, float]]) -> str; explain(script: Script) ->
+  str; markdown_candidates(scripts: list[Script]) -> str; json_report(scripts: list[Script],
+  duplicates: list[tuple[str, str, float]]) -> str; main(argv: list[str] | None = None) ->
+  int.
+- CLI (argparse inside main, prog "script-inventory", description "Read-only evidence report
+  for scripts that may be obsolete."): positional paths nargs="*" help "script
+  directories/files to scan (default: current directory, recursive)"; -r/--repo default "."
+  help "repository root (default: .)"; -R/--root action="append" default [] help "additional
+  script root; repeatable"; --history action="append" default [] help "runtime history/log
+  file; repeatable"; -d/--dead-only store_true help "show only high-confidence dead scripts";
+  -e/--explain metavar="PATH" help "show all evidence for one script"; -E/--export-candidates
+  store_true help "emit a reviewable Markdown checklist"; -j/--json store_true help "emit
+  JSON".
+
+ARCHITECTURE & ALGORITHMS
+- Pipeline: discover -> index references -> index runtime -> find replacements -> git history
+  -> per-script signal collection -> classification -> report. Signal functions are pure
+  per-script analyzers returning Evidence lists; analyze() orchestrates and mutates Script
+  records in place.
+- Duplicate detection uses 5-token shingles with Jaccard similarity, an O(scripts x files)
+  comparison bounded by the 30-token minimum.
+- All file traversal goes through _scandir_glob with os.scandir (no Path.glob, no recursion in
+  Python frames beyond the generator structure).
+- read_text never raises; unreadable files degrade to empty strings and drop out of indexing.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable files, missing .env samples, missing git and empty histories are all silently
+  skipped; git subprocess errors and timeouts yield no git evidence.
+- Python files that fail to tokenize fall back to a regex tokenizer; files that fail to parse
+  produce a parse-error evidence entry rather than aborting.
+- Non-repository roots are resolved against --repo; --explain accepts absolute or
+  repo-relative paths.
+- No mutations: the tool writes nothing to disk and only reads git history.
+
+NON-FUNCTIONAL
+- Deterministic output for a fixed repository state and date (the old-date cutoff depends on
+  the current date).
+- Performance: repository walks are single-pass with scandir; the git call is a single
+  invocation for all scripts; the whole scan is I/O bound.
+- Pure ASCII source except the report separators chr(0x2014), chr(0x2192) and chr(0x2248)
+  described above; output encoding follows stdout."""
 
 from __future__ import annotations
 import argparse

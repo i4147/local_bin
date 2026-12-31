@@ -1,46 +1,206 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Similarity check for *.py files in the current directory.
+r"""PROMPT: checksim.py, a stdlib-only near-duplicate *.py detector.
 
-Run it from your repo root (or any directory):
+PURPOSE & SCOPE
+- Implement checksim.py, a single-file Python 3.8+ CLI that scans *.py files under one or
+  more roots, scores pairwise similarity of normalized source lines, clusters matched
+  pairs, prints a console summary, and writes a self-contained HTML report, a standalone
+  SVG report, and an optional raw-JSON dump. Stdlib only; no third-party dependencies.
+- Shebang: "#!/data/data/com.termux/files/usr/bin/env python" (Termux).
+- Layout order: docstring; "from __future__ import annotations"; stdlib imports (argparse,
+  ast, collections.defaultdict, datetime.datetime, difflib, fnmatch.translate, hashlib,
+  html, itertools.combinations, json, math, os, pathlib.Path, re, sys, time); a
+  TYPE_CHECKING block importing collections.abc.Iterator; _scandir_glob; tunables;
+  analysis functions; _CSS/_JS templates; render helpers; render_html; render_svg; main;
+  entry guard "if __name__ == '__main__': sys.exit(main())".
+- Notation for non-ASCII literals used in output: MID = chr(183) (middle dot), EM =
+  chr(8212) (em dash), EN = chr(8211) (en dash), ELL = chr(8230) (ellipsis), GE =
+  chr(8805) (greater-or-equal), ARR = chr(8594) (rightwards arrow).
 
-python similarity_check.py
+FUNCTIONAL REQUIREMENTS
+- argparse parser, description "Similarity check for *.py in the current directory; writes
+  similarity_report.html and similarity_report.svg." Surface:
+  - positional paths: nargs="*", metavar="PATH", help "*.py file(s) or director(y/ies) to
+    analyze (default: current directory, recursive)".
+  - --threshold: type=float, default 0.60, help "final similarity ratio for a matched pair
+    (default 0.60)".
+  - --near: type=float, default 0.40, help "lower bound of the near-match band (default
+    0.40)".
+  - --html: default "similarity_report.html", help "path of the HTML report (default
+    ./similarity_report.html)".
+  - --svg: default "similarity_report.svg", help "path of the SVG report (default
+    ./similarity_report.svg)".
+  - --json: default None, help "also write raw results to this JSON file".
+  - --top: type=int, default 25, help "top pairs printed to the console (default 25)".
+- roots = [Path(p).resolve() for p in (args.paths or ["."])]; any nonexistent root prints
+  "path does not exist: {root}" to stderr and returns exit code 2; success returns 0.
+- File collection: an explicit file root is used as-is; a directory root is scanned
+  recursively via _scandir_glob(root, "*.py", recursive=True) and sorted; non-files are
+  dropped; the script itself (resolved __file__) is excluded when it appears in a scan
+  (NameError if __file__ is undefined disables self-exclusion). Display key is f.name,
+  falling back to str(f) once that basename is already taken; every per-file map uses the
+  unique key.
+- Per file: read_text(encoding="utf-8", errors="replace"); lines_raw = count("\n") + 1;
+  normalized lines (normalize); docstring (docstring_of).
+- Exact duplicates: sha1 hexdigest of "\n".join(normalized lines); groups with more than
+  one member; each group sorted; the list of groups sorted.
+- Prefilter: inverted index mapping each DISTINCT normalized line to the indices of files
+  containing it; pair_inter[(i, j)] = number of distinct lines shared by files i and j;
+  jaccard = inter/(na + nb - inter); containment = inter/min(na, nb) where na, nb are the
+  normalized-line counts. Candidate iff jaccard >= PREFILTER or containment >= CONTAIN.
+  Candidates kept as (jac, i, j) and sorted in descending order.
+- Accurate pass: a single difflib.SequenceMatcher(autojunk=True) reused across pairs; per
+  candidate set_seq2(list_b), set_seq1(list_a); qr = quick_ratio(); r = ratio() when qr
+  >= near_lo, else the cheap estimate r = qr * 0.85 (provably below near_lo, so it never
+  lands in matched/near). Record {"a", "b", "sim": round(r, 3), "jac": round(jac, 3),
+  "con": round(con, 3)} where con is the prefilter containment. matched: r >= threshold;
+  near: near_lo <= r < threshold; flagged: all r >= near_lo; all three sorted by
+  descending sim.
+- Clustering: union-find (find with path halving) over matched pairs; clusters are
+  multi-member groups (members sorted, clusters sorted by descending size); singles
+  sorted; cluster_sim maps tuple(cluster) to (min, max) of in-cluster matched sims, or
+  (None, None) when the cluster has none.
+- Console output on stdout (the five summary prints use flush=True):
+  - "similarity_check.py <EM> analyzing *.py in {roots joined with ', '}"
+  - "  {n_files} scripts <MID> {n_pairs} pairs total <MID> {n_candidates} prefilter
+    candidates (jaccard <GE> 0.12 or containment <GE> 0.42) <MID> prefilter {t}s" (counts
+    via _fmt_int, i.e. thousands separators)
+  - "  {matched} matched (<GE> {threshold}) <MID> {near} near ({near}<EN>{threshold})
+    <MID> difflib {t}s"
+  - "  exact-duplicate groups: {n}" and "  clusters (<GE>2 members): {n} <MID> singles:
+    {n}"
+  - when matched is non-empty: "top pairs:" then up to --top lines
+    "    {sim:.3f}  {a} ~ {b}"
+  - up to 10 lines "  cluster[{len}]: {members}" with members capped at 8 then
+    " <ELL>+{n}"
+  - per written artifact: "wrote {absolute path} ({size_kb:.1f} KB)".
+- Artifacts: the HTML and SVG reports are always written; --json additionally writes the
+  result dict minus cluster_sim, with "cwd" replaced by str(resolved cwd), serialized as
+  json.dumps(slim, indent=1).
 
-It analyzes every *.py file in the CURRENT directory (non-recursive),
-computes pairwise similarity, and writes two self-contained reports
-next to you:
+PUBLIC INTERFACE
+- PREFILTER = 0.12; CONTAIN = 0.42; _comment_re = re.compile(r"(^|\s)#.*$"); _CSS (inline
+  stylesheet string) and _JS (script tag defining filterTable(q, tableId), which
+  lowercases the query and hides tbody rows of the named table whose textContent does not
+  contain it).
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]
+  - drop-in replacement for Path.glob()/Path.rglob() with identical pattern semantics
+    (*, ?, [...], whole-component **, dotfiles matched, ** does not descend into symlinked
+    directories) but implemented with os.scandir so entries are classified from directory
+    data; raise NotImplementedError("Non-relative patterns are unsupported") for a
+    pattern starting with "/", ValueError("Unacceptable pattern: {pattern!r}") for an
+    empty non-recursive pattern, and ValueError if "**" is not an entire component.
+- def normalize(text: str) -> list
+  - per raw line: strip; skip empties and lines starting with "#", three double quotes or
+    three single quotes; remove inline comments with _comment_re.sub(""); collapse inner
+    whitespace via re.sub(r"\s+", " ", s); lowercase.
+- def docstring_of(path: Path) -> str
+  - ast.parse the file text (errors="replace"); on (SyntaxError, ValueError) return "";
+    whitespace-collapsed module docstring truncated to 200 chars.
+- def analyze(roots: list[Path], threshold: float, near_lo: float) -> dict
+  - runs the whole pipeline; returns keys: cwd (current working directory as a Path),
+    n_files, n_pairs (n*(n-1)//2 over all files), n_candidates, files (key -> dict with
+    lines_raw, lines_norm, doc), matched, near, flagged, dup_groups, clusters,
+    cluster_sim, singles, threshold, near_lo, elapsed, t_prefilter, t_difflib (durations
+    rounded to one decimal).
+- def _esc(s) -> str - html.escape(str(s), quote=True).
+- def _fmt_int(x: int) -> str - f"{x:,}".
+- def _histogram_bins(flagged, near_lo)
+  - bins of width 0.05 starting at math.floor(near_lo / 0.05) * 0.05 up to 1.0; returns
+    (edges, counts); a pair belongs to bin k when lo <= sim <= hi + 1e-9, or to the last
+    bin when sim >= lo; each pair is counted once.
+- def render_html(d: dict, html_path: Path) -> str - full HTML page (HTML REPORT).
+- def render_svg(d: dict) -> str - standalone SVG document (SVG REPORT).
+- def main() -> int - argparse wiring and orchestration.
 
-similarity_report.html -- full interactive report (open in a browser)
-similarity_report.svg -- standalone SVG summary (histogram + top
-pairs)
+HTML REPORT
+- "<!DOCTYPE html>" then <html lang="en">, utf-8 charset and viewport meta, <title>
+  "{cwd.resolve().name or 'dir'} <EM> .py similarity report", a <style> element embedding
+  _CSS, body > div.wrap; every interpolated name escaped with _esc.
+- Header: h1 ".py similarity report <EM> {resolved cwd}" (mono span); sub line "generated
+  {YYYY-MM-DD HH:MM} <MID> {n_files} scripts <MID> {n_pairs} pairs compared <MID> method:
+  comment/blank-stripped line sets (jaccard + containment prefilter) <ARR> difflib
+  line-level ratio <MID> match <GE> {th}, near band {nl}<EN>{th} <MID> runtime
+  {elapsed}s".
+- Seven stat cards: scripts analyzed; pairs compared; matched pairs (<GE> th); near pairs
+  ({nl}<EN>{th}); similarity clusters (<GE>2 members); standalone scripts; exact-duplicate
+  groups. The near-pairs and exact-duplicate cards use the amber accent only when their
+  count is not "0".
+- Section "Similarity distribution of flagged pairs (<GE> {nl})": bar chart over
+  _histogram_bins(d["flagged"], nl); bar height px = round(c / maxc * 120); bar blue when
+  bin lo >= th - 1e-9 else amber; count above nonzero bars; label "{lo:.2f}<EN>{hi:.2f}";
+  empty state "no pair reached {nl} <EM> nothing flagged"; caption "blue = matched
+  (<GE> {th}) <MID> amber = near band ({nl}<EN>{th}) <MID> all values are exact difflib
+  ratios".
+- Section "Matched pairs (similarity <GE> {th})": filter input (placeholder "filter by
+  filename<ELL>", onkeyup filterTable(this, 'matched-tbl')) and table id "matched-tbl"
+  with columns #, file A, file B, similarity, prefilter basis; similarity cell
+  "{sim:.3f}" plus a bartrack/barfill div with width "{sim * 100:.1f}%"; basis cell
+  "J {jac:.2f} <MID> C {con:.2f}"; empty state "no pair reached {th}".
+- Section "Near matches ({nl}<EN>{th}) <EM> same family?": same table shape, id
+  "near-tbl", amber styling, capped at 150 rows; when truncated a sub line "showing top
+  150 of {n} <EM> see --json output for the full list".
+- Section "Exact duplicates (identical after normalization)": table rows join group
+  members with " <MID> "; "none" when empty.
+- Section "Similarity clusters (union-find at threshold)": columns cluster, size,
+  members, sim range ("{lo:.2f}<EN>{hi:.2f}" or an EM DASH when None); members capped at
+  10 then " <ELL> +{n} more"; empty state "no cluster reached {th} <EM> every script is
+  standalone".
+- Section "Standalone scripts ({n})": a <details> element whose filelist div joins the
+  sorted singles with "<br>"; "none" when empty.
+- "Method" note paragraph: explains the normalization (drops blanks, comment-only lines,
+  docstring openers, inline comments; lowercases; collapses whitespace), the prefilter
+  thresholds 0.12 / 0.42 via inverted index ("1000+ file repos stay fast"), exact difflib
+  ratios, matched vs near band, union-find clustering, the quick_ratio upper-bound
+  property, and the self-exclusion rule.
+- Footer: "similarity_check.py <MID> run again with: " then a mono span "python
+  similarity_check.py --threshold {th} --near {nl}" then " <MID> reports written to
+  {html_path}"; the _JS script is appended just before the footer.
 
-Optional flags:
+SVG REPORT
+- Canvas width 1200, height accumulated from a running y cursor; output starts with
+  '<?xml version="1.0" encoding="UTF-8" standalone="no"?>' followed by the <svg> element
+  (viewBox 0 0 W H, default ui-monospace font) and a white background rect.
+- Title ".py similarity report" (26px bold, sans-serif) and a sub line mirroring the HTML
+  header sub line (13px, gray #64748b).
+- Histogram "Similarity distribution of {n} flagged pairs (<GE> {nl})": plot height 130,
+  x0 = 60, plot width = W - 120; bar width = plot_w / len(edges) * 0.7; bar x = x0 +
+  (k + 0.15) * plot_w / len(edges); bar height = round(c / maxc * plot_h); blue #2563eb
+  when bin lo >= th - 1e-9 else amber #d97706; count label above nonzero bars; "{lo:.2f}"
+  under each bin; a #e2e8f0 baseline <line>; caption "blue = matched (<GE> {th}) <MID>
+  amber = near band ({nl}<EN>{th})"; empty state "no pair reached {nl}".
+- "Top matched pairs": up to 20 rows "{sim:.3f}  {a} ~ {b}" (17px row pitch), or "no pair
+  reached {th}".
+- "Clusters (<GE>2 members): {n} <MID> standalone scripts: {n}": up to 40 rows "[{len}]
+  {members}" with members capped at 8 then " <ELL> +{n} more"; each row truncated to 150
+  chars (147 + ellipsis); overflow note "+{n} more clusters (see HTML report)".
+- "Exact-duplicate groups (identical after normalization): {n}": up to 20 rows of group
+  members joined with " <MID> " and truncated to 150 chars; overflow note "+{n} more
+  groups (see HTML report)".
+- Footer (11px, #64748b): "Method: comment/blank-stripped line sets (jaccard + containment
+  prefilter via inverted index) <ARR> difflib line-level ratio <ARR> union-find clustering
+  at threshold." plus a second line naming similarity_check.py, the report files, and the
+  rerun command with the current --threshold/--near values.
 
---threshold 0.60 final "matched" similarity ratio (difflib line-level)
---near 0.40 lower bound of the "near match" band --html PATH custom
-path for the HTML report --svg PATH custom path for the SVG report
---json PATH also dump the raw results as JSON --top N how many top
-pairs to print to the console (default 25)
+EDGE CASES & ERROR HANDLING
+- Nonexistent root: stderr message and exit 2 before any analysis; no reports written.
+- Undecodable files read with errors="replace"; unparseable files get an empty docstring
+  but are still analyzed.
+- Duplicate basenames: later files keyed by full path string in every map (no collisions).
+- Empty corpus, zero candidates, zero matches: reports are still written with their
+  empty-state texts.
+- OSError while resolving a file for the self-exclusion check is ignored.
 
-Method (same as the repo-wide analysis): 1.
-Normalize every file: drop blank lines, comment lines, docstring
-openers and inline comments; lowercase; collapse inner whitespace.
-2.
-Exact duplicates: sha1 of the normalized text.
-3.
-Cheap prefilter for every pair: jaccard / containment on the
-normalized line SETS (built via an inverted index, so large repos stay
-fast).
-4.
-Accurate score for candidate pairs: difflib.SequenceMatcher ratio over
-the normalized line LISTS.
-5.
-Cluster files with union-find at --threshold.
-
-Stdlib only; no third-party dependencies.
-Python 3.8+.
-
-"""
+NON-FUNCTIONAL
+- Deterministic: directory scans sorted, all report lists sorted (matched/near/flagged by
+  descending sim, clusters by descending size, groups and members lexicographically);
+  only the timestamp and timing fields vary between runs.
+- Performance: the inverted-index prefilter avoids n^2/2 set intersections; a single
+  reused SequenceMatcher; quick_ratio() gates expensive ratio() calls; n_pairs computed
+  arithmetically as n*(n-1)//2.
+- Reports are self-contained (inline CSS/JS, no external assets); the SVG is a single
+  standalone file; files written with encoding="utf-8"; artifact sizes reported from
+  stat() in KB with one decimal."""
 
 from __future__ import annotations
 import argparse

@@ -1,9 +1,176 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-whydep - Explain why an installed Python package is present.
+"""PROMPT: whydep.py implements "whydep", a CLI that explains why a
+Python package is present in an installed environment -- direct vs transitive vs unknown --
+by reading installed distribution metadata (this interpreter in-process, another via
+subprocess), project declarations (PEP 621 pyproject.toml, Poetry metadata, requirements.txt),
+and searching marker-active dependency chains, with human or JSON output.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI in a Linux/Termux bin repo; first line is the Termux env-python
+  shebang (hash-bang followed by /data/data/com.termux/files/usr/bin/env python); begins with
+  "from __future__ import annotations".
+- Stdlib: argparse, dataclasses, json, os, pathlib.Path, platform, shutil, sys, typing;
+  lazily imported: subprocess, tomllib, importlib.metadata, and the third-party "packaging"
+  library (packaging.utils.canonicalize_name, packaging.requirements.Requirement,
+  packaging.markers.Marker). The subprocess probe code also imports packaging on the target
+  interpreter.
+- Exit-code constants: EXIT_OK = 0, EXIT_NOT_INSTALLED = 1, EXIT_ANALYSIS_ERROR = 2,
+  EXIT_USAGE_ERROR = 3.
+
+FUNCTIONAL REQUIREMENTS
+- CLI (build_parser, prog "whydep", description "Explain why a Python package appears in an
+  installed environment using distribution metadata and project declarations."): positional
+  package (nargs="?", help "package name to explain"); --tree (store_true, "show dependency
+  chains as a tree"); --json (store_true, "write stable JSON to stdout"); --python
+  (metavar PATH, default sys.executable, help "interpreter whose installed environment should
+  be inspected"); --project (metavar PATH, default ".", help "project directory containing
+  pyproject.toml or requirements.txt"). main() prints help to stderr and exits 3 when no
+  package is given; --tree has no effect on --json output.
+- Interpreter selection (resolve_python_executable): absolute paths and paths containing a
+  separator resolve via Path.resolve(); bare names go through shutil.which() and fall back to
+  the raw value.
+- Environment markers (get_environment_markers): for the current interpreter build the dict
+  in-process (python_version, python_full_version, implementation_name, implementation_version
+  = platform.python_version(), platform_system, platform_machine,
+  platform_python_implementation, os_name, sys_platform); for another interpreter run
+  "python -c <probe>" printing JSON {executable, python_version, markers} where markers
+  prefer packaging.markers.default_environment and fall back to a platform-based dict;
+  failures raise RuntimeError ("could not execute interpreter {path}: {exc}", "target
+  interpreter failed while collecting environment: {stderr or 'process exited without an
+  error message'}", "target interpreter returned invalid environment JSON").
+- Installed graph (read_installed_distributions): current interpreter walks
+  importlib.metadata.distributions() directly; other interpreters run a JSON-printing probe
+  subprocess (probe failure messages: "could not execute interpreter {path}: {exc}",
+  "could not inspect target interpreter: {detail}", "target interpreter returned invalid
+  metadata JSON"). Per distribution: canonicalized name, version, and one DependencyEdge per
+  Requires-Dist entry (canonicalized required name, full requirement text, marker evaluation
+  result, marker text annotated with "(could not evaluate...)" on failure, sorted extras);
+  distributions without a Name and unparseable requirements are skipped with metadata_errors
+  ("could not read Requires-Dist: {exc}" / "malformed Requires-Dist {raw!r}: {exc}" /
+  "malformed requirement {raw!r}: {parse error}").
+- Project declarations (read_direct_dependencies, reading pyproject.toml then
+  requirements.txt, deduplicated by (name, requirement, source)):
+  - parse_requirement_text skips blanks and full-line comments, rejects lines starting with
+    "-", "git+", "http://", "https://", "svn+", "hg+", "bzr+" or "file:" with the warning
+    "{source}:{line}: unsupported requirements entry {text!r}", strips trailing " #" comments,
+    parses with packaging Requirement (warning "{source}:{line}: malformed requirement
+    {content!r}: {exc}") and records canonicalized name, requirement text, source,
+    marker_applies and marker_text (via is_marker_active: None -> (True, None); parse or
+    evaluate failure -> (False, "{marker} (could not evaluate: {exc})")) and sorted extras.
+  - pyproject.toml: PEP 621 [project] dependencies and every [project.optional-dependencies]
+    group (non-string entries and non-array values produce warnings like "{path}:
+    project.dependencies[{i}] is not a string"); sources are "{path}:project.dependencies"
+    and "{path}:optional-dependencies.{group}". When PEP 621 yielded nothing, fall back to
+    [tool.poetry.dependencies]: drop the "python" entry; string constraints join as
+    "{name}{constraint}" when the constraint starts with >, <, =, ~ or ! else
+    "{name} {constraint}"; dict constraints append "; {markers}" when a markers key exists;
+    bare names pass through; source "{path}:tool.poetry.dependencies". TOML parse failures
+    warn "could not parse {path}: {exc}".
+  - requirements.txt: unreadable files warn "could not read {path}: {exc}".
+- Chain search (find_dependency_chains): DFS from every sorted active direct dependency name
+  toward the target, following only marker-active edges, tracking the active path; reaching
+  the target records the chain (the path without the target itself); revisiting an active
+  node records the cycle chain + [node]; names absent from the installed graph are collected
+  as missing parents (including direct names that are not installed). Chains dedupe and sort
+  by (length, chain); cycles dedupe; missing parents sort.
+- Analysis (analyze): status is "not-installed" when the canonicalized package is absent
+  from the graph, "direct" when it is among active direct names, "transitive" when chains
+  exist, else "unknown"; chains/missing_parents/cycles are computed for direct/transitive and
+  for installed-unknown, empty otherwise. Warnings accumulate distribution metadata errors
+  ("{name}: {error}"), inactive direct markers ("inactive direct-dependency markers: {sorted,
+  comma-joined}") and ambiguous canonical-name matches; the final warning list is
+  sorted(set(...)). Evidence strings: "installed metadata: {python executable}" and
+  "project metadata: {project directory}". When no active direct dependencies exist the
+  warning "no active direct dependencies could be established from project metadata in the
+  current directory" is added.
+- Output:
+  - Human (render_human): "Package: {normalized name}"; "Installed version: {version or
+    unknown}" or "Installed: no"; "Status: {direct dependency | transitive dependency |
+    unknown relationship | not installed}"; matching direct declarations under "Declared
+    direct dependency:" as "  - {requirement} (source: {source}[; marker: {marker_text}])";
+    "Dependency chain(s):" with "  " + chains joined by " -> "; with --tree also
+    "Dependency tree:" and a box-drawing rendering (branch marker chr(0x251C) followed by two
+    chr(0x2500) and a space, last-child marker chr(0x2514) likewise, continuation prefix
+    space + chr(0x2502) + two spaces, four spaces for last-child descent) of the nested
+    chain trie; "Missing parent packages: ..."; "Cycles detected:" with " -> " joins;
+    "Ambiguous normalized matches: ..."; "Uncertainty:" listing warnings as "  - {w}";
+    "Evidence: installed environment {python}; project directory {dir}"; "Environment:
+    Python {version} ({python})".
+  - JSON (AnalysisResult.to_dict, printed with json.dumps(..., indent=2, sort_keys=True)):
+    {"schema_version": 1, "query", "package": {normalized_name, installed, version},
+    "status", "python": {executable, version}, "environment_markers", "direct_declarations"
+    ([{name, requirement, source, marker_applies, marker_text, extras, metadata_error}]),
+    "chains", "missing_parents", "cycles", "warnings", "ambiguous_matches", "evidence"}.
+- Exit codes: 0 on success (including unknown-with-warnings); 1 when the package is not
+  installed; 2 on RuntimeError or any unexpected exception during analysis ("whydep:
+  analysis failed: {exc}" / "whydep: unexpected analysis failure: {exc}" on stderr); 3 for
+  missing package argument. __main__ guard: raise SystemExit(main()).
+
+PUBLIC INTERFACE
+- Constants: EXIT_OK, EXIT_NOT_INSTALLED, EXIT_ANALYSIS_ERROR, EXIT_USAGE_ERROR.
+- @dataclass(frozen=True) DependencyEdge(required_name: str, requirement: str,
+  marker_applies: bool, marker_text: str | None, extras_requested: tuple[str, ...] = (),
+  evidence: str = "installed metadata"); @dataclass DistributionInfo(name: str, version: str
+  | None, edges: list[DependencyEdge] = [], metadata_errors: list[str] = []);
+  @dataclass(frozen=True) DirectDeclaration(name: str, requirement: str, source: str,
+  marker_applies: bool, marker_text: str | None, extras: tuple[str, ...] = (),
+  metadata_error: str | None = None); @dataclass AnalysisResult(requested_name: str,
+  normalized_name: str, installed: bool, version: str | None, status: str,
+  direct_declarations: list[DirectDeclaration], chains: list[list[str]], missing_parents:
+  list[str], cycles: list[list[str]], warnings: list[str], ambiguous_matches: list[str],
+  evidence: list[str], python_executable: str, python_version: str, environment_markers:
+  dict[str, str]) with to_dict(self) -> dict[str, object] (shape above).
+- Functions (exact signatures): normalize_name(name: str) -> str; is_marker_active(
+  marker_text: str | None) -> tuple[bool, str | None]; get_environment_markers(
+  python_executable: str) -> dict[str, str]; read_installed_distributions(python_executable:
+  str) -> dict[str, DistributionInfo]; read_installed_distributions_current() ->
+  dict[str, DistributionInfo]; parse_requirement_text(text: str, source: str) ->
+  tuple[list[DirectDeclaration], list[str]]; read_requirements_txt(directory: Path) ->
+  tuple[list[DirectDeclaration], list[str]]; read_pyproject_toml(directory: Path) ->
+  tuple[list[DirectDeclaration], list[str]]; read_direct_dependencies(directory: Path) ->
+  tuple[list[DirectDeclaration], list[str]]; find_dependency_chains(target: str,
+  direct_names: set[str], graph: dict[str, DistributionInfo]) -> tuple[list[list[str]],
+  list[str], list[list[str]]]; analyze(requested_name: str, python_executable: str,
+  python_version: str, environment_markers: dict[str, str], project_directory: Path) ->
+  AnalysisResult; render_human(result: AnalysisResult, show_tree: bool) -> str;
+  render_tree(target: str, chains: Sequence[Sequence[str]], lines: list[str]) -> None
+  (builds a nested dict from the chains and appends box-drawing lines; the target argument is
+  unused); build_parser() -> argparse.ArgumentParser; resolve_python_executable(value: str)
+  -> str; shutil_which(value: str) -> str | None; main(argv: Sequence[str] | None = None) ->
+  int.
+
+ARCHITECTURE & ALGORITHMS
+- Two-tier data acquisition: in-process importlib.metadata + packaging for the running
+  interpreter; a self-contained JSON probe script piped through "python -c" for other
+  interpreters, reusing the same packaging library on the far side.
+- Names are canonicalized (PEP 503) at every boundary so graph keys, direct declarations and
+  the query compare consistently.
+- Chain search is a path-tracking DFS over marker-active edges with cycle capture; chains
+  exclude the target itself; results are deduplicated and deterministically ordered.
+- Status precedence: not-installed > direct > transitive > unknown; "unknown" never claims a
+  package is orphaned when project metadata is absent.
+
+EDGE CASES & ERROR HANDLING
+- Missing package argument prints help to stderr (exit 3); analysis failures print a
+  "whydep: ..." stderr line and exit 2; every warning is collected, deduplicated and sorted
+  into the report rather than aborting.
+- Malformed Requires-Dist entries and unparsable requirement lines degrade to warnings and
+  are skipped; unsupported requirement forms (VCS/URL/flag entries) are skipped with
+  warnings.
+- Unreadable or invalid pyproject/requirements files yield warnings, not errors; a missing
+  project directory simply produces no declarations.
+- Duplicate declarations collapse on (name, requirement, source).
+- Environment probing tolerates a target interpreter without packaging by using a
+  platform-based fallback marker dict.
+
+NON-FUNCTIONAL
+- Read-only: inspects metadata and files, spawns at most one probe subprocess, writes
+  nothing.
+- Deterministic: sorted chains/cycles/warnings; stable JSON schema (schema_version 1) with
+  sort_keys.
+- Human output uses " -> " separators; the tree uses the Unicode box-drawing characters
+  chr(0x251C), chr(0x2514), chr(0x2500) and chr(0x2502) as described."""
 
 from __future__ import annotations
 import argparse

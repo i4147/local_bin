@@ -1,20 +1,127 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Insert `` after the leading import section of Python files.
+r"""PROMPT: insert_fmt_off.py, a parallel LibCST rewriter that
+inserts a "# fmt: off" comment after the leading import section of Python files.
 
-The import section is the run of import statements at the top of a
-file, after an optional module docstring.
-`try/except` blocks that contain only imports (import fallbacks) are
-part of the section.
+PURPOSE & SCOPE
+- Implement insert_fmt_off.py, a single-file CLI that walks Python files, finds the
+  leading import section (an optional module docstring, then the run of import
+  statements and imports-only try/except fallback blocks), and inserts the comment
+  "# fmt: off" as the first leading line of the first non-import statement - so
+  formatters leave the import block alone. Dry run by default; -w/--write rewrites
+  files in place; every rewrite is re-parsed and compiled first.
+- Shebang: "#!/data/data/com.termux/files/usr/bin/env python" (Termux).
+- Dependencies: libcst and rich are hard requirements, imported at module level with
+  guarded imports that exit via sys.exit("error: libcst is required: pip install
+  libcst==1.9.0") and sys.exit("error: rich is required: pip install rich").
+- The argparse parser is built with description=__doc__, so the module docstring
+  (this specification) is also the parser description shown in --help.
+- Entry: "if __name__ == '__main__': sys.exit(main())".
 
-The default run is a dry run: files are reported but never modified.
-Use -w/--write to update files in place.
-The rewritten source is re-parsed and compiled to verify it before
-anything is written.
+FUNCTIONAL REQUIREMENTS
+- CLI: paths (nargs="*", default ["."], help "files or directories to process
+  (default: current directory, recursively)"); -w/--write ("update files in place
+  (default: dry run, report only)"); --dry-run ("report changes without writing (the
+  default)"); --check ("don't write; exit with status 1 if any file would change");
+  --diff ("print a colored unified diff of each change"); -j/--jobs (type=int,
+  default os.cpu_count() or 1, help "number of parallel worker processes (default:
+  CPU count)"). parser.error (exit 2) when both --write and --dry-run are given
+  ("--write and --dry-run are mutually exclusive").
+- On startup, compare importlib.metadata.version("libcst") with REQUIRED_LIBCST and
+  print "warning: libcst {v} installed, expected 1.9.0" to stderr on mismatch (the
+  run continues).
+- File collection: directories are walked recursively for *.py (sorted, files only,
+  skipping any path with a dot-prefixed component or a component in SKIP_DIR_NAMES
+  {"__pycache__", "node_modules"}); explicit files must end in ".py" (else "error:
+  not a .py file or directory: {p}" on stderr); the list is deduplicated preserving
+  order. Empty list -> print "no .py files found" and return 0.
+- Insertion rule (add_fmt_off): after an optional module docstring, consume the run
+  of import statements and try-import blocks; "no-imports" when the run is empty;
+  "no-code" when the file ends with the section (docstring/imports only); "already"
+  when any comment in the first following statement's leading_lines contains
+  "fmt: off"; otherwise prepend an EmptyLine comment node (value "# fmt: off") to
+  that statement's leading_lines and regenerate the module source ("modified").
+- Per-file processing (process_file on (path, write, with_diff) tuples): detect the
+  encoding with tokenize.detect_encoding on the raw bytes, read the text with that
+  encoding and newline="" (read failures -> status "error", "cannot read: {exc}");
+  transform errors -> "error", "{type}: {exc}"; non-modified statuses pass through;
+  the rewritten source must pass cst.parse_module and compile(code, path, "exec")
+  (failure -> "error", "verification failed, not writing: {exc}"); with --diff a
+  unified diff (difflib, keepends, fromfile=path, tofile="{path} (fmt: off)") is
+  attached; with --write the file is rewritten with the same encoding and
+  newline="" (write failure -> "error", "cannot write: {exc}").
+- Execution: concurrent.futures.ProcessPoolExecutor(max_workers=args.jobs) over all
+  jobs, consumed via as_completed under a rich Progress (SpinnerColumn, TextColumn
+  "[progress.description]{task.description}", BarColumn, MofNCompleteColumn,
+  TimeElapsedColumn) on a stderr console, task description "Processing files";
+  worker-level exceptions become Result("<worker>", "error", str(exc)).
+- Report: results sorted by path; for each "modified" file print "updated: {path}"
+  (with --write) or "would update: {path}", followed by its diff when --diff was
+  given (ANSI-colorized via colorize() when stdout is a tty: bold for +++/---
+  headers, cyan for @@, green for +, red for -; printed with a guaranteed trailing
+  newline); "error" results print "error: {path}: {detail}" to stderr. Final summary
+  line: "{modified} {updated|would update}, {already} already correct, {no-imports}
+  with no import section, {no-code} imports only, {error} errors".
+- Exit codes: 0 clean (including empty file list); 1 with --check when any file
+  would change; 2 when any per-file error occurred; 2 for argparse errors.
 
-Requires libcst==1.9.0 and rich.
+PUBLIC INTERFACE
+- Constants: REQUIRED_LIBCST = "1.9.0"; FMT_OFF_COMMENT = "# fmt: off";
+  SKIP_DIR_NAMES = {"__pycache__", "node_modules"}.
+- @dataclass Result: path: str; status: str (one of "modified", "already",
+  "no-imports", "no-code", "error"); detail: str = ""; diff: str = "".
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob()/Path.rglob() with
+  identical semantics (*, ?, [...], whole-component **, dotfiles matched, no descent
+  into symlinked directories); NotImplementedError for patterns starting with "/",
+  ValueError for an empty non-recursive pattern or a misplaced "**".
+- def _is_import_stmt(stmt: cst.BaseStatement) -> bool: a SimpleStatementLine whose
+  body statements are all cst.Import / cst.ImportFrom.
+- def _block_imports_only(block: cst.IndentedBlock) -> bool: every statement in the
+  suite is an import statement.
+- def _is_try_import(stmt: cst.BaseStatement) -> bool: a cst.Try whose body and all
+  handlers contain only imports, and whose orelse/finalbody (when IndentedBlock)
+  are imports-only too.
+- def _is_docstring(stmt: cst.BaseStatement) -> bool: a SimpleStatementLine with
+  exactly one cst.Expr wrapping a cst.SimpleString.
+- def add_fmt_off(code: str) -> tuple[str, str]: returns (new_code, status);
+  new_code equals code unless status is "modified".
+- def verify_source(code: str, path: str) -> None: cst.parse_module(code) then
+  compile(code, path, "exec"); raises on failure.
+- def process_file(job: tuple[str, bool, bool]) -> Result: full per-file pipeline.
+- def iter_py_files(root: Path): sorted recursive *.py generator with the skip
+  rules above.
+- def colorize(diff_text: str) -> str: ANSI colorizer (bold \033[1m, red \033[31m,
+  green \033[32m, cyan \033[36m, reset \033[0m).
+- def main(argv: list[str] | None = None) -> int.
 
-"""
+ARCHITECTURE & ALGORITHMS
+- Pure LibCST transformation: the module is parsed once, the single target statement
+  is rebuilt with a prepended EmptyLine comment, and module.code regenerates the
+  source so all other formatting is preserved byte-for-byte.
+- The import-section scan is purely syntactic over the module body sequence; comments
+  and blank lines attached as leading_lines of the first non-import statement are
+  preserved (the new comment is prepended before them).
+- "already" detection scans the target statement's leading_lines comments for the
+  substring "fmt: off", making the tool idempotent.
+
+EDGE CASES & ERROR HANDLING
+- Files that are only a docstring and/or imports ("no-code") and files without an
+  import section ("no-imports") are never modified.
+- Undecodable/unreadable files, parse failures and verification failures become
+  per-file errors; nothing is written when verification fails.
+- Encoding and newline style are preserved on rewrite (newline="" on both read and
+  write).
+- A mismatched libcst version only warns; missing libcst/rich abort at import time
+  with a pip install hint.
+- Worker crashes are captured as errors attributed to "<worker>".
+
+NON-FUNCTIONAL
+- Parallelism: process pool sized by --jobs (default: CPU count) with per-file
+  isolation; progress rendered on stderr so stdout stays pipeable.
+- Safety: dry run by default; --check maps "would change" to exit code 1; rewritten
+  sources are always re-parsed and compiled before being written.
+- Determinism: sorted file discovery and sorted result reporting; identical inputs
+  produce identical diffs."""
 
 from __future__ import annotations
 import argparse

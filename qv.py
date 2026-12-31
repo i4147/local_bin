@@ -1,29 +1,270 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-fileview — page through files with head-by-default display.
+r"""PROMPT: qv.py (fileview), a head-by-default file pager/viewer CLI.
 
-Highlights ---------- * Head-only by default; -f/--full for
-complete content. * -b/--backend {rich,pydoc} — rich (default)
-with fallback to pydoc. * Rich filtering
-(ext/include/exclude/hidden/max-depth/size/mtime/gitignore). * Content
-policy per file (--full-for, --head-for, --skip-for). *
-Lightweight grep (--grep, -C, -v, -F,
---highlight). * Slice by --range A:B, --head N, --tail
-N, --max-lines N. * Structured output (--list-only,
---count, --json, --format). * Non-interactive workflow
-(--no-pager, --output, --null). * Integration:
---config, env vars (FILEVIEW_*), --editor, --pager,
---git {modified,staged,diff,untracked}, --diff A B. *
-Quality-of-life: --hash, --unique, --copy-path,
---interactive.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI, __version__ "2.0.0", argparse prog "fileview", description
+  "Page through files. By default only the head of each file is shown; use -f/--full for
+  complete content.", formatter_class=argparse.ArgumentDefaultsHelpFormatter.
+- It collects files (recursive walk, git modes, stdin lists, many filters), applies a
+  per-file content policy (head/tail/range/grep/comment stripping), and renders through a
+  rich backend (default) or a plain/pydoc backend, with structured output modes and an
+  interactive pager loop.
+- Optional dependencies guarded by try/except with *_AVAILABLE flags: tomllib (stdlib) or
+  tomli for config; rich (Console, Panel, Syntax, Text); pyperclip (clipboard); chardet
+  (encoding detection). loguru logs to stderr (level from env LOGURU_LEVEL default "INFO",
+  format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>
+  {message}</level>").
+- Defaults: DEFAULT_HEAD_LINES = 10; DEFAULT_MAX_BYTES = 1_000_000; DEFAULT_ENCODING =
+  "utf-8"; DEFAULT_BACKEND = "rich"; DEFAULT_TAB_WIDTH = 4; DEFAULT_BINARY_BYTES = 512.
+  CONFIG_PATHS = (~/.config/fileview/config.toml, ~/.fileviewrc.toml,
+  ./.fileviewrc.toml). COMMENT_PREFIXES = ("#", "//", ";", "--").
 
-Out of scope for this refactor: --watch, --tree,
---generate-completion, --generate-man.
-These are best shipped as separate files/scripts rather than bloating
-the main CLI.
+FUNCTIONAL REQUIREMENTS -- CONFIG & ENV PRECEDENCE
+- main() first calls load_config(Path(argv[-1]) if argv and "--config" in argv else None):
+  the explicit path or the first existing CONFIG_PATHS is parsed as TOML; unreadable
+  files print "warning: could not read config {path}: {exc}" to stderr and the search
+  continues; no tomllib -> {}. Config keys matching parser dests override action
+  defaults (append actions get list(value) or [value]).
+- Then FILEVIEW_<DEST_UPPER> environment variables override defaults: booleans parse
+  1/true/yes/on; append actions get [raw]; int-typed actions int(raw) (invalid skipped);
+  others the raw string. CLI flags then win as usual.
 
-"""
+FUNCTIONAL REQUIREMENTS -- CLI SURFACE (all flags, exact)
+- paths (nargs="*", default ["."]); -V/--version (action="version", "%(prog)s
+  {__version__}").
+- Display/mode: -f/--full; -n/--head (int, default 10); -t/--tail (int); -R/--range A:B
+  (type=parse_range); -m/--max-lines (int); -b/--backend {rich,pydoc} (default rich);
+  -N/--no-pager; -s/--stream (implies --no-pager); -o/--output FILE (disables pager);
+  -p/--pager CMD (forces plain backend).
+- Formatting: -l/--line-numbers; -u/--number-style {left,right,hex} (default left);
+  -T/--tab-width (int, default 4; 0 disables); -U/--truncate-lines N; -w/--wrap
+  (BooleanOptionalAction, default True); -c/--color {auto,always,never} (default auto);
+  --theme; -S/--syntax; -P/--panel; -O/--no-header; -M/--compact (implies --no-header);
+  -a/--page-break; -e/--separator; -H/--show-size; -W/--show-mtime; -L/--null.
+- Selection: -r/--recursive; -A/--max-depth N (default -1 = unlimited); -i/--include GLOB
+  (append); -E/--exclude GLOB (append); -x/--ext EXT (append, comma lists ok);
+  -X/--exclude-ext EXT (append); --name REGEX; -I/--hidden; -y/--follow-symlinks;
+  -z/--min-size N[KMG] (default 0); -Z/--max-size N[KMG] (default 1000000);
+  --newer-than TIME; -d/--older-than TIME; -g/--gitignore (BooleanOptionalAction, default
+  False); -D/--dedupe (BooleanOptionalAction, default True); --stdin; --files-from FILE
+  (append, "-" for stdin); -G/--git {modified,staged,diff,untracked}; --sort
+  {name,size,mtime,none} (default name); --reverse.
+- Content filtering: --grep PATTERN; -C/--context (int, default 0); -v/--invert-match;
+  -F/--fixed-strings; --highlight; --strip-trailing-ws; --no-comments.
+- Per-file policy: --full-for GLOB (append); --head-for GLOB=N (append, type=parse_glob_eq);
+  -k/--skip-for GLOB (append).
+- Reading: --encoding (default utf-8); --encoding-detect; -B/--binary {skip,hex,base64}
+  (default skip); -Y/--binary-bytes (int, default 512); --timeout (float, per-file read
+  timeout, Unix only).
+- Structured output: --list-only; --count; -j/--json; --format TPL (fields path, size,
+  lines, shown, truncated, error, sha256).
+- Modes: --diff A B (nargs=2, bypasses the normal view); --editor; --interactive;
+  --copy-path; --hash (SHA-256 per file); -q/--unique; --config FILE; --debug.
+
+FUNCTIONAL REQUIREMENTS -- VALUE PARSERS
+- parse_size: regex ^(\d+)([KMG]?)$ on the uppercased stripped spec; K=1024, M=1024**2,
+  G=1024**3; else argparse.ArgumentTypeError "invalid size: {spec!r}".
+- parse_time: ^(\d+)([smhdw])$ -> time.time() - n*unit (s=1, m=60, h=3600, d=86400,
+  w=604800); else strptime one of %Y-%m-%d, %Y-%m-%dT%H:%M:%S, "%Y-%m-%d %H:%M:%S" ->
+  .timestamp(); else "invalid time: {spec!r}".
+- parse_range: "A:B" with optional integer sides ("A:", ":B", ":"); missing colon ->
+  "--range expects A:B, got {spec!r}"; bad ints -> "invalid --range: {spec!r}".
+- parse_glob_eq: GLOB=N split at the last "="; missing -> "--head-for expects GLOB=N, got
+  {spec!r}"; bad N -> "--head-for: invalid N in {spec!r}".
+- normalize_exts: comma-split, strip, prefix "." when missing, lowercase.
+- io_timeout(seconds): context manager; no-op when seconds is None or <= 0 or SIGALRM is
+  unavailable; otherwise installs a SIGALRM handler raising TimeoutError("read timed
+  out") and arms signal.alarm(int(seconds)), disarming and restoring in finally.
+
+FUNCTIONAL REQUIREMENTS -- FILE COLLECTION
+- Traversal (_iter_files): non-recursive lists root files; recursive walk honors
+  --max-depth (depth > max_depth pruned; -1 unlimited), skips symlinked directories
+  unless --follow-symlinks (symlinked files are always yielded; when following, a
+  (st_dev, st_ino) visited set prevents loops). OSError anywhere is skipped silently.
+- collect_files applies, in order: hidden filter (any relative part starting with "."
+  unless -I); size window (st_size between --min-size and --max-size); mtime window
+  (--newer-than/--older-than, exclusive bounds); include/exclude extensions (lowercased);
+  include/exclude globs (fnmatch on the posix relative path); --name regex
+  (re.search on the relative path); --gitignore (custom matcher, see below); dedupe by
+  resolved realpath (when --dedupe, default on); then sort_files.
+- gitignore semantics (load_gitignore reads root/.gitignore, skipping blanks and lines
+  whose first non-space char is "#"): gitignore_match walks patterns in order, "!"
+  negates; a leading "/" anchors to the root (path match or directory-prefix match);
+  a trailing "/" matches any parent directory component by fnmatch; a pattern containing
+  "/" matches the relative path with fnmatch (optionally under any "*/" prefix); a plain
+  pattern fnmatches any single path component. The last matching pattern wins.
+- collect_explicit (--stdin / --files-from): newline-separated paths (stripped, blanks
+  dropped), relative paths joined to the root, non-files warned "warning: not a file:
+  {p}" on stderr; only --dedupe filtering applies; sorted per --sort.
+- git_files(mode, root) shells out: modified -> git diff --name-only; staged -> git diff
+  --cached --name-only; diff -> git diff --name-only HEAD; untracked -> git ls-files
+  --others --exclude-standard. Failure raises SystemExit("git {mode} failed: {exc}").
+  Results are deduped by realpath and sorted per --sort.
+- sort_files: "none" keeps order; "size"/"mtime" sort by stat attribute (OSError -> 0.0);
+  default "name" sorts by str(path).lower(); --reverse reverses.
+
+FUNCTIONAL REQUIREMENTS -- LOADING & CONTENT POLICY
+- load_file: relative path against root (fallback to the full path); stat failure ->
+  LoadedFile(error=str(exc)); read with io_timeout(args.timeout) (TimeoutError ->
+  error "read timed out after {t}s"; OSError -> error). SHA-256 of the raw bytes when
+  --hash. Binary when a NUL byte appears in the first 8192 bytes: --binary skip ->
+  LoadedFile(binary=True) with no lines; hex -> a hex dump of raw[:binary_bytes]; base64
+  -> its base64. Text: decode with --encoding; on failure, when --encoding-detect and
+  chardet is available, decode with the detected encoding using errors="replace" (note
+  "decoded as {guess}"); otherwise decode errors="replace" (error recorded as "decoded
+  with errors='replace'"); lines via str.splitlines().
+- The hex dump renders 16 bytes per line: "{off:08x}  {hexes:<47}  {ascii}" where ascii
+  shows printable bytes (32 <= b < 127) and "." otherwise.
+- resolve_policy(rel, args, grep): matches -k/--skip-for -> None (skip the file);
+  head = args.head unless --full (None); the first matching --head-for GLOB=N wins;
+  --full-for forces None. Builds ContentPolicy(head, tail, range start/end, grep,
+  invert, context, strip_trailing_ws, strip_comments, max_lines).
+- apply_content_policy(all_lines, policy): 1-based enumerated lines; drop comment lines
+  (lstripped line starts with "#", "//", ";" or "--") when strip_comments; rstrip lines
+  when strip_trailing; keep the inclusive 1-based range [range_start, range_end] when
+  either bound is set; grep filter (match XOR invert, keeping +/- context lines);
+  matched = survivors; then head truncation (or tail, only when no range was given) and
+  the max_lines cap. Returns (items, matched, total).
+- Line formatting (_format_line): expandtabs(tab_width) when nonzero; truncate to
+  truncate_lines chars replacing the last kept char with chr(8230) (horizontal
+  ellipsis); --highlight wraps grep matches in "\033[1;31m" + match + "\033[0m" (only
+  when --color is not "never"); line numbers when -l: left f"{idx:>5}  {text}", hex
+  f"{idx:>5x}  {text}", right f"{text}  {idx}".
+
+FUNCTIONAL REQUIREMENTS -- RENDERING
+- Plain headers (_header_lines): "--compact" returns none; otherwise "=" * 40, a title
+  line "FILE: {relative}" extended with "  ({size} bytes)" (-H) and "  [{mtime isoformat,
+  seconds precision}]" (-W), an "ERROR: {error}" line, "[binary file -- dump shown]"
+  (source uses an em dash, chr(0x2014)), a parenthesized notes line combining "X of Y
+  lines match", "showing A of B", "(C total in file)" and "use -f/--full to see all"
+  as applicable, then "=" * 40 again.
+- render_plain: per view (policy None skipped): binaries render header + dump; text
+  views render header, formatted lines, and a trailing "..." line when the head
+  truncated the matches; when a load error occurred and no items exist only the header
+  is emitted. Sections are joined with "\0" (-L/--null), "\n\f\n" (-a/--page-break) or
+  "\n". Returns (text, total_items_shown).
+- render_rich: Console(force_terminal=True only when --color always, no_color=True only
+  when --color never); wraps output in console.pager(styles=True) unless --no-pager;
+  per view: console.rule with the bold title (same size/mtime suffixes); red ERROR
+  line; yellow binary note then the dump with markup/highlight off; dim notes line
+  "(...; use -f/--full)"; body = formatted lines joined by newlines with a trailing
+  "[dim]...[/dim]" when truncated; --syntax renders via Syntax(body, Syntax.guess_lexer(
+  path, body), line_numbers=False, word_wrap=args.wrap, theme=args.theme) (any failure
+  falls back to Text/body); --panel wraps the content in a Panel titled with the
+  relative path (border_style "dim"); plain strings print with markup=False,
+  highlight=False. Returns total shown.
+- Custom -p/--pager CMD: subprocess.run(cmd, input=text, text=True, shell=True);
+  FileNotFoundError falls back with "warning: pager {cmd!r} not found; using pydoc";
+  otherwise pydoc.pager(text). A custom pager forces the pydoc (plain) backend.
+- Structured output: --json -> json.dumps of a list of records (path, size, lines,
+  matched, shown, truncated, binary, error, sha256; indent=2, ensure_ascii=False);
+  --list-only -> relative paths joined by "\0" (-L) or "\n"; --count -> "{path}\t{n}"
+  per file (0 for binaries); --format -> str.format of each record (KeyError/IndexError
+  raise SystemExit("--format error: {exc}")).
+
+FUNCTIONAL REQUIREMENTS -- MAIN FLOW & EXIT CODES
+- Normalizations after parsing: -s/--stream sets no_pager; -M/--compact sets no_header;
+  -p/--pager sets backend "pydoc"; -o/--output sets no_pager.
+- --diff A B prints a unified diff (difflib, fromfile/tofile = the two paths) and exits
+  0; unreadable files raise SystemExit("cannot read for diff: {exc}").
+- Roots are resolved; a missing root prints "error: path not found: {r}" and returns 2.
+  The display root is the first directory root, else the first path's parent. --head < 0
+  (without --full) prints "error: --head must be >= 0" and returns 2. --debug prints
+  "root={root}" and "args={vars(args)}" to stderr.
+- Collection: -G/--git mode; else --stdin/--files-from; else a recursive walk per root
+  (args.recursive is forced True; single file roots pass through directly) with
+  cross-root realpath dedupe, then sort. Empty result prints "No files found." to
+  stderr and returns 0.
+- --list-only short-circuits: prints the joined relative (or absolute) paths plus a
+  trailing separator and returns 0.
+- --grep compiles to a regex (re.escape when -F/--fixed-strings); a bad pattern prints
+  "error: invalid --grep pattern: {exc}" and returns 2.
+- --editor opens every selected file in $EDITOR/$VISUAL (default "vi") before loading.
+- Views are loaded and policy-resolved (skipped files dropped); -q/--unique drops
+  content-duplicates by SHA-256 (computed lazily). No views -> "No files to display
+  after filtering." on stderr, return 0.
+- Structured modes print (or write to --output, with "wrote {file}" on stderr) and
+  return 0. --interactive runs the per-file loop (prompt "[{i}/{n}] (n)ext (p)rev (f)ull
+  (e)dit (s)kip (c)opy (q)uit > "; empty/n/next advance, p/prev go back, f re-renders
+  full, e opens the editor, s skips forward, c copies the relative path and advances,
+  q or EOF/Ctrl-C quits; rich rendering temporarily disables the pager), then an
+  optional --copy-path, return 0.
+- Otherwise --copy-path copies the joined relative paths first (pyperclip; warning
+  "warning: --copy-path requires pyperclip" when unavailable), backend selection warns
+  and degrades ("warning: rich is not installed; falling back to pydoc";
+  "warning: --syntax requires the rich backend; ignoring"), rich renders directly;
+  plain rendering joins sections, then -e/--separator re-joins the sections (splitting
+  on the page-break or newline separator), --output writes the text (with a "wrote
+  {file}" stderr note), --no-pager writes to stdout (adding a trailing newline when
+  missing), else run_pager. Return 0.
+
+PUBLIC INTERFACE (exact signatures)
+- @dataclass class ContentPolicy: head: int | None = None; tail: int | None = None;
+  range_start: int | None = None; range_end: int | None = None; grep: re.Pattern[str] |
+  None = None; invert: bool = False; context: int = 0; strip_trailing: bool = False;
+  strip_comments: bool = False; max_lines: int | None = None
+- @dataclass class LoadedFile: path: Path; relative: Path; all_lines: list[str]; size:
+  int; error: str | None = None; binary: bool = False; binary_dump: str | None = None;
+  sha256: str | None = None; policy: ContentPolicy | None = None (None means skip)
+- Functions: load_config(explicit: Path | None = None) -> dict[str, Any]; parse_size(
+  spec: str) -> int; parse_time(spec: str) -> float; parse_range(spec: str) ->
+  tuple[int | None, int | None]; parse_glob_eq(spec: str) -> tuple[str, int];
+  normalize_exts(specs: Sequence[str]) -> list[str]; io_timeout(seconds: float | None)
+  (contextmanager); git_files(mode: str, root: Path) -> list[Path]; load_gitignore(root:
+  Path) -> list[str]; gitignore_match(rel_path: str, patterns: list[str]) -> bool;
+  collect_files(root: Path, args: argparse.Namespace, gitignore_pats: list[str]) ->
+  list[Path]; collect_explicit(root: Path, args: argparse.Namespace) -> list[Path];
+  sort_files(files: list[Path], key: str, reverse: bool) -> list[Path]; load_file(path:
+  Path, root: Path, args: argparse.Namespace) -> LoadedFile; resolve_policy(rel: Path,
+  args: argparse.Namespace, grep: re.Pattern[str] | None) -> ContentPolicy | None;
+  apply_content_policy(all_lines: list[str], policy: ContentPolicy) -> tuple[list[
+  tuple[int, str]], int, int]; render_plain(views: Sequence[LoadedFile], args:
+  argparse.Namespace) -> tuple[str, int]; render_rich(views: Sequence[LoadedFile], args:
+  argparse.Namespace) -> int; output_structured(views: Sequence[LoadedFile], args:
+  argparse.Namespace) -> str; run_pager(text: str, cmd: str | None) -> None;
+  open_in_editor(path: Path) -> None; copy_paths(paths: Sequence[str]) -> bool;
+  show_diff(path_a: Path, path_b: Path) -> None; filter_unique(views: list[LoadedFile])
+  -> list[LoadedFile]; interactive_loop(views: list[LoadedFile], args:
+  argparse.Namespace) -> None; dataclass_replace(obj: ContentPolicy, **kw: Any) ->
+  ContentPolicy; build_parser() -> argparse.ArgumentParser; main(argv: Sequence[str] |
+  None = None) -> int
+- Private helpers to keep: _apply_defaults, _apply_env_defaults, _iter_files,
+  _matches_any, _decode, _hex_dump, _b64_dump, _is_comment_line, _grep_filter,
+  _format_line, _header_lines, _record.
+- Entry point: if __name__ == "__main__": raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Pipeline: config/env -> parse -> collect -> load (LoadedFile) -> policy (ContentPolicy
+  or skip) -> render (rich / plain / structured / interactive). Keep these stages as
+  separate functions so the plain and rich renderers share policy application.
+- LoadedFile holds raw material; renderers re-apply the policy each time (interactive
+  "f" swaps head for None via dataclass_replace, a custom {**obj.__dict__, **kw}
+  replacement since ContentPolicy is not frozen).
+- The plain and rich backends must remain feature-parallel (headers, notes, truncation
+  markers); structured outputs never page.
+- Git integration is subprocess-based and read-only.
+
+EDGE CASES & ERROR HANDLING
+- Missing paths, negative --head and invalid --grep exit 2 with "error: ..." on stderr;
+  git and diff failures and --format errors raise SystemExit with a message (exit 1).
+- Unreadable/stat-failing files become LoadedFile(error=...) entries rendered as ERROR
+  lines, never crashes; undecodable text degrades to errors="replace" (with optional
+  chardet first); binaries are skipped or dumped per --binary.
+- Hidden files are excluded by default; symlinked directories are not followed unless
+  asked; recursion depth is bounded by --max-depth; read timeouts apply only where
+  SIGALRM exists (Unix).
+- Empty results are reported on stderr with exit 0 (distinct from usage errors).
+- The --config lookup quirk is intentional: when "--config" appears in argv, the LAST
+  argv element is taken as the config path.
+
+NON-FUNCTIONAL
+- Head-by-default bounding keeps output small; --max-size (default 1 MB) protects against
+  huge files during collection.
+- Deterministic ordering (sorted collections, stable filters); --null separators and
+  --json/--format enable scripting.
+- No files are ever modified (pure viewer); clipboard/editor/pager integrations are
+  optional and degrade with warnings."""
 
 from __future__ import annotations
 import argparse

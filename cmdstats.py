@@ -1,13 +1,112 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Count commands in Bash and/or Zsh history files and write a CSV.
+r"""PROMPT: cmdstats.py, a CLI that counts the first command token in
+Bash and/or Zsh history files and writes the totals to a CSV.
 
-By default, the CSV is rebuilt from the selected history files.
-Use -u/--update to add this run's counts to any counts already in the
-CSV.
+PURPOSE & SCOPE
+- Single-file Termux/Linux CLI (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env). Reads one or more history files, extracts the
+  leading command word of every history entry, aggregates counts, and writes a two-column
+  CSV (cmd, invocations).
+- Default behavior rebuilds the CSV from the selected history files; -u/--update instead
+  adds this run's counts onto the counts already stored in the existing CSV.
 
-"""
+SHARED GLOB HELPER
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/Path.rglob() that walks the tree with os.scandir
+  (entries classified from directory data, no extra stat() calls); pathlib pattern
+  semantics: *, ?, [...] and whole-component ** wildcards; dotfiles are matched; **
+  never descends into symlinked directories; recursive=True prepends a ** component
+  (rglob behavior); raises NotImplementedError if the pattern starts with "/", ValueError
+  for an empty non-recursive pattern or for ** embedded in a larger component; ".." parts
+  are traversed literally, never pattern-matched; yields nothing when root is not a
+  directory; de-duplicates (keeping first occurrence) when two ** components occur.
+
+PUBLIC INTERFACE
+- ZSH_EXTENDED_HISTORY_PREFIX = re.compile(r"^: \d+:\d+;") -- strips one leading Zsh
+  extended-history timestamp prefix of the form ": <int>:<int>;".
+- HISTORY_GLOBS = ("*bash_history", "*zsh_history") -- filename patterns used when a
+  positional path is a directory.
+- parse_args() -> argparse.Namespace: argparse(description="Count the first command token
+  in shell history files.") with:
+  - --history-file: action="append", type=Path, metavar="PATH", help "History file to
+    read. May be repeated. Defaults to ~/.bash_history and ~/.zsh_history."
+  - paths: nargs="*", metavar="PATH", help "History file or directory to read;
+    directories are searched recursively for history files. Overrides --history-file.
+    When no path is given, the defaults above apply."
+  - -o/--output: type=Path, default=Path("cmdstats.csv"), metavar="PATH", help "CSV
+    output path (default: ./cmdstats.csv)."
+  - -u/--update: store_true, help "Add this run's counts to counts already in the
+    output CSV."
+  - -t/--top: type=int, metavar="N", help "Write only the N most-used commands."
+  - -m/--min-count: type=int, default=1, metavar="N", help "Omit commands used fewer
+    than N times (default: 1)."
+  - -s/--sort: choices=("count", "name"), default="count", help "Sort by usage count or
+    command name (default: count)."
+  - -a/--ascending: store_true, help "Sort counts from lowest to highest; applies with
+    --sort count."
+  - -q/--quiet: store_true, help "Suppress the completion message."
+- history_paths(requested: Sequence[Path] | None, paths: Sequence[str] = ()) ->
+  list[Path]: when positional *paths* are given they win: each is mapped to Path; a
+  directory yields sorted files matching any HISTORY_GLOBS pattern via
+  _scandir_glob(p, pattern, recursive=True) filtered to is_file(); a plain file yields
+  itself; a missing path prints "Warning: path not found; skipping: {p}" to stderr and is
+  skipped; results are de-duplicated by resolved path keeping first-seen order. Otherwise
+  *requested* (the --history-file list) is returned as-is; with neither, return
+  [Path.home() / ".bash_history", Path.home() / ".zsh_history"].
+- command_from_history_line(line: str) -> str | None: strip, remove one Zsh
+  extended-history prefix via ZSH_EXTENDED_HISTORY_PREFIX.sub("", ..., count=1), strip
+  again; return None for empty lines or lines starting with "#"; split with
+  shlex.split(line, comments=False) and return None on ValueError (unmatched quotes);
+  return the first token, or None when no tokens remain.
+- count_commands(paths: Sequence[Path]) -> Counter[str]: for each path, warn to stderr
+  "Warning: history file not found; skipping: {path}" when it is not a file; otherwise
+  open with encoding="utf-8", errors="replace" and count command_from_history_line
+  results; on OSError print "Warning: could not read {path}: {error}" to stderr.
+- merge_existing_csv(output: Path, new_counts: Counter[str]) -> Counter[str]: start from
+  Counter(new_counts); when output exists, read it with csv.DictReader (newline="",
+  utf-8); if fieldnames lack "cmd" or "invocations", warn to stderr "Warning: {output}
+  does not have the expected 'cmd' and 'invocations' columns; replacing it." and return
+  the new counts; for each row with a truthy cmd and invocations, add int(invocations)
+  to that command (only when positive), skipping rows whose count is not a valid int
+  with "Warning: ignoring invalid count for {command!r} in {output}." on stderr; on
+  OSError print "Warning: could not read existing {output}: {error}; writing counts from
+  this run only." to stderr.
+- make_rows(counts: Counter[str], sort_by: str, ascending: bool, min_count: int, top:
+  int | None) -> list[tuple[str, int]]: keep entries with count >= min_count; when
+  sort_by == "name" sort by command name casefolded (ascending flag has no effect);
+  otherwise sort by (count, casefolded name) with reverse=not ascending (so the default
+  is highest count first and ties break on casefolded name, reversed together); finally
+  truncate to the first *top* rows when top is not None.
+- write_csv(output: Path, rows: Sequence[tuple[str, int]]) -> None: mkdir parents of the
+  output, write with csv.writer (mode "w", newline="", encoding="utf-8") a header row
+  ["cmd", "invocations"] followed by the rows; on OSError raise
+  SystemExit(f"Error: could not write {output}: {error}") from the original error.
+- main() -> None: parse args; raise SystemExit("Error: --top must be zero or greater.")
+  when --top is negative and SystemExit("Error: --min-count must be at least 1.") when
+  --min-count < 1; count commands over history_paths(args.history_file, args.paths);
+  when --update, merge the existing CSV counts in; build rows via make_rows; write_csv;
+  unless --quiet, print f"{action} {len(rows)} commands to {args.output}" with action
+  "Updated" under --update else "Wrote".
+
+ENTRY POINT
+- Standard guard: if __name__ == "__main__": raise SystemExit(main()); main returning
+  None yields exit code 0.
+
+EDGE CASES & ERROR HANDLING
+- Comment lines and blank history entries produce no count; malformed lines (unmatched
+  quotes) are silently skipped.
+- History files are read with errors="replace" so broken UTF-8 never crashes a run.
+- A negative --top or --min-count below 1 exits with the exact error message above.
+- --top 0 writes a header-only CSV; --sort name ignores --ascending (name order is
+  always A-Z by casefold).
+- Missing files and unreadable CSVs are warnings on stderr, never fatal; only CSV write
+  failures terminate via SystemExit.
+
+NON-FUNCTIONAL
+- Stdlib only (argparse, csv, re, shlex, collections.Counter, pathlib); no third-party
+  imports; deterministic output ordering per the sort rules; the CSV is rewritten in
+  place (no atomic write)."""
 
 from __future__ import annotations
 import argparse

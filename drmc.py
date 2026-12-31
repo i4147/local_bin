@@ -1,4 +1,248 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: drmc.py, a parallel LibCST-based CLI that strips
+comments, docstrings and blank lines from Python sources in place.
+
+PURPOSE & SCOPE
+- Implement drmc.py (__version__ = "3.0.0"), a single-file Python 3.11+ CLI that rewrites
+  Python files in place removing comments, function/class (and optionally module)
+  docstrings and blank lines, while guaranteeing the result still parses. Features:
+  multiprocessing pool, atomic writes, optional .bak backups, dry-run/check modes,
+  unified diffs, mtime preservation, exclusion filters, loguru logging, rich console
+  output and an atomic JSON run report.
+- Third-party dependencies: libcst (top-level "import libcst as cst"), rich (top-level
+  Console and Text). loguru is imported lazily inside each function that logs; tempfile
+  is imported lazily inside the two atomic-write helpers.
+- Shebang: "#!/data/data/com.termux/files/usr/bin/env python" (Termux).
+- The argparse parser is built with description=__doc__ and
+  formatter_class=argparse.RawDescriptionHelpFormatter, so the module docstring (this
+  specification) doubles as the parser description shown in --help.
+- Entry wiring: "if __name__ == '__main__': mp.freeze_support(); raise
+  SystemExit(entrypoint())".
+
+FUNCTIONAL REQUIREMENTS
+- CLI surface (argparse; args parsed with parse_intermixed_args):
+  - positional inputs: nargs="*", type=Path, metavar="PATH", help "Files/directories to
+    process (default: current directory recursively)".
+  - -V/--version: action="version", version "%(prog)s {__version__}".
+  - -c: store_true, help "Strip comments; keep directives and headers".
+  - -d: store_true, help "Strip function/class docstrings; keep module docstrings".
+  - -a/--all: store_true, help "Strip ALL comments and docstrings, including module
+    docs, headers and directives".
+  - --remove-blank-lines: store_true, help "Remove blank lines outside strings (usable
+    alone)".
+  - -j/--jobs/--workers: dest="workers", type=int, default=4, help "Worker count
+    (default: 4)".
+  - --chunksize: type=int, help "Pool batch size (default: adaptive, up to 64)".
+  - --exclude-dir: append, default=[], metavar="NAME", help "Additional directory
+    basename to prune (repeatable)".
+  - --exclude: append, default=[], metavar="GLOB", help "Exclude a basename or path
+    relative to each input directory (repeatable)".
+  - --exclude-ext: append, default=[], metavar="EXT", help "Exclude files with the given
+    extension (repeatable, dot optional)".
+  - --max-size: type=int, metavar="BYTES", help "Skip files larger than BYTES bytes".
+  - --report-json: type=Path, metavar="PATH", help "Write an atomic machine-readable run
+    report".
+  - --error-log: type=Path, default=Path("strip_python.errors.log"), help "Error log
+    with tracebacks (default: strip_python.errors.log; created only on error)".
+  - --diff: store_true, help "Show unified diffs; combine with --dryrun to preview only".
+  - --backup: store_true, help "Save originals as NAME.bak; refuse to overwrite existing
+    backups".
+  - --dryrun/--dry-run: store_true, help "Preview changes without writing files or
+    backups".
+  - --check: store_true, help "Like --dryrun, but exit status is 1 if any file would
+    change".
+  - --preserve-mtime: store_true, help "Restore original modification time after
+    writing".
+  - --no-fsync: store_true, help "Skip fsync (useful on Termux / FUSE / network
+    filesystems)".
+  - --follow-symlinks: store_true, help "Resolve top-level input symlinks (nested
+    symlinks are still refused)".
+  - --log-file: type=Path, help "Also append DEBUG-level Loguru logs to this file".
+  - --log-level: choices ("DEBUG", "INFO", "WARNING", "ERROR"), default "WARNING", help
+    "Console log level (default: WARNING)".
+- Argument post-processing: --check implies dryrun; if none of -c/-d/--all/
+  --remove-blank-lines is given, default to -c and -d; parser.error (exit 2) when
+  workers < 1 ("--workers must be at least 1"), chunksize < 1 ("--chunksize must be at
+  least 1"), max_size < 0 ("--max-size must be non-negative"), or any --exclude-dir
+  value is empty or contains "/" or "\\" ("--exclude-dir accepts a directory basename,
+  not a path; use --exclude for patterns").
+- Logging: logger.remove(); logger.configure(extra={"traceback": "", "file_path": ""});
+  stderr sink at args.log_level with format "<level>{level: <7}</level> | {message}";
+  error-log sink: level ERROR, encoding utf-8, delay=True, rotation "5 MB", retention 3,
+  diagnose=False, format "{time:YYYY-MM-DD HH:mm:ss.SSS} | {level} | {extra[file_path]}
+  | {message}\n{extra[traceback]}"; optional --log-file sink at DEBUG with the same
+  format. Configuration failure logs "Cannot configure log output: {exc}" and returns 1.
+- Discovery: inputs default to [Path.cwd()]; with --follow-symlinks each input is
+  expanduser().resolve() (falling back to expanduser() on OSError/RuntimeError). An
+  input that has no symlink component and does not exist raises FileNotFoundError
+  ("Input does not exist: {input_path}") which aborts discovery with
+  logger.exception("File discovery failed: {exc}") and exit 1. --exclude-ext values are
+  normalized (strip, drop leading dot) into "*.{ext}" glob patterns appended to
+  --exclude. Candidate paths are sorted, deduplicated, and filtered to exclude the
+  absolute paths of the error log, log file and JSON report outputs. --max-size skips
+  larger files (logged at DEBUG; stat errors keep the file).
+- Processing loop: one console line per file via format_result_line; on error the line
+  shows ERR and the error is logged with its traceback; diffs are printed when --diff
+  produced one. After the loop: summary line "\nTotal space freed: {n} bytes" (yellow)
+  when total_saved > 0, "\nTotal space occupied more: {n} bytes" (green) when negative,
+  else "\nNo changes" (dim); then "Errors: {n}" (red) if any.
+- Exit codes: 0 success (including "No Python files found." printed dim); 1 on any
+  error, on --check with would-change files, on discovery failure or log setup failure;
+  130 on KeyboardInterrupt (message "Interrupted; already committed source updates are
+  not rolled back."); 2 from argparse; unhandled exceptions in entrypoint log "Fatal
+  unhandled error" and return 1.
+- With --all, log the warning "--all removes executable shebangs, encoding comments and
+  tool directives too.".
+
+PUBLIC INTERFACE
+- Constants: __version__ = "3.0.0"; _COOKIE_RE = re.compile(rb"coding[:=]\s*[-\w.]+")
+  (bytes pattern); _DIRECTIVE_RE = re.compile(r"^#\s*(?:type|fmt|ruff|editor)\b",
+  re.IGNORECASE); SKIP_DIRS: frozenset[str] of 27 directory names (.git, .hg, .svn,
+  .bzr, .venv, venv, env, .env, node_modules, __pycache__, .mypy_cache, .pytest_cache,
+  .ruff_cache, .cache, .tox, .nox, .ipynb_checkpoints, build, dist, out, target, .eggs,
+  site-packages, .idea, .vscode, htmlcov, coverage); _worker_state = threading.local().
+- @dataclass(slots=True) StripFileResult: path: Path; saved: int = 0; modified: bool =
+  False; error: str | None = None; elapsed: float = 0.0; diff: str = ""; backup: Path |
+  None = None; traceback: str = "".
+- @dataclass(frozen=True, slots=True) DiscoveryIssue: path: Path; error: str.
+- @dataclass(frozen=True, slots=True) FileOptions: comments=False, docstrings=False,
+  blank_lines=False, strip_all=False, dryrun=False, backup=False, diff=False,
+  preserve_mtime=False, no_fsync=False (all bool).
+- @dataclass(frozen=True, slots=True) Task: path: Path; options: FileOptions.
+- def _strip_source(source: str, strip_comments: bool, strip_docstrings: bool,
+  remove_blank_lines: bool, strip_all: bool) -> str: ast.parse the input (validate),
+  cst.parse_module, visit _DocstringRemover when strip_docstrings, _CommentRemover when
+  strip_comments, _BlankLineRemover when remove_blank_lines, ast.parse the result
+  (validate), return module.code.
+- class Stripper: __init__(self, strip_comments: bool, strip_docstrings: bool,
+  remove_blank_lines: bool = False, strip_all: bool = False) (strip_all implies both
+  strip flags); strip(self, source: str) -> str delegates to _strip_source; strip_file(
+  self, path: Path, *, dryrun: bool = False, backup: bool = False, show_diff: bool =
+  False, preserve_mtime: bool = False, no_fsync: bool = False) -> StripFileResult;
+  staticmethod _atomic_write(path: Path, data: bytes, original: bytes, *, no_fsync:
+  bool = False) -> None.
+- def make_diff(before: str, after: str, name: str) -> str: difflib.unified_diff over
+  keepends line lists with fromfile=f"a/{name}", tofile=f"b/{name}"; any diff line not
+  ending in "\n" is followed by "\n\\ No newline at end of file\n".
+- def create_backup(path: Path, original: bytes, *, no_fsync: bool = False) -> Path:
+  writes path.name + ".bak" with open mode "xb" (fails if the backup exists), writes the
+  original bytes, flushes, fsyncs unless no_fsync, chmods to the source mode (OSError
+  suppressed); any BaseException unlinks the partial backup and re-raises.
+- def is_skip_dir(path: Path) -> bool: name in SKIP_DIRS or name.endswith(".egg-info").
+- def has_symlink_component(path: Path) -> bool: the path itself or any parent is a
+  symlink.
+- def record_discovery_error(path: Path, exc: Exception, issues: list[DiscoveryIssue] |
+  None) -> None: builds "{type}: {exc}", appends a DiscoveryIssue when issues is not
+  None, and logs via loguru logger.bind(traceback=..., file_path=str(path)).error(
+  "Discovery {}: {}", path.name, error).
+- def is_excluded(path: Path, root: Path, patterns: tuple[str, ...]) -> bool: False when
+  no patterns; True when path is not under root (relative_to ValueError); otherwise
+  fnmatch.fnmatchcase against the basename or the root-relative posix path.
+- def is_python_file(path: Path, issues: list[DiscoveryIssue] | None = None) -> bool:
+  True for suffix ".py" (case-insensitive); False for any other suffix; for extensionless
+  files read the first line (up to 4096 bytes, utf-8 with errors="replace"), require a
+  "#!" prefix, shlex-split the rest, take the interpreter basename (for "env" pick the
+  first following word that does not start with "-" and contains no "="), and require
+  re.fullmatch(r"(?:python|pypy)(?:[23](?:\.\d+)*)?", interpreter).
+- def pathlib_walk_files(root_dir: Path, *, exclude_dirs: frozenset[str] = frozenset(),
+  excludes: tuple[str, ...] = (), issues: list[DiscoveryIssue] | None = None) ->
+  Iterator[Path]: iterative stack walk; refuses symlinked roots/dirs; prunes skip dirs,
+  --exclude-dir names and excluded paths; yields regular files; OSError recorded per
+  path or directory.
+- def iter_python_files(root_dir: Path, *, exclude_dirs: frozenset[str] = frozenset(),
+  excludes: tuple[str, ...] = (), issues: list[DiscoveryIssue] | None = None) ->
+  Iterator[Path]: expanduser().absolute() first; a regular-file input is yielded when
+  its parent passes the dir filters, it is not excluded (relative to the parent) and
+  is_python_file; non-file/non-dir inputs raise ValueError("Input is not a regular file
+  or directory: {root_dir}"); directories are walked through pathlib_walk_files filtered
+  by is_python_file.
+- def iter_input_files(inputs: Iterable[Path], *, exclude_dirs: frozenset[str] =
+  frozenset(), excludes: tuple[str, ...] = (), issues: list[DiscoveryIssue] | None =
+  None) -> Iterator[Path]: deduplicated concatenation; per-input OSError/ValueError is
+  recorded instead of aborting.
+- def get_worker_stripper(options: FileOptions) -> Stripper: per-thread (threading.local)
+  cache keyed by (comments, docstrings, blank_lines, strip_all).
+- def process_file(task: Task) -> StripFileResult: Stripper.strip_file with the task
+  options; outer exception capture; elapsed via time.perf_counter.
+- def run_tasks(tasks: list[Task], workers: int, chunksize: int | None = None) ->
+  Iterator[StripFileResult]: no-op for empty tasks; workers clamped to len(tasks);
+  sequential loop for 1 worker; ValueError("chunksize must be at least 1") for
+  chunksize < 1; default chunk = max(1, min(64, ceil(len(tasks) / (4 * workers))));
+  otherwise multiprocessing.Pool(workers).imap_unordered(process_file, tasks,
+  chunksize=chunk).
+- def format_result_line(console: Console, idx: int, total: int, fname: str, saved: int,
+  *, is_error: bool = False) -> Text: "[{idx}/{total}]" prefix left-justified to the
+  width of "[{total}/{total}]" (dim), 4-space gaps, filename column width
+  max(8, console.width - prefix_w - 4 - 12 - 4 - 1) truncated with chr(8230), and a
+  12-wide right-aligned bytes column: "ERR" (red) on error, else str(saved) styled
+  yellow when positive, green when negative, dim when zero.
+- def write_json_report(path: Path, report: dict[str, object]) -> None: json.dumps(
+  indent=2, ensure_ascii=False) + "\n" encoded utf-8, written via mkstemp temp file in
+  path.parent (prefix ".{name}.", suffix ".tmp"), flush, fsync, replace.
+- def main() -> int and def entrypoint() -> int as described above.
+
+ARCHITECTURE & ALGORITHMS
+- Three libcst CSTTransformer classes implement the stripping:
+  - _CommentRemover(strip_all): when not strip_all, visit_Module records the ids of
+    header comments to keep - the first two header lines' comments that either sit on
+    row 0 and start with "#!" (shebang) or match _COOKIE_RE (encoding cookie); _keep
+    also keeps comments matching _DIRECTIVE_RE; leave_EmptyLine returns
+    cst.RemoveFromParent() for unkept standalone comments; leave_TrailingWhitespace
+    strips unkept trailing comments (comment=None, whitespace=SimpleWhitespace("")).
+  - _DocstringRemover(strip_all): staticmethod _is_docstring(expr) recognizes cst.Expr
+    nodes whose value is a SimpleString or ConcatenatedString that literal_evals
+    (via cst.Module([]).code_for_node) to a str; _strip_suite replaces a leading
+    docstring statement with cst.Pass preserving the semicolon in SimpleStatementSuite
+    bodies and IndentedBlocks, but when the docstring is a lone statement on its line,
+    the suite has more statements, there is no trailing comment and the next statement
+    is not another docstring, the whole line is dropped and its leading_lines are
+    merged into the next statement; leave_Module (only when strip_all) removes the
+    module docstring the same way; leave_FunctionDef/leave_ClassDef apply _strip_suite.
+  - _BlankLineRemover: on_leave filters EmptyLine lists (Module header/footer,
+    IndentedBlock footer, any node with leading_lines) to keep only lines carrying a
+    comment; backslash continuations live inside expression nodes and are untouched.
+- Stripper.strip_file pipeline: refuse symlinks (ValueError "Refusing to replace a
+  symbolic link"); optionally record st_mtime/st_atime; read bytes; detect encoding via
+  tokenize.detect_encoding on a BytesIO readline; decode; strip; when changed, encode
+  with "utf-8" under strip_all else the detected encoding, re-run detect_encoding on
+  the output bytes and require data.decode(detected) == stripped (else ValueError
+  "Output encoding declaration does not match serialized source"); saved =
+  len(original) - len(data); optional diff; unless dryrun: optional backup (after
+  re-verifying the file is unchanged, else RuntimeError "File changed while processing;
+  not replaced"), _atomic_write, optional os.utime restore (OSError suppressed). All
+  exceptions are captured into the result (error "Type: message", full traceback, saved
+  reset to 0, modified False); elapsed always recorded.
+- _atomic_write: mkstemp in the target directory, write, flush, fsync unless no_fsync
+  (OSError suppressed), chmod to the original mode (OSError suppressed), re-verify the
+  target still equals the original bytes (same RuntimeError), then temp.replace(path);
+  the temp file is unlinked (missing_ok) in a finally block.
+- Invariants: input and output are both ast.parse-validated, so a file is only ever
+  replaced by parseable source; unchanged files are never written.
+
+EDGE CASES & ERROR HANDLING
+- Symlinks: never processed or followed (ValueError), except top-level inputs under
+  --follow-symlinks; nested symlinks remain refused during discovery.
+- Existing .bak: "xb" open fails, the error is captured per file (no overwrite).
+- Mid-run file mutation detected before backup and before replace (RuntimeError).
+- Non-Python/undecodable inputs: extensionless shebang detection; discovery OSErrors are
+  collected as DiscoveryIssue entries and counted as errors; per-file processing errors
+  never abort the run.
+- KeyboardInterrupt: exit 130, committed writes are not rolled back.
+- No files found: "No Python files found." (dim) and exit 0.
+- JSON report schema (write via write_json_report): version, dryrun, check, discovered,
+  processed, complete (processed == total), changed, errors, source_bytes_reduced,
+  elapsed_seconds, discovery_errors list of {"path", "error"}.
+
+NON-FUNCTIONAL
+- Atomicity: all writes (sources, backups, JSON report) go through exclusive temp files
+  in the destination directory plus os.replace; fsync by default, skippable with
+  --no-fsync for Termux/FUSE/network filesystems.
+- Concurrency: multiprocessing.Pool with imap_unordered and adaptive chunksize; per
+  process/thread stripper caching; mp.freeze_support() for frozen executables.
+- Determinism: sorted file list; per-file results are independent and idempotent.
+- Performance model: cost is dominated by two full CST parses per changed file; workers
+  default 4."""
+
 from __future__ import annotations
 import argparse
 import ast

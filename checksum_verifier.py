@@ -1,4 +1,104 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""PROMPT: checksum_verifier.py, a CLI that computes
+one or more file checksums (hashlib algorithms plus CRC32/Adler-32) for each
+given file in a single read pass.
+
+PURPOSE & SCOPE
+- Termux/Linux script with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python'. Multi-algorithm digest tool: every selected algorithm is fed the
+  same chunk stream, so a file is read exactly once regardless of how many
+  checksums are requested.
+- Stdlib only (argparse, hashlib, zlib, os, re, sys, fnmatch, pathlib).
+
+FUNCTIONAL REQUIREMENTS
+- CLI (argparse, description 'Compute one or more file checksums in a single
+  pass.', formatter_class=argparse.RawDescriptionHelpFormatter, epilog
+  'examples:' with these lines, each with two leading spaces):
+    %(prog)s file.iso
+    %(prog)s file.iso -a sha512 blake2b-256 crc32
+    %(prog)s file.iso --all
+    %(prog)s backup.tar -a sha3-256 --chunk-size 4194304
+  then a blank line, 'notes:', and the two-line note 'md5, sha1, and crc32
+  are fine for detecting accidental corruption / but should not be used to
+  verify deliberate tampering.'.
+- Arguments: positional 'paths' (nargs='*', default=None, metavar='PATH',
+  help 'file(s) or director(ies) to hash, searched recursively (default:
+  current directory)'); '-a/--algorithms' (nargs='+', choices=sorted(HASHERS)
+  keys, default=['sha256', 'blake2b-256'], metavar='ALG', help
+  f"algorithms to use (default: {' '.join(DEFAULT_ALGORITHMS)})"); '--all'
+  (store_true, help 'use every supported algorithm'); '--chunk-size'
+  (type=int, default=1048576, metavar='BYTES', help 'read buffer size in
+  bytes (default: 1048576)').
+- Post-parse validation: chunk_size <= 0 -> parser.error('--chunk-size must
+  be a positive integer'); '--all' replaces the algorithm list with
+  list(HASHERS) (dict insertion order).
+- File collection: no paths means ['.']; a directory expands to every
+  regular file below it (pattern '*', recursive, sorted); a file passes
+  through; anything else prints 'warning: path not found: <p>' to stderr;
+  de-duplicate by resolved path.
+- Hashing: per file, de-duplicate algorithm names order-preservingly
+  (dict.fromkeys), instantiate one hasher per name, open the file in 'rb'
+  and feed each chunk (f.read(chunk_size) until b'') to every hasher in one
+  pass. When several files are processed, each is preceded by the header
+  '==> <path> <=='.
+- Output per file and algorithm: '<NAME>:<13-wide left-justified>: <hex>'
+  i.e. f'{name.upper():<13}: {hexdigest}' on stdout.
+- Read failure (OSError): "error: cannot read '<path>': <strerror>" on
+  stderr, that file is skipped, exit status becomes 1.
+- Exit codes: 1 when the user supplied paths but nothing was found, or when
+  any read failed; else 0. __main__ guard: sys.exit(main()).
+
+PUBLIC INTERFACE
+- class Checksum: wrapper giving zlib's CRC32/Adler-32 the hashlib
+  update/hexdigest API; __init__(self, func, start) seeds self.value;
+  update(self, data) does self.value = func(data, self.value);
+  hexdigest(self) returns f'{self.value & 0xFFFFFFFF:08x}'.
+- HASHERS: dict[str, callable] with keys in order 'md5', 'sha1', 'sha224',
+  'sha256', 'sha384', 'sha512', 'sha3-224', 'sha3-256', 'sha3-384',
+  'sha3-512', 'blake2b-256', 'blake2b-512', 'blake2s-256', 'crc32',
+  'adler32'; hashlib constructors except 'blake2b-256' ->
+  lambda: hashlib.blake2b(digest_size=32), 'crc32' -> lambda:
+  Checksum(zlib.crc32, 0), 'adler32' -> lambda: Checksum(zlib.adler32, 1).
+- DEFAULT_ALGORITHMS: list[str] = ['sha256', 'blake2b-256'].
+- CHUNK_SIZE: int = 1 << 20 (1 MiB; fewer read calls than 64 KiB on large
+  files).
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: shared glob helper, specified under ARCHITECTURE.
+- collect_files(paths): expansion per above, returns the file list.
+- parse_args(): builds and validates the parser, returns the namespace.
+- main(): drives the pipeline, returns the exit status.
+
+ARCHITECTURE & ALGORITHMS
+- Single-pass fan-out: one chunked read feeds all hashers; memory use is
+  O(chunk_size + digests).
+- _scandir_glob reproduces Path.glob()/Path.rglob() semantics exactly ('*',
+  '?', '[...]', whole-component '**'; dotfiles matched; '**' never descends
+  into symlinked directories) but walks with os.scandir so entries are
+  classified without extra stat() calls; OSError per entry or directory is
+  swallowed; a non-directory root yields nothing. Validation: leading '/' ->
+  NotImplementedError('Non-relative patterns are unsupported'); empty
+  pattern in non-recursive mode -> ValueError(f'Unacceptable pattern:
+  {pattern!r}'); '**' inside a larger component -> ValueError("Invalid
+  pattern: '**' can only be an entire path component"). Split on '/' dropping
+  empty and '.' parts; trailing '/' appends an empty part; recursive=True
+  prepends '**'; matchers are re.compile(translate(part)).match cached per
+  distinct component (excluding '', '**', '..'; '..' recurses into
+  directory/'..'); iter_dirs() yields a directory then its subdirectories
+  depth-first (children from os.scandir with is_dir(follow_symlinks=False));
+  select() descends one component at a time, matching directories only when
+  components remain, deduping double-'**' results via a seen set.
+
+EDGE CASES & ERROR HANDLING
+- Unknown algorithm names are rejected by argparse choices; duplicate '-a'
+  names collapse to the first occurrence.
+- Empty result set with explicit paths exits 1 silently; unreadable files
+  are reported per file and never abort the batch.
+
+NON-FUNCTIONAL
+- Streaming: constant memory, tunable '--chunk-size'; deterministic output
+  order (files sorted within directories, algorithm order as selected);
+  digests on stdout, warnings and errors on stderr."""
+
 from __future__ import annotations
 import argparse
 from fnmatch import translate

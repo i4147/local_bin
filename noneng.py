@@ -1,15 +1,132 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Find non-English lines in text files and save a JSON report.
+r"""PROMPT: noneng.py, a non-English line detector with a live display.
 
-With no input paths, recursively scans the current directory.
-Findings are shown as they are detected using Rich's live display.
-Install the CLI and its default detector with python -m pip install
-typer rich langdetect; other detectors are optional and provide
-install hints when selected.
+PURPOSE & SCOPE
+- Implement noneng.py, a single-file Python 3.11+ CLI that scans text files for lines written
+  in languages other than English using a pluggable language-detection backend, shows
+  findings live in a Rich table while scanning, and saves a JSON report.
+- Dependencies: loguru + rich (required), the selected language-detection backend (optional;
+  install hints on failure), and a shared helper module "dh" (deployed next to this script)
+  providing SKIP_DIRS and atomic_write(path, text, encoding=...); import as
+  "from dh import SKIP_DIRS, atomic_write".
+- Module-level loguru setup: logger.remove(); logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>").
+- Backend = Literal["langdetect", "lingua", "pycld2", "gcld3", "py3langid", "langid"];
+  LIVE_FINDING_LIMIT: int = 15 (rows kept in the live table).
 
-"""
+DATA MODEL
+- @dataclass(frozen=True, slots=True) Detection: language: str, confidence: float | None.
+- @dataclass(frozen=True, slots=True) Finding: file: str, line: int, language: str,
+  confidence: float | None, text: str.
+
+DETECTOR (class LanguageDetector)
+- __init__(self, backend: Backend) -> None eagerly imports langdetect (DetectorFactory,
+  detect_langs), langid, lingua (LanguageDetectorBuilder) and py3langid at the top of the
+  method; pycld2 and gcld3 are imported lazily via importlib.import_module. Any ImportError
+  raises RuntimeError with the backend's install hint: langdetect -> "Install the default
+  backend with: python -m pip install langdetect"; lingua -> "Install this backend with:
+  python -m pip install lingua-language-detector"; pycld2 -> "Install this backend with:
+  python -m pip install pycld2"; gcld3 -> "Install this backend with: python -m pip install
+  gcld3"; py3langid -> "Install this backend with: python -m pip install py3langid"; langid
+  -> "Install this additional backend with: python -m pip install langid".
+- Detector objects per backend: langdetect sets DetectorFactory.seed = 0 and uses
+  detect_langs; lingua uses LanguageDetectorBuilder.from_all_languages().build(); pycld2
+  keeps the module; gcld3 keeps gcld3.NNetLanguageIdentifier(min_num_bytes=0,
+  max_num_bytes=1000); py3langid and langid keep their modules.
+- _result(language: str, confidence: float | None) -> Detection | None (staticmethod):
+  normalize with strip().lower(); None for the unknown markers "", "un", "xx", "und",
+  "unknown"; else Detection(code, confidence).
+- detect(self, text: str) -> Detection | None dispatches per backend, never raising (any
+  Exception -> None): langdetect -> first of detect_langs(text) with float(prob); lingua ->
+  first of compute_language_confidence_values(text) with iso_code_639_1 name lowercased (or
+  iso_code_639_3 name when absent) and float(value); pycld2 -> detect(text, bestEffort=
+  True), first detail tuple (name, code, percent, score) with confidence percent/100;
+  gcld3 -> FindLanguage(text) with result.language and float(result.probability);
+  py3langid and langid -> classify(text) with confidence None.
+
+FILE DISCOVERY & READING
+- iter_text_files(roots: list[Path], report_path: Path) -> tuple[list[Path], list[str]]:
+  skip symlinks everywhere; a file root is used directly; a directory root is os.walk'd with
+  followlinks=False, directories pruned to names not in SKIP_DIRS (sorted), filenames
+  sorted; anything else records the error f"Input not found or not a regular file/directory:
+  {root.name or '.'}". Each candidate is resolve(strict=True); OSError records
+  f"Cannot access {candidate.name}: {exc}"; the resolved report file itself is excluded from
+  the set; dedupe by resolved path keeping the first candidate; return files sorted by
+  as_posix().casefold() plus the error list.
+- read_text_lines(path: Path) -> list[str] | None: read_bytes (OSError -> None); a NUL
+  byte -> None (binary); decode "utf-8-sig", falling back to "cp1252", else None; when the
+  fraction of control characters (ord < 32 excluding "\n\r\t\f\b") exceeds 0.01 -> None;
+  return text.splitlines().
+- _display_path(path: Path, working_directory: Path, roots: list[Path]) -> str: choose the
+  most specific containing root (most path parts) among directory roots that contain the
+  resolved path; when that root is the working directory return the relative posix path,
+  else Path(root.name) / relative; with no containing root, try relative to the working
+  directory, else Path(path.parent.name) / path.name, as posix.
+- _has_enough_letters(text: str, minimum: int) -> bool: sum(char.isalpha() for char in
+  text) >= minimum.
+
+LIVE DISPLAY & SCANNING
+- _live_view(scanned: int, total: int, findings: list[Finding]) -> rich Group: heading
+  Text(f"Scanned {scanned}/{total} files " + chr(0xB7) + f" {len(findings)} non-English
+  lines found", style="bold"); a Table(show_header=True, header_style="bold cyan",
+  expand=True, box=None, padding=(0, 1)) with columns "Location" (no_wrap, overflow
+  "ellipsis", max_width=32), "Language" (no_wrap, width=10), "Found line" (ratio=1,
+  overflow="ellipsis"); the last LIVE_FINDING_LIMIT findings as rows
+  f"{finding.file}:{finding.line}", language (suffixed f" {confidence:.2f}" when set) and
+  Text(finding.text, no_wrap=True); with no findings the group is the heading plus
+  Text("Waiting for non-English lines" + chr(0x2026), style="dim").
+- scan_files(files, detector, confidence_threshold: float, minimum_letters: int, console:
+  Console, working_directory: Path, roots: list[Path]) -> tuple[list[Finding], int, int,
+  int]: run inside rich.live.Live(initial view, console=console, refresh_per_second=12);
+  per file: unreadable files count and refresh; per line (1-based): count scanned lines,
+  skip lines below the letter minimum, detect, skip None or "en" results, skip when
+  confidence is set but below the threshold, else append a Finding (display path, line
+  number, language, confidence, raw line) and force live.update(..., refresh=True); refresh
+  after every file. Return (findings, scanned_lines, unreadable, len(files)).
+- save_report(report_path, backend, findings, files_scanned, lines_scanned,
+  unreadable_files) -> None: payload keys "generated_at" (datetime.now(UTC).isoformat()),
+  "backend", "files_scanned", "lines_scanned", "unreadable_or_binary_files",
+  "non_english_lines" (len(findings)) and "findings" (asdict per finding); mkdir parents;
+  atomic_write(report_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+  encoding="utf-8").
+
+CLI SURFACE (exact argparse; description "Detect non-English lines under the given paths and
+save a JSON report.")
+- positional paths: nargs="*", type=Path, help "Files/directories to scan; defaults to the
+  current directory recursively."
+- -b/--backend: type=str.lower, choices=("langdetect", "lingua", "pycld2", "gcld3",
+  "py3langid", "langid"), default="langdetect", help "Language detector: langdetect, lingua,
+  pycld2, gcld3, py3langid, or langid."
+- -o/--report: type=Path, default=Path("noneng-report.json"), help "JSON report destination."
+- -m/--min-confidence: type=_confidence_float, default=0.80, help "Minimum backend
+  confidence when available."
+- -M/--min-letters: type=_positive_int, default=4, help "Ignore lines with fewer alphabetic
+  characters."
+- Argument types: _confidence_float(value: str) -> float requires 0.0 <= v <= 1.0 else
+  argparse.ArgumentTypeError("must be between 0.0 and 1.0"); _positive_int(value: str) ->
+  int requires v >= 1 else ArgumentTypeError("must be >= 1").
+
+MAIN FLOW (main(argv: list[str] | None = None) -> int)
+- Parse args; construct LanguageDetector(backend); RuntimeError -> print the message on a
+  stderr Console with style "red" and return 2.
+- working_directory = Path.cwd().resolve(); roots = args.paths or [working_directory];
+  report_path = args.report when absolute else working_directory / args.report.
+- iter_text_files; each traversal error is printed on the stderr Console as yellow Text.
+- scan_files with a stdout Console; then console.print() (blank line); save_report,
+  OSError -> stderr Console f"Could not save JSON report: {exc}" style "red", return 1.
+- Final line on stdout: f"Found {len(findings)} non-English lines in {file_count} files;
+  report saved to {report_path.name}." Return 0.
+- Entry point: "if __name__ == '__main__': raise SystemExit(main())".
+
+EDGE CASES & NON-FUNCTIONAL
+- Symlinks are never followed or scanned; the report file itself is never scanned; binary,
+  NUL-containing, and control-heavy files are counted as unreadable and skipped; UTF-8 BOM
+  tolerated; cp1252 fallback; short/numeric lines skipped before classification; detection
+  failures on individual lines are swallowed (treated as not-a-finding); case-insensitive
+  backend selection via str.lower; findings render live at up to 12 refreshes per second
+  with a hard cap of 15 visible rows."""
 
 from __future__ import annotations
 import argparse

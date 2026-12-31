@@ -1,37 +1,175 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-strip_py.py – Remove comments and/or docstrings from Python source
-using LibCST.
+"""PROMPT: rmc_grok.py, a LibCST comment/docstring stripper CLI.
 
-Default behaviour (no flags): • Strip *inline* comments (comments that
-share a line with code). • Leave full-line comments, shebangs, coding
-directives, type/fmt comments, and all docstrings alone.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (Termux shebang) that removes comments and/or docstrings
+  from Python source files using LibCST (libcst as cst, cst.RemovalSentinel,
+  libcst.metadata.PositionProvider) with rich (Console, Text) for output.
+- Default behaviour with no flags: strip only INLINE comments (comments sharing a line
+  with code); leave full-line comments, shebangs, coding directives, type/fmt comments
+  and all docstrings alone. Commented-out code is never treated specially and never
+  uncommented.
+- The argparse parser uses formatter_class=argparse.RawDescriptionHelpFormatter with
+  epilog=__doc__ (the module docstring is reproduced verbatim as the help epilog) and the
+  literal description "Strip comments and/or docstrings from Python files (LibCST).".
 
-Flags: -c / --comments Strip *all* comments (still preserves shebang /
-coding / type/fmt when the corresponding preserve flags are set). -d /
---docstrings Strip all docstrings. -a / --all Equivalent to -c -d.
+FUNCTIONAL REQUIREMENTS -- CLI SURFACE (build_parser)
+- paths: nargs="*", type=Path, help "Files or directories to process (default: current
+  directory)".
+- Group "what to strip": -c/--comments (strip all comments, still respecting the
+  preserve flags); -d/--docstrings (strip all docstrings); -a/--all (equivalent to
+  -c -d).
+- Group "preserve options" (all respected whenever present): --preserve-shebang /
+  --no-preserve-shebang (dest preserve_shebang, default True); --preserve-coding /
+  --no-preserve-coding (default True; keeps coding:/encoding: directives);
+  --preserve-type-comments / --no-preserve-type-comments (default True; keeps
+  "# type:" comments); --preserve-fmt-comments / --no-preserve-fmt-comments (default
+  True; keeps "# fmt:", "# noqa", "# pylint:" etc.); --preserve-module-docstring (keep
+  the module-level docstring even under -d/--all); --preserve-all-special (shortcut
+  that forces the four special-comment preserve flags on).
+- Group "output control": -i/--inplace (store_true, default True; accepted for
+  compatibility, currently a no-op -- writing is governed solely by -n/--dry-run);
+  -n/--dry-run (report only, never write); -j/--jobs (int, default None = CPU count);
+  -q/--quiet (minimal output); -v/--verbose (accepted; every non-quiet line is shown
+  either way).
+- Group "filtering": --exclude GLOB (append; skip matching paths); --include GLOB
+  (append; only process matching paths).
 
-Preserve options (always respected when present): --preserve-shebang
---preserve-coding # coding: / encoding: directives
---preserve-type-comments # # type: ... --preserve-fmt-comments # #
-fmt: ... / # noqa / # pylint: ... --preserve-module-docstring
---preserve-all-special # shortcut for the four special-comment flags
-above
+FUNCTIONAL REQUIREMENTS -- COMMENT/DOCSTRING SEMANTICS
+- Config (frozen dataclass): strip_inline_comments=True (always, as constructed by
+  main), strip_all_comments=False, strip_docstrings=False, preserve_shebang=True,
+  preserve_coding=True, preserve_type_comments=True, preserve_fmt_comments=True,
+  preserve_module_docstring=False, dry_run=False, quiet=False, verbose=False.
+- SPECIAL_PREFIXES = ("# type:", "# TYPE:", "# fmt:", "# noqa", "# pylint:",
+  "# pyright:", "# mypy:", "# flake8:", "# isort:", "# black:", "# ruff:").
+- is_shebang(comment): lstripped text startswith "#!". is_coding_directive(comment):
+  comment.lstrip("#").strip().lower() startswith "coding" or "encoding".
+  is_special_comment(comment): lstripped text startswith any SPECIAL_PREFIXES.
+- should_keep_comment(text, cfg): shebang when preserve_shebang; coding directive when
+  preserve_coding; "# type:"/"# TYPE:" when preserve_type_comments; special comment when
+  preserve_fmt_comments.
+- StripTransformer(cst.CSTTransformer), METADATA_DEPENDENCIES = (PositionProvider,):
+  - _filter_comment(comment) applies to comments attached to statements (inline
+    comments): kept when should_keep_comment; removed when strip_all_comments; removed
+    in default mode because strip_inline_comments is always True; removed comments
+    increment removed_comments.
+  - leave_TrailingWhitespace rewrites the node with the filtered comment.
+  - _filter_empty_line(el) applies to full-line comments (EmptyLine nodes): kept when
+    should_keep_comment; removed only under strip_all_comments (default mode keeps
+    them); removal returns None (drops the whole EmptyLine) and counts.
+  - leave_EmptyLine delegates to _filter_empty_line.
+  - _is_docstring(node: cst.SimpleStatementLine): exactly one body statement that is a
+    cst.Expr wrapping cst.SimpleString, cst.ConcatenatedString or cst.FormattedString.
+  - leave_SimpleStatementLine: first filters the trailing comment; when
+    strip_docstrings and the statement is a docstring, keep it only when
+    preserve_module_docstring is set AND the statement is the module's first statement
+    (detected via PositionProvider metadata with start line <= 3 at module level);
+    otherwise return RemovalSentinel.REMOVE and increment removed_docstrings.
+  - leave_Module: filters the module header EmptyLines through the same rule and, when
+    the body became empty, substitutes a single pass statement
+    (cst.SimpleStatementLine(body=[cst.Pass()])).
+  - leave_IndentedBlock: when the block body became empty after docstring removal,
+    insert the same pass statement.
+- process_source(source, cfg) -> (new_source, removed_comments, removed_docstrings):
+  cst.parse_module (cst.ParserSyntaxError re-raised as SyntaxError(str(e))), then
+  cst.MetadataWrapper(module).visit(StripTransformer(cfg)); the new source is
+  modified.code.
 
-Other useful options: -i / --inplace Write changes back to the
-original files (default). -n / --dry-run Only report what would be
-changed; never write. -j / --jobs N Parallel workers (default = CPU
-count). -q / --quiet Minimal output. -v / --verbose Show every file
-that is examined. --exclude GLOB Skip paths matching the glob (can be
-repeated). --include GLOB Only process paths matching the glob (can be
-repeated).
+FUNCTIONAL REQUIREMENTS -- FILE PROCESSING
+- process_file(path, cfg) -> (path, bytes_delta, changed): read the file as UTF-8 (any
+  exception -> (path, 0, False)); run process_source (SyntaxError -> (path, 0, False));
+  MANDATORY verification: ast.parse(new_source) must succeed (SyntaxError -> (path, 0,
+  False), nothing written); bytes_delta = original_bytes - new_bytes (positive = freed);
+  changed = new_source != original; when changed and not dry_run, write the file back
+  as UTF-8 (write failure -> (path, 0, False)).
+- walk_py_files(root, excludes, includes): os.walk with followlinks=False pruning the
+  directory names {".git", "__pycache__", ".hg", ".svn", ".tox", ".mypy_cache",
+  ".pytest_cache", ".ruff_cache", "node_modules", "venv", ".venv"}; only "*.py" files;
+  the match path is relative to root unless root.resolve() == Path.cwd() (then the full
+  path); a file is yielded only when (no includes or any fnmatch include) and (no
+  fnmatch exclude match).
+- collect_files(paths, excludes, includes): existing paths only; explicit files must
+  end ".py"; directories are walked; dedupe by resolved path preserving order.
 
-Commented-out code (full-line comments that look like Python) is never
-treated specially – it is simply a comment and is kept or removed
-according to the comment-related flags.
-The script never tries to “uncomment” anything.
+FUNCTIONAL REQUIREMENTS -- OUTPUT & EXIT CODES
+- main(argv=None): console = Console(stderr=False) (stdout). No files found: print
+  "[dim]No Python files found.[/dim]" (unless quiet) and return 0.
+- Execution: sequential when --jobs 1 or a single file; otherwise
+  concurrent.futures.ProcessPoolExecutor(max_workers=args.jobs) with results kept in
+  submission order via a future->index map and as_completed.
+- Progress lines: column widths computed from the terminal (col_idx = len of
+  "[{total}/{total}]"; reserved = col_idx + 2 + 2 + 12 + 2; col_name = max(12,
+  (console.width or 80) - reserved)); each result line is "[{i}/{total}]"
+  left-justified (bold) + two spaces + filename left-justified (truncated to
+  col_name - 1 chars plus chr(8230), the horizontal ellipsis) + two spaces + the byte
+  delta colored by format_bytes_delta (positive = yellow, negative = green, zero =
+  dim). Quiet mode skips results with delta 0 and not changed.
+- Summary (unless quiet): blank line then "Total space freed: {n} bytes" (bold + yellow
+  bold) when the net delta is positive; "Total space occupied more: {n} bytes" (green
+  bold) when negative; "Total space change: 0 bytes" (dim) when zero. With --dry-run an
+  additional dim line "(dry-run -- no files were modified)" (source uses an en dash,
+  chr(0x2013), between "dry-run" and "no").
+- Exit code is always 0 unless argparse fails; unreadable/unparsable files are silently
+  reported as no-change.
+- Entry point: if __name__ == "__main__": raise SystemExit(main()).
 
-"""
+PUBLIC INTERFACE (exact signatures)
+- @dataclass(frozen=True) class Config: strip_inline_comments: bool = True;
+  strip_all_comments: bool = False; strip_docstrings: bool = False; preserve_shebang:
+  bool = True; preserve_coding: bool = True; preserve_type_comments: bool = True;
+  preserve_fmt_comments: bool = True; preserve_module_docstring: bool = False;
+  dry_run: bool = False; quiet: bool = False; verbose: bool = False
+- SPECIAL_PREFIXES: tuple[str, ...]
+- def is_shebang(comment: str) -> bool; def is_coding_directive(comment: str) -> bool;
+  def is_special_comment(comment: str) -> bool; def should_keep_comment(text: str,
+  cfg: Config) -> bool; def process_source(source: str, cfg: Config) -> tuple[str, int,
+  int]; def process_file(path: Path, cfg: Config) -> tuple[Path, int, bool];
+  def walk_py_files(root: Path, excludes: Sequence[str], includes: Sequence[str]) ->
+  Iterator[Path]; def collect_files(paths: Sequence[Path], excludes: Sequence[str],
+  includes: Sequence[str]) -> list[Path]; def format_bytes_delta(delta: int) -> Text;
+  def print_progress_line(console: Console, index: int, total: int, filename: str,
+  delta: int, col_idx: int, col_name: int) -> None; def build_parser() ->
+  argparse.ArgumentParser; def main(argv: Optional[Sequence[str]] = None) -> int
+- class StripTransformer(cst.CSTTransformer): __init__(self, cfg: Config) -> None;
+  _filter_comment(self, comment: Optional[cst.Comment]) -> Optional[cst.Comment];
+  _filter_trailing_whitespace(self, tw: cst.TrailingWhitespace) ->
+  cst.TrailingWhitespace; _filter_empty_line(self, el: cst.EmptyLine) ->
+  Optional[cst.EmptyLine]; _is_docstring(self, node: cst.SimpleStatementLine) -> bool;
+  leave_EmptyLine(self, original_node, updated_node) -> Optional[cst.EmptyLine];
+  leave_TrailingWhitespace(self, original_node, updated_node) ->
+  cst.TrailingWhitespace; leave_SimpleStatementLine(self, original_node, updated_node)
+  -> cst.BaseStatement | RemovalSentinel; leave_Module(self, original_node,
+  updated_node) -> cst.Module; leave_IndentedBlock(self, original_node, updated_node)
+  -> cst.IndentedBlock; _is_first_statement_of_module(self, node:
+  cst.SimpleStatementLine) -> bool (PositionProvider metadata, start line <= 3)
+- Imports: argparse, ast, fnmatch, os, libcst, dataclasses.dataclass, pathlib.Path,
+  typing Iterator/Optional/Sequence, __future__ annotations.
+
+ARCHITECTURE & ALGORITHMS
+- One LibCST transformer holds all removal logic; counting happens inside the filter
+  helpers; process_source is the pure transform (easy to test), process_file adds IO,
+  verification and writing; discovery (walk/collect) is separate from processing.
+- Parallelism uses ProcessPoolExecutor with Config pickled to workers; results are
+  re-ordered to submission order before printing.
+- Verification is mandatory before any write: the transformed source must re-parse with
+  the stdlib ast module.
+
+EDGE CASES & ERROR HANDLING
+- Read failures, LibCST parse errors and ast verification failures all degrade to a
+  (path, 0, False) no-op result; no stack traces leak to the user.
+- Bodies emptied by docstring removal gain a pass statement (both module and indented
+  blocks) so the output stays syntactically valid.
+- Shebangs and coding directives live in the module header and are preserved by default
+  even under -c (respective --no-preserve-* flags disable that).
+- Symlinked directories are not followed; VCS/cache/venv directories are pruned.
+- Commented-out code is just a comment: removed under -c, kept by default.
+
+NON-FUNCTIONAL
+- -n/--dry-run performs the full parse/transform/verify pipeline but never writes.
+- Byte deltas are exact (UTF-8 encoded lengths); progress output is aligned to the
+  terminal width and safe for filenames of any length (ellipsis truncation).
+- Stdlib ast double-check plus LibCST's structure preservation keep formatting of
+  untouched code byte-stable."""
 
 from __future__ import annotations
 import argparse

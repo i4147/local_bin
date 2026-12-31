@@ -1,14 +1,309 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Consolidate a small-to-medium Python package directory into a single
-.py file.
+r"""PROMPT: azig.py -- LibCST-based package-to-single-file consolidator CLI.
 
-Uses LibCST (libcst) for parsing, comment/docstring stripping
-(--strip), scope-aware symbol analysis and renaming, import
-deduplication/merging, and code generation.
+PURPOSE & SCOPE
+- Implement azig.py, a single-file CLI (argparse prog "consolidate") that merges a
+  small-to-medium Python package directory into one self-contained, importable .py file,
+  using LibCST for parsing, optional comment/docstring stripping, scope-aware symbol
+  analysis and renaming, import deduplication/merging, and deterministic code generation.
+- Shebang #!/data/data/com.termux/files/usr/bin/env python (Termux). Python 3.11+ with
+  "from __future__ import annotations". Hard third-party deps: libcst (import libcst as cst;
+  import libcst.matchers as m; from libcst.metadata import BuiltinAssignment, ClassScope,
+  ComprehensionScope, FunctionScope, GlobalScope, ImportAssignment, MetadataWrapper,
+  ScopeProvider) and loguru (from loguru import logger).
+- Stdlib: argparse, base64, configparser, contextlib, heapq, json, os, re, sys, time,
+  fnmatch.translate, dataclasses (dataclass, field), pathlib.Path, typing.TYPE_CHECKING,
+  concurrent.futures (Executor, ProcessPoolExecutor, ThreadPoolExecutor, as_completed);
+  tomllib, tempfile, subprocess are imported lazily inside the functions using them. Under
+  TYPE_CHECKING import collections.abc Callable, Iterator, Sequence.
+- At import time: logger.remove(); logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>"). The tool itself emits no log
+  records; diagnostics flow through a progress callback and prints.
 
-"""
+FUNCTIONAL REQUIREMENTS
+- CLI (build_arg_parser): positional package_dir (type=Path, package dir or project root);
+  -o/--output (type=Path, default None -> "<pkg_name>.py" in the current directory);
+  -n/--name (str, default None, override detected package name); -s/--strip (store_true;
+  strip non-directive comments and module/class/function docstrings via LibCST first);
+  -e/--exclude-tests (store_true; drop tests/test dirs and test_*.py / tests.py files);
+  -N/--no-verify (store_true; skip post-build verification); -v/--verbose (store_true);
+  -j/--json-events (store_true; emit line-delimited JSON progress events on stdout).
+  Description: "Consolidate a Python package directory into a single self-contained .py
+  file using LibCST."
+- main(argv=None) -> int: with -j, every progress event is printed as one json.dumps line
+  (flush=True) augmented with "elapsed_ms" (ms since start, 1 decimal); event stages: scan,
+  parse, resolve, transform, generate, verify, complete, error; payload keys always include
+  stage/level/message plus extras (meta, detail). With -j any exception becomes an
+  "error"-stage event and main returns 1; without -j exceptions propagate uncaught.
+- Completion output: default (no -v/-j) print "Wrote {out} ({modules} modules,
+  {data_files} data files, {collisions_resolved} collisions resolved)"; with -v (no -j)
+  consolidate_package also prints "Consolidated '{pkg}' -> {out} ({stats})".
+- Unless -N, verify the output (compile + isolated subprocess import; expected embedded
+  data paths are the first five discovered data files). Exit 0 on success.
+
+PUBLIC INTERFACE
+- Public constants, exact: IGNORED_DIR_NAMES = frozenset({"__pycache__", ".pytest_cache",
+  ".mypy_cache", ".ruff_cache", ".git", ".hg", ".svn", ".venv", "venv", "env", ".tox",
+  ".nox", "build", "dist", "node_modules"}); IGNORED_DIR_SUFFIXES = (".egg-info",
+  ".dist-info"); IGNORED_FILE_SUFFIXES = (".pyc", ".pyo", ".pyd"); IGNORED_FILE_NAMES =
+  frozenset({".DS_Store", "Thumbs.db"}); FIXED_WORKERS = 4; BINARY_EXTENSIONS frozenset:
+  ttf otf woff woff2 eot png jpg jpeg gif webp ico bmp tiff pdf zip gz tar bz2 xz 7z so dll
+  dylib exe bin pyc pyo pyd wasm sqlite sqlite3 db mp3 mp4 wav ogg; DIRECTIVE_COMMENT_RE:
+  case-insensitive regex matching "# <directive>" comments where directive is "!", "-*- ...
+  coding[:=] ... -*-", "coding[:=] token", "type:", "noqa", "pylint:", "mypy:", "pyright:",
+  "fmt:" or "ruff:"; PYTHON_KEYWORDS_AND_BUILTINS = frozenset of all Python keywords plus
+  reserved generated names "read_data_bytes", "read_data_text", "_PACKAGE_TEXT_DATA",
+  "_PACKAGE_BINARY_DATA_B64".
+- is_directive_comment(comment_text: str) -> bool.
+- Frozen dataclasses: DataFileEntry(rel_path: str, is_binary: bool, text_content: str |
+  None = None, b64_content: str | None = None); ImportTarget(module: str, symbol: str |
+  None) where symbol None means a whole-module reference; EntryPointSpec(script_name: str,
+  module: str, func_name: str).
+- Dataclasses (mutable; list/set fields via default_factory): StatementRecord(module: str,
+  kind: str, node: cst.BaseStatement | None = None, defined_names: list[str],
+  def_time_refs: set[str], runtime_refs: set[str], order_index: int = 0, rendered_code:
+  str | None = None), kind in {"state", "class", "function", "deferred_state",
+  "type_checking"}; ModuleInfo(module_name: str, file_path: Path, is_package: bool,
+  cst_module: cst.Module, import_bindings: dict[str, ImportTarget], star_imports:
+  list[str], defined_symbols: dict[str, str] (symbol -> "const"|"class"|"func"|"global"),
+  explicit_all: list[str] | None, has_main_guard: bool, main_guard_stmts:
+  list[cst.BaseStatement], future_imports: set[str], external_import_stmts /
+  type_checking_stmts / state_stmts / class_stmts / function_stmts (lists),
+  directive_comments: list[str]).
+- Discovery and analysis:
+  resolve_package_root(input_path: Path) -> tuple[Path, str];
+  discover_files(package_dir: Path, pkg_name: str, exclude_tests: bool = False) ->
+  tuple[list[tuple[str, Path, bool]], list[DataFileEntry]];
+  discover_entry_points(package_dir: Path, pkg_name: str) -> list[EntryPointSpec];
+  analyze_module(mod_name: str, file_path: Path, is_package: bool, pkg_name: str, strip:
+  bool) -> ModuleInfo; build_symbol_table(modules: dict[str, ModuleInfo], pkg_name: str) ->
+  tuple[dict[tuple[str, str], str], dict[tuple[str, str], ImportTarget]].
+- Public transformers: StripCommentsAndDocstringsTransformer(cst.CSTTransformer);
+  ScopeAwareRenameTransformer(cst.CSTTransformer) with METADATA_DEPENDENCIES =
+  (ScopeProvider,) and __init__(module_name: str, pkg_name: str, modules: dict[str,
+  ModuleInfo], canonical_map: dict[tuple[str, str], str], resolved_imports: dict[tuple[str,
+  str], ImportTarget]) -> None.
+- Orchestration: consolidate_package(input_path: Path, output_path: Path | None = None,
+  pkg_name_override: str | None = None, strip: bool = False, exclude_tests: bool = False,
+  verbose: bool = False, progress_cb: Callable[[dict[str, object]], None] | None = None) ->
+  tuple[Path, dict[str, object]]; verify_consolidated_file(output_path: Path, pkg_name:
+  str, expected_data_paths: list[str] | None = None) -> None.
+- CLI: build_arg_parser() -> argparse.ArgumentParser; main(argv: Sequence[str] | None =
+  None) -> int; guard: if __name__ == "__main__": raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- resolve_package_root: input must exist and be a dir else FileNotFoundError("Package
+  directory does not exist: <input>"); a dir containing __init__.py maps to itself and its
+  name; otherwise scan for exactly one candidate child package under the input and
+  input/"src" (real dir, not symlink, name not ignored/not hidden/not in {"tests", "test",
+  "docs", "scripts"}, contains __init__.py); zero or several candidates raise ValueError
+  ("Could not find a Python package (__init__.py) in '<input>'. Pass the package directory
+  directly.").
+- discover_files: os.walk(followlinks=False); prune symlinked and ignored dirs in-place;
+  skip symlinked files and ignored names/suffixes; exclude_tests drops tests/test dirs and
+  test_*.py / tests.py. Module names: __init__.py -> containing package (pkg or pkg.sub),
+  other files -> pkg.<dotted path>.<stem>. Data files: binary when suffix (lowercase) is in
+  BINARY_EXTENSIONS or the bytes contain NUL, else UTF-8 text (UnicodeDecodeError falls
+  back to binary); binary content is base64-encoded. Sort modules root-package-first then
+  by name; data files by posix rel_path.
+- discover_entry_points: search roots are package_dir.parent, plus its parent when it is
+  named "src". Sources (each file individually failure-tolerant, symlinks skipped):
+  pyproject.toml [project.scripts] and [tool.poetry.scripts] (tomllib); setup.cfg
+  [options.entry_points] console_scripts (configparser); setup.py entry_points dict parsed
+  with LibCST via a visitor collecting the console_scripts string list; sorted "*.dist-info"
+  dirs (found with an os.scandir-based glob helper) whose normalized stem (lower, "-" ->
+  "_") equals the normalized package name, reading entry_points.txt [console_scripts].
+  Specs parse as "module:func" or "name = module:func" (function name taken before the
+  first "."), kept only when the module is the package or a submodule; dedupe in order.
+- analyze_module: cst.parse_module(file bytes); when strip, first apply the strip
+  transformer. Collect header directive comments (excluding shebang/coding) and every
+  `global` declaration name as a "global" defined symbol. Classify top-level statements:
+  ClassDef -> class record; FunctionDef -> function record; main guards (either operand
+  order of __name__ == "__main__") are recorded, body kept only for pkg and pkg.__main__;
+  TYPE_CHECKING guards (TYPE_CHECKING or typing.TYPE_CHECKING) keep their non-internal-
+  import statements; if/try blocks containing only imports/pass go to external imports;
+  multi-small-statement lines are split (leading lines keep to the first fragment, trailing
+  whitespace to the last); __all__ = static string list/tuple (Assign or valued AnnAssign)
+  is captured and dropped; Assign/AnnAssign/AugAssign become state records with extracted
+  target names; bare string Expr (docstrings) and Pass are dropped; relative imports are
+  resolved to absolute names (packages drop their last component).
+- Import classification: `import a.b as c` with internal target records binding c ->
+  module a.b (without asname: top-level name -> top module) and is removed; external
+  aliases stay. `from M import x as y`: __future__ recorded and removed; internal M
+  (relative levels resolved) with * records a star import; internal symbol imports record
+  y -> ImportTarget(M, x); external statements pass through.
+- build_symbol_table: a module's exports are explicit __all__ or its non-underscore
+  defined symbols plus import bindings, plus (transitively, cycle-safe) star imports.
+  resolved_imports maps (module, local name) -> ImportTarget from direct bindings and
+  non-shadowed star exports; re-export chains are followed to the defining module
+  (cycle-safe); a target naming a known submodule (module + "." + symbol, symbol not
+  defined there) is retargeted to the whole submodule. Canonical naming: used names start
+  as PYTHON_KEYWORDS_AND_BUILTINS; every symbol defined in exactly one module keeps its
+  name (first pass); for collisions (sorted, deterministic): the root package keeps the
+  bare name if it defines the symbol, else the owner the root re-exports keeps it; every
+  other owner gets "<prefix>_<sym>" with prefix = package name for the root owner, else
+  the owner path relative to the package with "." -> "_", appending _2, _3, ... on
+  further clashes.
+- Strip transformer: remove non-directive comments from EmptyLine and TrailingWhitespace;
+  strip leading docstrings of module/class/function (SimpleString or ConcatenatedString,
+  never bytes-prefixed), reattaching preserved directive comments to the following
+  statement or suite footer; an emptied suite body becomes pass; an emptied module body is
+  removed (directives move to the footer).
+- ScopeAwareRenameTransformer (run over MetadataWrapper): rewrite only names whose
+  ScopeProvider assignments resolve to module-global/import scope (no assignments counts
+  when defined or imported at module level; Function/Class/Comprehension-scope shadows
+  suppress rewriting; ImportAssignment always counts). Apply canonical renames to global
+  definitions, `global` declarations and free references; resolve dotted reads through
+  internal module bindings: base.a.b becomes the canonical name of b in module base.a, or
+  sys.modules["base.a.b"] when that is a submodule; standalone internal submodule
+  references become sys.modules["<mod>"] subscripts; inside function bodies lazy internal
+  imports are rewritten to assignments from sys.modules[...] or canonical-name aliases and
+  emptied statements are removed; non-root dunders are literalized (__name__ -> module
+  name, __path__ -> ["__consolidated__:<mod>"] for packages else [], __package__ ->
+  package name; same for dunders imported from internal modules); attribute-write targets
+  (obj.attr = ...) are never rewritten at the base.
+- Reference collection (_collect_refs): names referenced; attribute bases only; keyword
+  argument values only; for defs: decorators, return annotations, parameter annotations
+  and defaults always, bodies only when skip_function_bodies is False (lambdas likewise).
+- Records from transformed modules: classes -> def_time_refs from bases + keywords +
+  decorators + non-def class-body statements, runtime_refs from the whole class;
+  functions -> def_time_refs from decorators + parameter defaults, runtime_refs from the
+  body; state records -> defined_names from targets (AugAssign also counts its targets as
+  runtime refs), runtime_refs from assigned values; the pass re-drops docstrings, __all__
+  assignments, imports, import-only if/try and Pass.
+- Ordering: fixpoint-partition state records into immediate (no runtime ref to any
+  class/function canonical name nor to any deferred variable) vs deferred; split deferred
+  again into class-deferred vs function-deferred (transitive function-name dependence).
+  Immediate and function-deferred lists use the intra-module-order-respecting toposort
+  (edges: same-module original order; cross-module name dependencies; heap-based Kahn;
+  unreached cycle members appended in original order). Classes plus class-deferred state
+  are toposorted together (dep sets: def_time_refs for classes, runtime_refs for state).
+  Functions are toposorted on transitively expanded def-time dependencies (walking
+  function runtime maps, then class runtime maps, breadth-first, cycle-safe).
+- Output layout: final_source = "\n\n".join(sections).rstrip() + "\n"; each section opens
+  with banner lines "# " + 76 "=" around "# N. Title":
+  1. "Imports": root module shebang/coding directives, banner, merged import block, then
+     preserved directive comments. Merging: one sorted "from __future__ import ..."
+     line; plain imports and from-imports split into stdlib vs third-party groups by
+     sys.stdlib_module_names (getattr fallback frozenset), sorted by (module, alias);
+     "from X import *" kept; from-import items merged and sorted, one line when <= 96
+     chars else a parenthesized block with 4-space-indented items and trailing commas;
+     blank line between the groups; then deduplicated verbatim fallback blocks
+     (import-only if/try statements); then "if TYPE_CHECKING:" with deduplicated
+     statements indented 4. base64, sys and types are always imported; typing's
+     TYPE_CHECKING when any module has such content.
+  2. "Constants & module state": immediate state records; then every deferred variable
+     as "<name> = None  # deferred initialization"; then `global` variables (canonical
+     names) not already predeclared as "<name> = None  # module global".
+  3. "Package data files": dict literals _PACKAGE_TEXT_DATA: dict[str, str] and
+     _PACKAGE_BINARY_DATA_B64: dict[str, str] (repr-ed keys/values); then
+     read_data_bytes(rel_path: str) -> bytes and read_data_text(rel_path: str, encoding:
+     str = 'utf-8') -> str, both normalizing keys via rel_path.replace('\\', '/').
+     lstrip('./'), preferring the matching table (b64-decode for bytes; text direct,
+     b64 decoded with the encoding otherwise) and raising FileNotFoundError("Embedded
+     package data file not found: {rel_path}") otherwise.
+  4. "Classes": the class+class-state toposort, each record followed by a blank line.
+  5. "Functions": toposorted functions (blank line after each); "# --- Drop-in package
+     metadata & submodule aliases ---" and the submodule registry; then, when present,
+     "# --- Deferred module-level state ---" with the function-deferred records and a
+     generated _sync_deferred_submodule_attrs() call copying deferred values onto the
+     submodule proxies.
+  6. "CLI entry points": only when an entry resolved.
+  7. "__main__ guard": only when section 6 exists: if __name__ == "__main__": then
+     "    raise SystemExit(main())".
+- Submodule registry: root re-export aliases "<local> = <canonical>" for root imports
+  whose canonical name differs; __all__ = root explicit __all__ or the sorted union of
+  non-underscore root-defined symbols and root import names; __path__ =
+  ['__consolidated__:<pkg>']; "if __name__ != '__main__': __package__ = __name__";
+  _CONSOLIDATED_CHILDREN mapping parent module -> [(short name, is_package), ...]; class
+  _ConsolidatedSubmoduleFinder(path) raising ImportError unless path starts with
+  "__consolidated__:", whose iter_modules(prefix) yields (prefix + child, is_pkg),
+  appended to sys.path_hooks when absent; _register_consolidated_submodules() creating a
+  types.ModuleType per non-root module (sorted), setting __path__ for packages, __package__,
+  __file__ = globals().get('__file__', ''), optional __all__, copying defined and imported
+  internal symbols from globals() (guarded membership checks), registering sys.modules
+  entries plus an alias under the consolidated module's own name when imported, and
+  wiring children onto parent modules without clobbering non-module attributes.
+- CLI section: map discovered entry points to canonical function names present among the
+  parsed functions; fallbacks in order: a canonical "main", "cli" or "app" defined in
+  pkg.__main__ or pkg; finally the original main-guard statements inlined into a generated
+  main(). Emit helper _invoke_entry(func, takes_arg: bool, argv: list[str] | None) -> int
+  that calls func(argv) when the target takes an argument, else temporarily rewrites
+  sys.argv = [sys.argv[0] if sys.argv else 'cli', *argv] around func(), and returns
+  0 if rc is None else int(rc). When an entry function is literally named "main", emit
+  the alias "_consolidated_entry_main = main" first and dispatch through the alias.
+  Multiple entries build {script name: (function, takes_arg)} dispatched on
+  os.path.basename(sys.argv[0]) with the first entry as default; a single entry is called
+  directly. takes_arg is true when the function has positional params or *args.
+- consolidate_package pipeline: resolve root; pkg name = override or detected; output =
+  output_path or Path(f"{pkg_name}.py"); discover entry points and files (ValueError "No
+  Python files found in {package_dir}" when empty); Phase 1 parse all modules in parallel;
+  Phase 2 symbol table (warn event with per-symbol "Renamed <mod>.<orig> -> <canon>"
+  details when collisions exist); Phase 3 rewrite all modules in parallel against
+  picklable per-module stubs (name, is_package, defined_symbols); Phase 4 partition and
+  order; Phase 5 assemble. Worker pool: ProcessPoolExecutor(max_workers=FIXED_WORKERS)
+  with ThreadPoolExecutor fallback on (OSError, PermissionError) (restricted hosts such
+  as Termux); worker results are picklable dataclasses reassembled in discovery order.
+- Validation and write: cst.parse_module(final_source) and compile(final_source,
+  str(final_output), "exec") must pass; write atomically: mkdir parents, NamedTemporaryFile
+  (mode "w", encoding "utf-8", dir=parent, prefix=".{stem}.", suffix=".tmp",
+  delete=False), write + flush + os.fsync, chmod 0o644, os.replace, unlink temp on failure
+  (OSError suppressed). Stats dict keys: package_name, modules, data_files, classes,
+  functions, collisions_resolved, has_cli, workers, output_bytes.
+- verify_consolidated_file: compile() the output; run [sys.executable, "-c", probe,
+  resolved_path, pkg_name, *expected_data_paths] with cwd in a fresh TemporaryDirectory.
+  The probe loads the file by path (importlib.util.spec_from_file_location) under pkg_name,
+  asserts __all__ exists and all its symbols are present, __path__ exists, read_data_bytes
+  and read_data_text are callable, each expected data path yields bytes, and prints
+  "VERIFIED_OK module=<pkg> exports=<n> submodules=<m>"; non-zero exit raises RuntimeError
+  embedding captured stdout/stderr.
+- Internal helpers (exact, load-bearing): _scandir_glob(root: Path, pattern: str, *,
+  recursive: bool = False) -> Iterator[Path] (os.scandir-based Path.glob/rglob drop-in:
+  *, ?, [...] and whole-component ** semantics, dotfiles matched, ** does not descend
+  symlinked dirs; NotImplementedError for absolute patterns; ValueError for an empty
+  non-recursive pattern or ** inside a component); _dotted_name_to_str(node) -> str;
+  _resolve_relative_module(current_module: str, is_package: bool, level: int, mod_str:
+  str) -> str; _extract_target_names(target) -> list[str]; _extract_string_list(expr) ->
+  list[str] | None; _collect_refs(node, skip_function_bodies: bool = False) -> set[str];
+  _is_main_guard(node: cst.If) -> bool; _is_type_checking_guard(node: cst.If) -> bool;
+  _suite_stmts(suite) -> list[cst.BaseStatement]; _contains_only_imports(stmt) -> bool;
+  _parse_entry_spec(spec: str, script_name: str, pkg_name: str) -> EntryPointSpec | None;
+  _is_internal_module(mod_name: str, pkg_name: str) -> bool; _toposort_records(records,
+  dep_key_getter) -> list; _sort_state_records_respecting_intra_module_order(records) ->
+  list; _render_cst_stmt(stmt) -> str (cst.Module wrapper, code stripped of newlines);
+  _render_record(rec) -> str; _format_imports_section(modules, needs_base64, needs_sys,
+  needs_types, needs_pkgutil, has_type_checking) -> str; _format_data_section(data_files)
+  -> str; _format_submodule_registry(pkg_name, modules, canonical_map, resolved_imports)
+  -> str; _format_deferred_submodule_sync(pkg_name, modules, canonical_map,
+  resolved_imports, deferred_names) -> str; _detect_callable_accepts_arg(func_node) ->
+  bool; _format_cli_section(pkg_name, modules, canonical_map, entry_points,
+  function_nodes=None, function_accepts_arg=None) -> tuple[str, bool];
+  _parse_module_worker(mod_name, file_path, is_package, pkg_name, strip);
+  _transform_module_worker(mod_name, source_code, is_package, pkg_name, stubs,
+  canonical_map, resolved_imports); _create_worker_executor(max_workers: int =
+  FIXED_WORKERS) -> Executor; _parse_stmt_codes(codes: list[str]) -> list; CST visitors
+  _GlobalNameCollector, _NameRefCollector, _SetupPyEntryPointVisitor; frozen _ModuleStub;
+  picklable _ParsedModuleResult and _TransformedModuleResult.
+
+EDGE CASES & ERROR HANDLING
+- Symlinks are never followed or embedded (dirs pruned, files skipped, entry-point sources
+  skipped); VCS/cache/build/venv dirs and egg-info/dist-info dirs are pruned.
+- Data files failing UTF-8 decode are embedded as base64 binary; NUL bytes force binary.
+- Entry-point discovery is individually failure-tolerant per source file (except: pass).
+- Cyclic import/star chains and toposort cycles are tolerated (visited sets; leftover
+  records appended in original order).
+- Non-root __name__/__path__/__package__ references must be literalized so the merged
+  file behaves as a single module.
+- Errors: FileNotFoundError/ValueError for bad input dirs, ValueError when no Python
+  files, RuntimeError on verification failure; with -j all become exit code 1.
+
+NON-FUNCTIONAL
+- Deterministic output: sorted iteration everywhere, discovery-order reassembly, stable
+  heap-based toposorts; identical inputs produce identical output bytes. Atomic
+  replace-on-write with fsync and temp cleanup. 4-worker process pool with thread
+  fallback; progress callback is optional (library-reusable API). Runs on Linux/Termux."""
 
 from __future__ import annotations
 import argparse

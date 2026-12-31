@@ -1,4 +1,405 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: chafa.py, a single-file chafa clone for terminal images.
+
+PURPOSE & SCOPE
+- Standalone CLI (shebang "#!/data/data/com.termux/files/usr/bin/env
+  python", "from __future__ import annotations", Python 3.11+) that
+  renders image files as terminal graphics in four formats: Unicode
+  symbol art ("symbols"), sixels, kitty graphics, and iTerm2 inline
+  images. Mirrors the real chafa CLI's flags.
+- Dependencies: numpy, Pillow (Image, ImageColor, ImageOps), loguru.
+  Configure loguru at import time exactly as: logger.remove();
+  logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"),
+  format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>"). No other logging calls exist.
+
+CLI SURFACE (build_arg_parser() -> argparse.ArgumentParser, description
+"Show images in your terminal (single-file chafa clone).")
+- "files": nargs="*", metavar="FILE", help "image file(s) or
+  director(ies) to scan recursively (default: current directory), or - for stdin".
+- "-s/--size" default=None metavar="WxH" help "output size in cells";
+  "-c/--colors" default=None metavar="MODE" help "none|2|8|16/8|16|240|
+  256|full (default: auto)"; "-f/--format" default=None metavar="FMT"
+  help "symbols|sixels|kitty|iterm|auto (default: symbols or
+  auto-detected)".
+- "-S/--symbols" / "-F/--fill": default=None, metavar="SPEC", help
+  "output symbols (see below)" / "fill symbols for gradients".
+- "-C/--color-space": choices=["rgb", "din99d"], default=None, help
+  "color distance metric (default: din99d)".
+- "-w/--work": type=int, default=None, metavar="1..9", help "work
+  factor; 1-2 uses nearest-neighbor scaling (default: 5)".
+- "-d/--dither": choices=["none", "ordered", "diffusion", "noise"],
+  default=None, help "dither mode (default: none)"; "-D/
+  --dither-intensity": type=float, default=None, metavar="0..1", help
+  "dither intensity (default: 1.0)"; "-i/--dither-grain": default=None,
+  metavar="WxH", help "dither grain size, 1/2/4/8 (default: 4x4)".
+- "-n/--no-preprocess": dest="preprocess", action="store_false",
+  default=True, help "disable auto-contrast/saturation preprocessing".
+- "-t/--threshold": type=float, default=None, metavar="0..1", help
+  "transparency threshold (default: 0.5; 1.0 = opaque)".
+- "-g/--fg" and "-b/--bg": default=None, metavar="COLOR", help "default
+  foreground/background color".
+- "-G/--fg-only" store_true default False "never emit background
+  colors"; "-I/--invert" store_true "swap foreground and background
+  colors"; "-T/--stretch" store_true "stretch image to fill output
+  dimensions"; "-a/--align" choices=["start", "center", "end"]
+  default=None help "horizontal alignment (default: start)".
+- "-A/--animate": dest="animate", store_true, default=None, help "dump
+  all frames of animated input (default)"; "-l/--still": dest=
+  "animate", store_false; "-V/--version": action="version",
+  version="chafa.py 1.0 (chafa clone)". Default argparse error handling
+  (exit 2 on bad flags).
+
+CORE DATA MODEL (public names pinned exactly)
+- Constants: SYMP_W=8, SYMP_H=8, SYMP_N=64, TRANSPARENT=256, FG_PEN=257,
+  BG_PEN=258, CELL_W=10, CELL_H=20, CROP_PCT_16=5, CROP_PCT_8=10,
+  CROP_PCT_2=20, INTENSITY_MAX=2048 (256*8), FIXED_MULT=4096,
+  _TEXTURE_DIM=16, ESC=chr(27), SEQ_RESET_ATTRS=ESC+"[0m",
+  SEQ_RESET_FG=ESC+"[39m", SEQ_BOLD=ESC+"[1m", SEQ_INVERT=ESC+"[7m".
+- class Mode(Enum): FGBG="none", FGBG_BGFG="2", INDEXED_8="8",
+  INDEXED_16_8="16/8", INDEXED_16="16", INDEXED_240="240",
+  INDEXED_256="256", TRUECOLOR="full". PALETTE_MODES = (INDEXED_8,
+  INDEXED_16_8, INDEXED_16, INDEXED_240, INDEXED_256); FGBG_MODES =
+  (Mode.FGBG, Mode.FGBG_BGFG).
+- DITHER_BASE_INTENSITY: dict[Mode, float] = {FGBG: 1.0, FGBG_BGFG: 1.0,
+  INDEXED_8: 0.5, INDEXED_16_8: 0.25, INDEXED_16: 0.25, INDEXED_240:
+  0.1, INDEXED_256: 0.1, TRUECOLOR: 0.1}.
+- @dataclass Config: width=80, height=24, mode=Mode.TRUECOLOR,
+  color_space="din99d", format="symbols", symbols_spec="block+border+
+  space", fill_spec="", work_factor=0.5, alpha_threshold=128,
+  fg_color=(255,255,255), bg_color=(0,0,0), preprocessing=True,
+  dither_mode="none", dither_intensity=1.0, dither_grain_w=4,
+  dither_grain_h=4, fg_only=False, invert=False, stretch=False,
+  animate=True, align="start"; properties: extract_colors -> mode not in
+  FGBG_MODES; work_factor_int -> int(work_factor * 10 + 0.5).
+- class Palette: __init__(self, kind: str, color_space: str, mode: Mode,
+  fg_rgb: tuple[int,int,int], bg_rgb: tuple[int,int,int],
+  alpha_threshold: int, colors: np.ndarray | None = None). Base table is
+  TERM_256_RGB (259 entries) with base[FG_PEN]=fg_rgb and
+  base[BG_PEN]=bg_rgb, or the caller-supplied array; self.colors is the
+  base converted with rgb_to_din99d unless color_space == "rgb" (int32).
+  self.order selects candidate pens by kind: "fgbg" -> [FG_PEN, BG_PEN];
+  "8" -> 0..7; "16" -> 0..15; "240" -> 16..255; "256" with color_space
+  "rgb" -> [16..255, 0..15]; otherwise 0..min(len(base),256)-1.
+  Methods: _distances(qq) squared euclidean (float32 q2 - 2*q@pal.T +
+  p2); lookup(q, q_alpha) -> pens, TRANSPARENT where q_alpha <
+  alpha_threshold, else nearest self.order color; lookup2 -> (best,
+  second) via stable argsort (both self.order[0] when one candidate);
+  color_of(pens) -> self.colors[clip(pens, 0, len-1)].
+- class Symbol: __slots__=("bg_weight","bitmap","c","cov","fg_weight",
+  "popcount","tags"); __init__(self, c: int, tags: int, cov:
+  np.ndarray) -- 8x8 uint8 coverage mask; bitmap packs the 64 bits
+  row-major (first pixel most significant); popcount = cov.sum();
+  fg_weight = popcount; bg_weight = 64 - popcount.
+- @dataclass Dither: mode="none", intensity=1.0, grain_w=1, grain_h=1;
+  __post_init__ derives gw_shift/gh_shift from {1:0, 2:1, 4:2, 8:3} and
+  builds self.texture: "ordered" -> gen_bayer_matrix(16, intensity);
+  "noise" -> int32 floor((blue_noise - 128.0) * (intensity * 0.1) +
+  0.5) from the 64x64x3 uint8 blue-noise texture; else None (invalid
+  grain values raise KeyError; the CLI validates first).
+- class CellGrid: holds chars, fg, bg arrays. _PrintCtx (slots) buffers
+  runs of repeated characters and tracks current SGR state
+  (queue/flush/reset_attrs/reset_fg).
+
+COLOR PIPELINE
+- def rgb_to_din99d(rgb: np.ndarray) -> np.ndarray: sRGB (0..255) ->
+  linear (c/12.92 for c <= 0.04045 else ((c+0.055)/1.055)**2.4) ->
+  XYZ (x=0.4124564r+0.3575761g+0.1804375b, y=0.2126729r+0.7151522g+
+  0.0721750b, z=0.0193339r+0.1191920g+0.9503041b) -> x'=1.12x-0.12z ->
+  Lab with eps=216/24389, kappa=24389/27, Xn_inv=1/(1.12*0.95047-
+  0.12*1.08883), Zn_inv=1/1.08883 (cbrt above eps, else (kappa*t+16)/
+  116); L=116fy-16, a=500(fx-fy), b2=200(fy-fz); L99=325.22*ln(1+
+  0.0036*L), ee=sin40*a+cos40*b2, f=1.14*(sin40*b2-cos40*a) with
+  sin40=0.6427876096865393, cos40=0.766044443118978; chroma=22.5*ln(1+
+  0.06*sqrt(ee*ee+f*f)); hue=(atan2(f,ee)+0.8726646) mod 6.283185;
+  output L=floor(L99*2.5+0.5), a=floor(chroma*cos(h)*2.5+128.5), b=
+  floor(chroma*sin(h)*2.5+128.5); stacked, clipped 0..255, uint8.
+- def brightness(col: np.ndarray, color_space: str) -> np.ndarray:
+  din99d -> col[...,0].astype(int64) * 255 // 250; else col.sum(-1) // 3.
+- _TERM_256_FIRST16 (hex): 000000, 800000, 007000, 707000, 000070,
+  700070, 007070, C0C0C0, 404040, FF0000, 00FF00, FFFF00, 0000FF,
+  FF00FF, 00FFFF, FFFFFF. _build_term_256() appends the 6x6x6 cube over
+  _CUBE_STEPS [00, 5F, 87, AF, D7, FF], then the 24-step gray ramp
+  (0x08 + 10*i), then rows for pens 256..258: (0x80,0x80,0x80),
+  (0xFF,0xFF,0xFF), (0x00,0x00,0x00). TERM_256_RGB = uint8 array of it.
+
+SYMBOL SYSTEM
+- Tag bit constants (exact names/values): TAG_NONE=0; TAG_SPACE=1<<0;
+  TAG_SOLID=1<<1; TAG_STIPPLE=1<<2; TAG_BLOCK=1<<3; TAG_BORDER=1<<4;
+  TAG_DIAGONAL=1<<5; TAG_DOT=1<<6; TAG_QUAD=1<<7; TAG_HHALF=1<<8;
+  TAG_VHALF=1<<9; TAG_HALF=TAG_HHALF|TAG_VHALF; TAG_INVERTED=1<<10;
+  TAG_BRAILLE=1<<11; TAG_TECHNICAL=1<<12; TAG_GEOMETRIC=1<<13;
+  TAG_ASCII=1<<14; TAG_ALPHA=1<<15; TAG_DIGIT=1<<16;
+  TAG_ALNUM=TAG_ALPHA|TAG_DIGIT; TAG_NARROW=1<<17; TAG_WIDE=1<<18;
+  TAG_AMBIGUOUS=1<<19; TAG_UGLY=1<<20; TAG_LEGACY=1<<21;
+  TAG_SEXTANT=1<<22; TAG_WEDGE=1<<23; TAG_LATIN=1<<24;
+  TAG_IMPORTED=1<<25; TAG_OCTANT=1<<26; TAG_EXTRA=1<<30;
+  TAG_BAD=TAG_AMBIGUOUS|TAG_UGLY; TAG_ALL=~(TAG_EXTRA|TAG_BAD)&0xFFFFFFFF.
+- TAG_NAMES: dict[str, int] (insertion order matters for prefix
+  matching): all, none, space, solid, stipple, block, border, diagonal,
+  dot, quad, half, hhalf, vhalf, inverted, braille, sextant, wedge,
+  technical, geometric, ascii, alpha, digit, narrow, wide, ambiguous,
+  ugly, extra, alnum, bad, legacy, latin, import, imported, octant.
+- SYM_DATA_B64: module constant, base64 text whose zlib-decoded payload
+  has one line per symbol, "cp tags bitmap" in hex (code point, tag
+  mask, 64-bit coverage bitmap), carrying the precomputed coverage of
+  the built-in Latin/block/border/diagonal/dot/quad/half/technical/
+  geometric set; embed an equivalent table in this exact format (e.g.
+  derived from chafa's symbol data). BLUE_NOISE_B64: base64+zlib
+  64*64*3 uint8 blue-noise texture for dither mode "noise".
+- def all_symbols() -> dict[int, Symbol] (cached in _SYMBOLS): parse
+  SYM_DATA_B64 into Symbols via _cov_from_bitmap (bitmap -> 8x8 bits,
+  first pixel most significant); generate braille U+2800..U+28FF (tag
+  TAG_BRAILLE, _gen_braille: dots left=(0,1,2,6), right=(3,4,5,7) per
+  row r, each dot fills columns 1-2 or 5-6 of row 2r); sextants
+  U+1FB00..U+1FB3A (tags TAG_LEGACY|TAG_SEXTANT, _gen_sextant: value b
+  = c-0x1FB00+1, skipping the gaps after 20 and 41; six 3x2 cells,
+  cell (y,x) fills rows y*3+v (minus 1 when > 3) and columns x*4+u);
+  octants for every 8-bit pattern whose _octant_bits_to_cp lands in
+  U+1CD00..U+1CFFF (tags TAG_LEGACY|TAG_OCTANT, _gen_octant: pixel
+  (y,x) belongs to bit (y & ~1) + ((x >> 2) & 1)).
+- _octant_bits_to_cp(bits): _OCTANT_MAP (reproduce verbatim from the
+  source) maps 25 patterns to exact code points: 0x00->U+00A0, 0xFF->
+  U+2588, the standard block/quarter/triangular elements (U+2580,
+  U+2582, U+2584, U+2586, U+258C, U+2590, U+2596-U+259F) and the
+  remaining patterns to the U+1CEA0/U+1CEA3/U+1CEA8/U+1CEAB and
+  U+1FBE6/U+1FBE7/U+1FB82/U+1FB85 legacy octant slots. Other bits map
+  to ((bits - lo) & 0xFFFF) | 0x1CD00, lo = bisect position in the
+  sorted map keys.
+- _default_tags(c) (helper, not used by the live path -- the shipped
+  table carries its own tags): WIDE when east_asian_width in ("W","F");
+  AMBIGUOUS when category in (Mn, Mc, Me, Cf) or inside the explicit
+  _AMBIGUOUS_RANGES table; UGLY inside _UGLY_RANGES (2600-26FF,
+  1F000-1FB3B, 1FBCB-1FFFF, 534D) or _META_RANGES (0640, 2FF0-2FFF);
+  ASCII when c <= 0x7F; else 2300-23FF TECHNICAL, 25A0-25FF GEOMETRIC,
+  2800-28FF BRAILLE, 1FB00-1FB3B SEXTANT; ALPHA/DIGIT from
+  chr(c).isalpha()/isdigit(); NARROW when not WIDE.
+- Selector mini-language (_parse_selectors_new(spec) -> (list[
+  _Selector], do_clear)): tokens separated by spaces/commas; "-" and "+"
+  set remove/add mode for subsequent tokens; the first bare token (no
+  +/- yet) sets do_clear=True and switches to add mode (it replaces
+  existing selectors). "[...]" is a set of literal characters, one range
+  selector per character, backslash escapes; unclosed -> ValueError(
+  "Syntax error in symbol selector set."). Other tokens match
+  [a-zA-Z0-9.]+; a token whose lowercase form prefixes a TAG_NAMES key
+  (first key in insertion order wins) selects that tag; otherwise hex
+  code points ("u"/"U"/"0x" prefixes optional), single or "A..B" range.
+  Bad tokens raise ValueError("Syntax error in symbol tag selectors.")
+  or ValueError("Unrecognized symbol tag '{token}'.").
+- def char_is_selected(c, tags, selectors) -> bool: reject c == 0x09,
+  non-printable characters, categories Mn/Me/Cf, bidirectional R/AL;
+  auto_exclude starts as TAG_BAD; a tag selector matching the symbol
+  clears those bits from auto_exclude and sets selected = sel.additive;
+  a range selector containing c sets selected = sel.additive; tags &
+  auto_exclude finally forces False.
+- def apply_selectors(existing, spec): parse; return the new selectors
+  when do_clear else existing + new. def build_symbol_map(selectors) ->
+  list[Symbol]: all_symbols() sorted by code point, filtered by
+  char_is_selected, then sorted by (popcount, code point).
+- _find_blank_char: 0x20 when present in either list, else the fill/
+  symbol with popcount closest to 0, else 0x20. _find_solid_char:
+  0x2588 when present; else the fill symbol closest to popcount 64
+  within 32; else the max-popcount symbol (ties -> lower code point)
+  with 64-popcount <= 32; else 0. _closest_popcount(sorted_syms, target):
+  index of the closest popcount (binary search, ties prefer the lower
+  index); -1 for an empty list.
+
+DITHERING
+- gen_bayer_matrix(size, magnitude): recursive Bayer pattern (TL value,
+  BR +step, TR +2*step, BL +3*step, step * 4 per level), normalized to
+  int((m - size*size/2) * (256/(size*size)) * magnitude + 0.5).
+- apply_texture_dither(pix, dither): per-pixel additive offsets indexed
+  by ((coord >> grain_shift) & (n-1)); noise 3-channel, ordered
+  1-channel; rgb = max(0, min(255, rgb + clip(mod,0,255) -
+  clip(-mod,0,255))).
+- fs_dither(pix, palette, dither): serpentine Floyd-Steinberg over
+  grain-blocks; per block: incoming error added, out-of-range values
+  folded into the error, block mean quantized with palette.lookup at
+  full alpha; new error = (carried >> grain_shift) + trunc((mean -
+  palette color) * intensity), split 7/16 to the next block in scan
+  direction, 1/16 down-next, 5/16 down-same, 3/16 down-previous; scan
+  direction flips per block row; zero-alpha blocks are skipped.
+
+SYMBOL RENDERING PIPELINE
+- def tuck_and_align(src_w, src_h, dest_w, dest_h, stretch,
+  align='start') -> (px, py, pw, ph): stretch -> (0, 0, dest_w, dest_h);
+  else ratio = min(dest_w/src_w, dest_h/src_h), pw = min(ceil(src_w *
+  ratio), dest_w), ph = min(ceil(src_h * ratio), dest_h), offsets via
+  _align_dim (start 0, center (dest-size)//2, end dest-size; 0 when
+  size >= dest).
+- def prepare_work_pixels(img, cfg, palette) -> np.ndarray: canvas is
+  (cfg.height*8, cfg.width*8, 4) uint8. Placement is computed against
+  (cfg.width*10, cfg.height*20), px/py floored to cell multiples, pw/ph
+  rounded up to cell multiples, then converted to 8x8-cell units
+  (divide by CELL_W/CELL_H, multiply by SYMP_W/SYMP_H) and clamped.
+  Resampling NEAREST when cfg.work_factor_int < 3 else BOX. Background
+  is cfg.bg_color with alpha 0; the scaled image is pasted; alpha is
+  composited over bg_color (round-to-nearest; fully transparent pixels
+  become bg_color). Preprocessing: boost_saturation (p = sqrt(0.299r^2
+  + 0.587g^2 + 0.144b^2) per pixel; rgb = clip(p + (rgb-p)*2, 0, 255))
+  for modes INDEXED_16/16_8/8; histogram bounds over opaque pixels
+  (alpha > 127) of v = 3r+4g+b across INTENSITY_MAX bins, cropping
+  CROP_PCT_16/8/2 percent of samples from each end; _normalize_rgb
+  (fixed-point stretch by FIXED_MULT, subtract lo//8, clip 0..255) for
+  modes INDEXED_16/16_8/8/FGBG/FGBG_BGFG. Then texture dither for
+  ordered/noise; then, when palette is not None and color_space is
+  "din99d", convert work RGB with rgb_to_din99d; finally fs_dither when
+  mode is "diffusion" and palette is not None.
+- def render_symbol_cells(work, symbols, fill_symbols, cfg, fg_palette,
+  bg_palette) -> CellGrid: cells = work reshaped (R, 8, C, 8, 4) ->
+  (N, 64, 4). For every symbol (chunked 64 at a time) compute the
+  least-squares error sum_on (P - fgcol)^2 + sum_off (P - bgcol)^2 via
+  sufficient statistics (per-cell sums P/P2 and alpha sums, per-symbol
+  on-sums Son/Qon/Aon, weights fg_weight/bg_weight). fgcol/bgcol per
+  (cell, symbol): broadcast cfg.fg_color/cfg.bg_color (converted to the
+  active color space) when fg_only or FGBG mode; palette-quantized
+  per-symbol mean colors when mode is INDEXED_16_8 and not fg_only;
+  raw integer mean colors otherwise. Keep the argmin symbol per cell;
+  recompute the winner's mean colors/alphas. Pens: TRUECOLOR packs
+  (r<<16 | g<<8 | b | a<<24) as uint32; FGBG uses FG_PEN/BG_PEN; other
+  modes quantize with fg_palette.lookup (and bg_palette.lookup for
+  INDEXED_16_8, where cells with fg == bg in pens 8..15 switch to the
+  solid char and the 8-color bg pen). fg_only forces bg to 0x00808080
+  packed (truecolor) or TRANSPARENT. Featureless cells (char 0x20 or
+  0x2588 or fg == bg) are re-filled from fill_symbols when any exist
+  (below); cells still featureless become the blank char, and when the
+  blank char is 0x20 their fg is inherited from the cell to the left
+  (TRANSPARENT -> FG_PEN; truecolor sets the alpha byte 0xFF).
+- _apply_fill: mean color/alpha per cell (sums // 64); truecolor sets
+  fg = bg = packed mean and the fill symbol closest to popcount 0.
+  Palette modes take the two best palette candidates (lookup2;
+  INDEXED_16_8 reconciles with the 8-color bg palette); FGBG modes use
+  FG_PEN/BG_PEN. The best mix step i in 0..64 of (cand0*(64-i) +
+  cand1*i)//64 minimizes squared error to the mean (FGBG uses 64-i);
+  choose the fill symbol with popcount closest to i, preferring the
+  inverted reading (closest to 64-i, swapped pens) when it fits better
+  and inversion is allowed (not FGBG, not INDEXED_16_8); cand0/cand1
+  swap to the chosen pens when i is 0 or 64.
+- _apply_fill_fg_only: fg from the mean (packed or palette lookup), bg
+  0x00808080/TRANSPARENT; the fill symbol popcount nearest to the mean
+  brightness (brightness()*64+128)//255, flipped to 64-n when the
+  default fg is darker than the default bg.
+- def print_symbol_rows(grid, cfg, symbols, fill_symbols) -> str: one
+  output line per cell row. _PrintCtx run-length-buffers characters and
+  emits SGR changes only on state transitions. Rows start and end with
+  SEQ_RESET_ATTRS (or SEQ_RESET_FG when fg_only) for every mode except
+  FGBG. Per cell: TRUECOLOR thresholds each pen's alpha byte at
+  cfg.alpha_threshold, emits fg/bg swapped with invert when fg is
+  transparent and bg is not, and queues 0x20 when both are transparent;
+  INDEXED_* modes swap pens with invert when fg is TRANSPARENT;
+  INDEXED_16_8 additionally sets bold when the fg pen is 8..255;
+  FGBG_BGFG substitutes the blank/solid symbol at row ends and inverts
+  when bg == FG_PEN; FGBG emits bare characters with no attributes.
+- SGR emission (_sgr_fg/_sgr_bg/_sgr_fgbg; _emit_attrs treats pen
+  transparency via _pen_transparent -- truecolor: alpha byte 0; others:
+  pen == TRANSPARENT; attribute changes flush the pending run):
+  truecolor "ESC[38;2;r;g;b" / "ESC[48;2;r;g;b" / combined with ";";
+  INDEXED_256/240 "ESC[38;5;n" / "ESC[48;5;n"; INDEXED_16_8 fg
+  "ESC[(pen&7)+30" / bg "ESC[pen+40"; other 16-color modes use
+  _aix16fg (pen+30 if pen < 8 else pen+82) / _aix16bg (pen+40 if
+  pen < 8 else pen+92); _unpack(pen) -> (r, g, b, a).
+
+PIXEL GRAPHICS FORMATS
+- _scaled_placement(img, cfg, W, H): RGBA canvas; tuck_and_align against
+  (W, H); NEAREST when work_factor_int < 3 else BOX; when
+  cfg.alpha_threshold < 1 composite over bg_color and set alpha 255.
+- def render_sixel(img, cfg) -> str: W = cfg.width*10, H = cfg.height*20;
+  PIL quantize to n_colors per mode (FGBG/FGBG_BGFG 2, INDEXED_8 8,
+  INDEXED_16_8 and INDEXED_16 16, INDEXED_240 240, INDEXED_256 and
+  TRUECOLOR 256) with MEDIANCUT, FLOYDSTEINBERG when dither_mode !=
+  "none"; header "ESC P0;1;0q" then '"1;1;{W};{H}'; one color def per
+  used pen "#pen;2;r;g;b" with levels (v*100+127)//255; 6-row bands
+  (height rounded up to 6 with transparent padding); per band, per pen,
+  RLE rows of bytes 0x3F+colbits (colbits = OR of 1<<row over selected
+  pixels; runs >= 4 as "!{count}{byte}", count <= 255); pen runs joined
+  by "$", bands by "-", terminator "ESC \"; the first pen of the first
+  and last band always flushes the full width W.
+- def render_kitty(img, cfg) -> str: header
+  "ESC_Ga=T,f=32,s={W},v={H},c={cfg.width},r={cfg.height},m=1,q=2ESC\"
+  then the RGBA canvas bytes base64-encoded in chunks of 510 payload
+  bytes, each as "ESC_Gm=1;{chunk}ESC\", final "ESC_Gm=0ESC\".
+- def render_iterm(img, cfg) -> str: PNG-encode the canvas
+  (optimize=True) and emit "ESC]1337;File=inline=1;width={cfg.width};
+  height={cfg.height};preserveAspectRatio=0:{base64}" + chr(7).
+
+IMAGE I/O AND RUN FLOW
+- def load_image(path: str) -> Image.Image: "-" reads sys.stdin.buffer,
+  else Path(path).read_bytes(); Image.open on BytesIO; img.load();
+  single-frame images are passed through ImageOps.exif_transpose.
+- def iter_frames(img, animate): n_frames <= 1 or not animate -> a
+  single RGBA copy; else seek each frame and convert to RGBA.
+- _parse_size(val, term_w, term_h): "auto" -> terminal size; regex
+  ^(\d*)x(\d*)$ with missing halves becoming 1 << 30; else ValueError(
+  "Size must be [width]x[height], e.g. 80x25, 80x or x25.").
+  _parse_color(val, what): 6 hex digits -> (r, g, b); else
+  PIL.ImageColor.getrgb; failure ValueError("Unrecognized {what} color '{val}'.").
+- _detect_format(): "kitty" when KITTY_WINDOW_ID is set or TERM is
+  "kitty"; "iterm" when ITERM_SESSION_ID is set or TERM_PROGRAM is
+  "iTerm.app", "WezTerm" or "vscode"; else "symbols". _detect_colors():
+  Mode.FGBG when TERM is "", "dumb" or "unknown", else Mode.TRUECOLOR.
+- def collect_image_files(paths): "-" passes through; directories are
+  walked with os.walk (sorted) keeping files whose lowercase extension
+  is a registered Pillow extension; plain files pass through; anything
+  else prints "chafa.py: path not found: {raw}" to stderr.
+- def run(argv=None) -> int: parse; collect files; when empty and stdin
+  is not a tty use ["-"]; when still empty scan "."; when still empty
+  print _BRIEF (constant holding the three lines "usage: chafa.py
+  [OPTION...] [FILE...]", "Show images in your terminal. Try
+  `chafa.py --help' for more information.", "With no FILE, or when FILE
+  is -, read standard input.") to stderr and return 1. Terminal size
+  from shutil.get_terminal_size(fallback=(80, 25)); default cells =
+  columns x max(1, lines-1); --size parsed then clamped to 1 << 29.
+  --colors maps (lowercased) none/2/8/"16/8"/"16-8"/16/240/256/full/
+  rgb/tc/direct/directcolor/truecolor to Modes (unknown -> "chafa.py:
+  Colors must be one of [none, 2, 8, 16/8, 16, 240, 256, full]." and
+  exit 1). --format aliases symbol/ansi -> symbols, sixel/sixels ->
+  sixels, iterm/iterm2/iter -> iterm; invalid -> "chafa.py: Format must
+  be one of [symbols, sixels, kitty, iterm]." and exit 1. --work must
+  be 1..9 (cfg.work_factor = work/10.0) else "chafa.py: Work factor
+  must be in the range [1-9]." and exit 1. --dither-grain must match
+  ^([1248])x([1248])$ else "chafa.py: Dither grain must be WxH with W,
+  H in [1, 2, 4, 8]." and exit 1. --threshold must be 0.0..1.0
+  (cfg.alpha_threshold = int(256*(1.0-t)); default 128) else "chafa.py:
+  Transparency threshold must be in [0.0, 1.0]." and exit 1. ValueErrors
+  print as "chafa.py: {e}". --invert swaps fg/bg colors. fg_only =
+  --fg-only or FGBG mode. When the format is not "symbols" or the mode
+  is TRUECOLOR, kitty/iterm formats and TRUECOLOR force color_space
+  "rgb" and dither_mode "none". Palettes are built for PALETTE_MODES
+  and FGBG_MODES from the kind map {INDEXED_8:("8","8"), 16_8:
+  ("16","8"), INDEXED_16:("16","16"), 240:("240","240"),
+  INDEXED_256:("256","256"), FGBG and FGBG_BGFG:("fgbg","fgbg")} (bg
+  palette reuses the fg object when kinds match);
+  diffusion dither intensity becomes DITHER_BASE_INTENSITY[mode] *
+  (--dither-intensity or 1.0). Default selectors:
+  apply_selectors([], "block+border"); then --symbols is applied on
+  top, or, when absent and mode != FGBG, "-inverted" is applied. --fill
+  (when given) builds fill_symbols from a fresh selector list. Per
+  file: load (failure -> "chafa.py: Failed to load '{path}': {e}" and
+  exit 1), iterate frames, render each per format; frames of one file
+  joined with chr(12) (form feed), files joined with "\n" when more
+  than one file; output written with sys.stdout.write plus a trailing
+  "\n" when non-empty and not already newline-terminated. Return 0.
+- def main() -> None: wraps run() in sys.exit, translating
+  BrokenPipeError to exit code 0 and KeyboardInterrupt to 130; guard
+  "if __name__ == '__main__': raise SystemExit(main())".
+
+EDGE CASES & ERROR HANDLING
+- Terminal size unavailable -> fallback (80, 25), height minus one line;
+  "auto" and partial sizes ("80x", "x25") work; values clamped to 1<<29.
+- Multi-frame images dump every frame separated by form feeds unless
+  --still; single-frame images are always one frame.
+- Missing paths warn on stderr and are skipped; a failed image load
+  aborts the run with exit 1; an empty symbol map renders blank cells.
+- BrokenPipeError (e.g. piping into head) exits 0 quietly; Ctrl-C exits
+  130.
+
+NON-FUNCTIONAL
+- Vectorized numpy rendering; symbols matched in chunks of 64 (O(N*S)
+  time, N = cells, S = symbols); symbol and blue-noise tables decoded
+  lazily once and cached module-wide (_SYMBOLS).
+- Deterministic output for a given image, size, mode and symbol set; the
+  final text is written to stdout in one write; errors go to stderr."""
+
 from __future__ import annotations
 import argparse
 import base64

@@ -1,4 +1,374 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""PROMPT: annot.py, a LibCST-based type-annotation inferrer.
+
+PURPOSE & SCOPE
+- Implement "annot": a CLI that parses Python files with LibCST (libcst as cst), infers
+  parameter, return, module-level and self-attribute type annotations from local
+  evidence, rewrites the source, and validates that nothing but annotations changed.
+  Supports stripping annotations, check/diff/backup modes, multi-pass inference, a
+  process pool, and an on-disk resume cache. Shebang
+  "#!/data/data/com.termux/files/usr/bin/env python"; "from __future__ import
+  annotations" first; on Python >= 3.12 import NotRequired and override from typing,
+  else from typing_extensions.
+- Dependencies: libcst (including libcst.codemod AddImportsVisitor and
+  libcst.helpers.filter_node_fields), loguru (imported locally inside functions), and
+  a sibling module dh exporting SKIP_DIRS, a frozenset of directory names pruned
+  during file collection. Everything else is stdlib.
+- Module works as a library (build_ctx, annotate_source, strip_annotations,
+  repair_imports, validate_result, check_equivalence) and as a CLI returning an int.
+
+CLI SURFACE (argparse in main; prog "annot"; description "Infer and insert type
+annotations into Python files.")
+- paths: nargs="*", type=Path, default [Path()], help "Files or directories to process
+  (default: '.')."
+- --jobs/-j: type=int, default DEFAULT_JOBS (4), help "Parallel worker count (default
+  4)." --passes/-p: type=int, default DEFAULT_PASSES (6), help "Max annotation passes
+  per file (default 6)."
+- -s/--style: choices ("auto", "pep604", "optional"), default "auto", help "Union
+  rendering style."
+- --in-place/-i: "Write annotations back to the source files." -c/--check: "Don't
+  write; exit 1 if any file would change." --diff/-d: "Print a unified diff of
+  changes." -S/--strip: "Remove existing annotations instead of adding." -b/--backup:
+  "Write ``.bak`` backups before modifying files." -n/--no-future: "Do not add ``from
+  __future__ import annotations``." -r/--resume: "Resume from a previous run using the
+  cache." -N/--no-cache: "Disable the on-disk cache entirely." -C/--cache-dir:
+  type=Path, default None, "Directory to store the cache file." All flags store_true
+  except --cache-dir. --verbose/-v and --quiet/-q take no help text.
+
+EXECUTION MODEL (main(argv) -> int)
+- main: local "from loguru import logger"; logger.remove(); unless quiet, add a
+  stderr sink at level DEBUG when verbose else INFO.
+- _collect_python_files(paths): each path resolve()d; a file is included iff its
+  suffix is ".py"; a directory is os.walked pruning dir names in SKIP_DIRS or starting
+  with "."; files ending ".py" collected; deduplicated preserving order.
+- No files: logger.warning("No Python files matched."); return 0.
+- Cache: None with --no-cache, else ResumeCache((args.cache_dir or Path.cwd()) /
+  CACHE_DEFAULT_NAME) where CACHE_DEFAULT_NAME = ".annot_cache.json"; with --resume
+  log "Resuming with {len(cache)} cached entries from {cache.path}".
+- SIGINT handler installed when a cache exists: first interrupt sets a flag, logs
+  "Interrupt received " + chr(0x2014) + " finishing current file and saving cache" +
+  chr(0x2026) and flushes the cache; a second interrupt logs "Second interrupt " +
+  chr(0x2014) + " forcing exit." and raises SystemExit(130).
+- opts dict keys: resume, jobs, passes, style, in_place, check, diff, strip, backup,
+  add_future (not args.no_future), quiet. results = _run_batch(files, opts, cache,
+  interrupt, verbose=args.verbose); finally cache.flush(force=True) when present.
+- _run_batch: sequential (per-file _process_single, cache flush and _log_result after
+  each, stop on interrupt) when jobs <= 1 or a single file; otherwise
+  ProcessPoolExecutor(max_workers=jobs) submitting _process_file_worker with
+  str(path.resolve()) and opts. Cache hits are consumed and logged immediately
+  (skipped count); as_completed results are cached (keyed by resolved path, only when
+  src_sha256 is non-empty) and flushed per file; worker exceptions become results
+  with status "error" and error "{type}: {exc}"; KeyboardInterrupt flushes the cache
+  and re-raises; finally pool.shutdown(wait=True, cancel_futures=True). With skips
+  and not quiet: log "Skipped {n} file(s) already processed (cache hit).".
+- _process_single: with resume and a cache hit, return the cached result (adds
+  "cached": True, "elapsed": 0.0); else run the worker and store the entry.
+- _process_file_worker(path_str, opts): --strip routes to _strip_file else
+  _annotate_file; cst.ParserSyntaxError -> status "parse-error", error
+  "ParserSyntaxError: {exc}"; any other exception -> status "error", error
+  "{type name}: {exc}". Both include empty edits/imports and empty sha fields.
+- Exit code via _summarize: log "Done: " plus "k=v" pairs sorted by status; return 1
+  when any status is in ERROR_STATUSES (rejected, compile-error, undefined-name,
+  encoding-error, infer-error, parse-error, write-error); also 1 with --check when
+  any status is "changed"; else 0. Note status "error" (generic worker failure) is
+  not in ERROR_STATUSES: it neither fails the run nor logs above DEBUG.
+
+FILE PIPELINE
+- _annotate_file(path, opts, started): read bytes; parsed = cst.parse_module(raw);
+  work with parsed.code and parsed.encoding; sha256 of the original code (encoded)
+  and of the raw bytes. Multi-pass loop, at most max(1, passes) iterations: ctx =
+  build_ctx(path, current_text, encoding, style_override=opts style); new_text,
+  edits, imports = annotate_source(ctx, add_future=opts add_future); stop when no
+  edits or unchanged text; accumulate edit details and import descriptors. Then
+  repair_imports(current_text) inside try/except (exceptions ignored) merging its
+  added imports. changed = sha256 of result differs from the original.
+- Result dict: file, status "changed"/"unchanged", edits, imports, error "", src and
+  out sha256, elapsed (time.monotonic delta). When changed: validate_result first -
+  a validation failure replaces status/error and returns early (no write, no diff);
+  --diff attaches unified-diff lines (difflib.unified_diff, keepends, n=3,
+  fromfile=tofile=str(path)) plus added/removed counts (lines starting "+" / "-"
+  excluding "+++"/"---"); --in-place (and not --check) optionally writes a backup
+  path.with_suffix(path.suffix + ".bak") containing the original raw bytes, then
+  writes the new text encoded with the original encoding, setting status "written".
+- _strip_file: single strip_annotations pass over the original code; compile() check
+  (failure -> status "compile-error", error "stripped result does not compile: {e}");
+  the same diff/backup/in-place logic keyed on opts values (in_place and not check).
+- validate_result(old_tree, path, encoding, new_text) -> (status, error):
+  reparse failure -> ("compile-error", "syntax error after edit: {e}"); structural
+  mismatch -> ("rejected", "CST changed beyond annotations"); compile() failure ->
+  ("compile-error", "result does not compile: {e}"); annotation names introduced that
+  are neither defined in the new tree nor type parameters -> ("undefined-name",
+  "annotation(s) use undefined name(s): {sorted names}"); encoding round-trip failure
+  (text.encode(encoding) must succeed and decode back identically) ->
+  ("encoding-error", detail); else ("changed", "").
+- Equivalence: _normalize_cst strips every param/return annotation, converts AnnAssign
+  to Assign (valueless ones removed), drops module-level Import/ImportFrom, then
+  compares nested (class name, ((field name, value), ...)) tuples built via
+  filter_node_fields(show_defaults=False, show_syntax=False, show_whitespace=False).
+  check_equivalence(old, new_text) exposes the same comparison returning
+  (bool, message).
+- _log_result(result, verbose): ERROR_STATUSES -> logger.error("{file}: {error}");
+  changed/written -> logger.info("{file}: {status} ({n} edits)") plus per-edit
+  logger.debug when verbose; otherwise only verbose logger.debug. Diff lines go to
+  sys.stderr, ANSI-colored when _color_active() (no NO_COLOR env, TERM != "dumb",
+  stderr isatty): "+++"/"---" bold white, "@@" cyan, "+" green, "-" red, context
+  gray, each wrapped with the color then chr(27) + "[0m".
+
+RESUME CACHE
+- CacheEntry (dataclass, slots): src_sha256, out_sha256, status, edits list, imports
+  list, timestamp, elapsed, error, diff list, added, removed.
+- ResumeCache(path): thread-locked entries dict keyed by str(resolved path). _load
+  reads JSON {"version": 1, "updated": iso, "entries": {...}}; a version mismatch
+  yields an empty cache; malformed entries (KeyError/TypeError/ValueError) are
+  skipped. get/put/__contains__/__len__ under the lock; put marks dirty. flush(force=
+  False) writes only when dirty or forced: payload {"version": CACHE_VERSION,
+  "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "entries":
+  {key: asdict(entry)}} serialized with json.dumps(indent=2, sort_keys=True) to a
+  sibling temp file (name + ".tmp") then os.replace; OSError logs "Failed to flush
+  cache to {path}: {exc}".
+- _cache_hit(path, cache): entry exists, its status is not in ERROR_STATUSES, and
+  sha256 of the current file bytes equals entry.src_sha256.
+
+CONTEXT MODEL
+- FileCtx (dataclass, slots): path, text, encoding, tree (cst.Module),
+  future_annotations, style, plus mutable state: defined_names, needed (typing
+  names), need_re, need_path, module_consts, class_bases, class_attr_types,
+  class_method_returns, class_method_returns_all, module_classes, method_returns,
+  local_returns, local_types, func (current cst.FunctionDef | None), param_types.
+  has_name(name): defined or a builtin type name. can_use(name): builtins, names
+  starting "cst."/"re."/"subprocess.", or defined. request(typ): returns typ while
+  recording required typing names (word-boundary regex per TYPING_NAMES member),
+  need_path when Path appears, need_re when "re." appears.
+- build_ctx(path, text, encoding, *, style_override="auto", tree=None): parse unless
+  a tree is given; future = has "from __future__ import annotations"; style =
+  override when pep604/optional, else "pep604" when future or PEP 604 pipe-None
+  occurrences >= Optional[/Union[ occurrences, else "optional". Then collect defined
+  names (imports and aliases, function/class/type-alias names, assign/annassign
+  targets, for/with targets, except handler names, params), module-level constants
+  (top-level assigns and AnnAssigns), module_classes (class name -> method name
+  set), per-class method returns, and module-wide most-common method returns.
+- load_ctx(path, *, style_override="auto"): read bytes, cst.parse_module, build_ctx
+  with parsed.code/parsed.encoding and the pre-parsed tree.
+
+PARAMETER INFERENCE (infer_param_type cascade; params without existing annotations)
+- Skip self/cls/mcs (inside a class or first positional). In classes with cst
+  imported, params named original_node/updated_node/node get "cst.{Kind}" derived
+  from the visit_/leave_ method-name prefix (else cst.CSTNode); node params of
+  ast.NodeVisitor/NodeTransformer subclasses get "ast.{Kind}".
+- Names that look like tree-sitter nodes (attribute-usage scoring: TS_ATTRS beats
+  AST_ATTRS) get "Any". *args/**kwargs: "_"-prefixed -> Any; else the evidence type
+  when it is one of str/int/float/bool/bytes, else Any. Functions decorated with
+  @override (Name or Attribute) are skipped entirely. A parameter used as a
+  percent-format template (param % tuple/dict/list/name) gets "Any".
+- Evidence (function-body scan skipping lambdas and annotations): attribute access on
+  the parameter scored via the ATTR_EVIDENCE table list (Path/str/bytes/dict/list/
+  set/TextIO/Match/CompletedProcess/Response/datetime attribute sets with integer
+  weights and hard flags); call evidence: command subprocess calls (first positional
+  or args=) -> Command hard 8; os.path string helpers -> str hard 6; json/pickle
+  dump/load -> FileLike hard 8; shutil copy/move -> Path hard 5 (+str 2); builtin
+  constructor calls per CALL_EVIDENCE (Path 12 hard, open 6 hard, str 8, int/float/
+  bool/bytes 8 hard, print/repr 2, range 4); passing the param itself as a callback
+  -> Callable hard 10; sequence builtins -> Sequence 3; iteration builtins (iter,
+  list, sorted, enumerate, ...) with the param first -> Iterable hard 5; param.decode
+  -> bytes hard 10; param.encode -> str hard 10; parameterless Path-ish method calls
+  (exists/is_file/is_dir/mkdir/unlink) -> Path hard 10; positional open/Path ->
+  Path hard 6; comparisons against literals -> that type 3; binary + with int/str/
+  float literal -> 4; for-loop iteration -> Iterable hard 4 (plus a loop-body scan
+  adding PathElem/StrElem 3); comprehension iteration -> Iterable hard 4; subscript
+  with a string literal -> Mapping and dict hard 5, other literal -> Sequence 4, slice
+  -> Sequence 4; f-string interpolation -> str 3; assignment to the parameter ->
+  Any 6 (conflict signal).
+- evidence_to_type: prefer the hard pool, else weighted counts; best by score with
+  ties broken by the PRIORITIES order (Response, CompletedProcess, datetime, Match,
+  Path, TextIO, FileLike, bytes, set, list, dict, Mapping, Sequence, Iterable,
+  Callable, float, int, bool, str; unknown 99); map through EVIDENCE_TYPES (Command
+  -> str, FileLike -> TextIO, Match -> "re.Match[str]", Response -> Any,
+  CompletedProcess -> "subprocess.CompletedProcess[str]", datetime -> Any, dict ->
+  "dict[str, Any]", list -> "list[Any]", set -> "set[Any]", Sequence ->
+  "Sequence[Any]", Iterable -> "Iterable[Any]", Callable -> "Callable[..., Any]");
+  Path demoted to str when Path is not defined in the module; Iterable[Any] plus
+  PathElem evidence -> Sequence[Path] (or Sequence[str] without Path).
+- Decision order after evidence: default-value type wins except: str default with
+  Path evidence >= 10 -> Path; str/int/float/bytes default contradicted by evidence
+  -> evidence type (wrapped Optional when the default is None); bool default stays
+  bool unless str and int evidence both >= 10 -> Any; non-Any defaults (including
+  container defaults and Path) are used directly (a dict default other than
+  "dict[str, Any]" is discarded). Then name-based hints (skipped for names of at most
+  2 characters when hard evidence exists): NAME_HINTS/suffix rules below. Then the
+  evidence type, unless >= 3 distinct signals with conflicting pairs (Path/str/dict/
+  TextIO versus list, both >= 6) -> Any. Then container default; None default with
+  name timezone/tz -> Optional[str]; "_"-prefixed names -> no annotation; final
+  fallback "Any". None defaults wrap the chosen type via the style (X | None vs
+  Optional[X], Union inside Optional for unions in optional style).
+- name_based_type (lowercased): ast-node expression names (node/expr/stmt/tree/...)
+  -> "ast.X" when ast is imported; node/original_node/updated_node with cst ->
+  cst.CSTNode; tree with cst -> cst.Module; ANY_OBJECT_NAMES (event, lock, client,
+  session, ...) -> Any; ITERABLE_NAMES (it, iterable, seq, gen, stream, rows) ->
+  Iterable[Any]; bytes suffixes/names -> bytes; path-like names (PATH_LIKE_NAMES or
+  *_path/_file/_folder/_dir suffixes) -> Path or str when Path is undefined;
+  CONTAINER_NAMES (items, lines, paths, ...) -> list[Any] ("argv" -> list[str]),
+  set-ish -> set[str], dict-ish -> dict[str, Any]; args/cli_args -> list[Any], argv
+  -> list[str]; NAME_HINTS exact matches (name/text/msg -> str, count/n/size -> int,
+  verbose/force/dry_run -> bool, timeout/delay -> float, ...); index/cache/lookup/
+  table/registry/packages -> dict[str, Any]; STR_SUFFIXES/_name/_text/... -> str;
+  INT_SUFFIXES/_count/_size/... -> int; BOOL_SUFFIXES/_flag/... and is_/has_/should_/
+  use_/allow_/can_/enable_ prefixes -> bool; signum names -> int; cls/klass -> Any;
+  CALLABLE_HINTS (callback, func, handler, predicate, ...) -> Callable[..., Any];
+  list_*/all_* -> list[Any]; dict_*/map_* -> dict[str, Any].
+- param_annotations(ctx, func, in_class): iterate params in order posonly, positional,
+  *args, keyword-only, **kwargs; skip already-annotated and duplicate names; first
+  positional is_first; vararg/kwarg have no default and are keyed "*name"/"**name".
+
+EXPRESSION & RETURN INFERENCE
+- infer_expr(ctx, node, depth=0) returns "" beyond MAX_INFER_DEPTH (6). Literals:
+  int/float/complex; f-strings and str literals -> str (bytes literal -> bytes);
+  True/False -> bool; None -> None. Names resolve through local types, parameter
+  annotations, module constants, local function returns, and __file__/__name__ ->
+  str. Sequences: tuples shaped up to MAX_TUPLE_ELEMENTS (4) element types else
+  "tuple[T, ...]" or tuple[Any, ...]; list/set of the joined element types. Dicts ->
+  dict[joined keys, joined values] (Any for unions). Comprehensions -> list[T]/
+  set[T]/dict[K, V]/Iterator[T]. Operators: str + or % with a str operand -> str;
+  numeric arithmetic -> float on divide or a float operand else the numeric type;
+  unary not -> bool; boolean ops of bools -> bool else the join. Comparisons -> bool;
+  IfExp joins branches; NamedExpr/Await/Starred unwrap. Subscript returns element
+  types: dict[...] -> value type, list/set[...] -> element, tuple[...] -> first,
+  str/bytes[...] -> str. sys.stdin/stdout/stderr -> TextIO.
+- Calls: container constructors without positional args or default_factory (list,
+  dict, set, tuple, frozenset, OrderedDict, defaultdict) map via CONTAINER_CALLS;
+  Path(...) -> Path (records need_path); builtin calls map via BUILTIN_CALL_RETURNS
+  (len -> int, sorted -> list[Any], open -> TextIO, divmod -> tuple[int, int], ...);
+  calls of module classes -> the class name; parameters typed Callable -> Any. Dotted
+  calls consult module constants, then MODULE_CALL_RETURNS by longest module prefix
+  (subprocess.run -> CompletedProcess[str], os.listdir -> list[str], json.dumps ->
+  str, re.compile -> re.Pattern[str], ...), then MODULE_ATTR_RETURNS, then
+  str./Path.-prefixed METHOD_RETURNS, then receiver-based inference: Path or str
+  receivers -> METHOD_RETURNS; bytes.decode/hex -> str; re.Match/Any receivers ->
+  match methods (group/expand -> str, groupdict -> Any, groups -> tuple[Any, ...],
+  span -> tuple[int, int], start/end -> int); dict.get with a second positional arg
+  -> that argument's type else Any; self/cls calls consult class method-return maps;
+  final fallback METHOD_RETURNS then the receiver class's method returns.
+- Attributes: module constants first; os.sep/os.linesep/os.pathsep/sys.platform/
+  sys.executable/sys.version -> str; sys.argv -> list[str]; Path attributes (parent
+  -> Path; name/stem/suffix/anchor/drive -> str; suffixes -> list[str]; parts ->
+  tuple[str, ...]); CompletedProcess.returncode -> int, .stdout/.stderr -> str;
+  self/cls attributes -> class attribute types.
+- join_types: split unions at top level, dedupe preserving order, widen all-numeric
+  sets (complex > float > int), merge two members via merge_generics (same base and
+  arity, element-wise merge with Any absorption and numeric widening) else Any, more
+  than two distinct -> Any, then wrap None as X | None or Optional[X] per style.
+- infer_return_type(ctx, func, in_class): base-class rules first (BASE_METHOD_RETURNS
+  exact pairs; ast NodeTransformer/NodeVisitor visit_ -> ""; CSTTransformer leave_ ->
+  cst.CSTNode; CSTVisitor/CSTTransformer visit_ -> "bool | None"; FileSystemEventHandler
+  on_* -> None); factory functions (>= 2 statements, final return of a name defined
+  by an earlier nested def) -> Callable[..., Any]; dunders map via DUNDER_RETURNS
+  (__init__ -> None, __str__/__repr__ -> str, __len__/__hash__ -> int, comparisons ->
+  bool, ...); generators -> Iterator[T] from joined yield values (yield from
+  list/set/tuple[X] contributes X); no returns -> NoReturn when the body always
+  raises (<= 2 statements ending in raise, an if/else both raising, or a with-block
+  ending in raise) else None; returns with unknown types only annotate shaped tuples
+  (all returns tuple/list literals of one arity >= 2 -> tuple[...]); mixed distinct
+  non-None types (>= 2 that do not join into a tuple) -> ""; bool requires every
+  return to be bool; the joined type must not be empty or in ANY_ONLY; finally, when
+  control flow can fall through the function (stmt_falls_through), join with None.
+- Control-flow helpers: Return/Raise and expression calls to .exit/.error (sys.exit,
+  os._exit, parser.error, or any dotted name ending .exit/.error) do not fall
+  through; If needs both branches; "while True" without an enclosing break does not
+  fall through; With follows its body; Try checks finally, body, handlers, orelse;
+  Match falls through when any case does or there are none.
+
+TRANSFORMATION & IMPORTS
+- _AnnotateTransformer (CSTTransformer) drives rewriting with a module/class/function
+  state stack on FileCtx: module-level simple assigns to a single Name (non-dunder
+  except __version__/__all__, no parens, inferable non-None type, unions only in
+  pep604 style, value a Call only when it is Path(...) with Path defined) become
+  AnnAssigns; per-class state (bases, method returns, attribute types) is swapped on
+  ClassDef entry/exit; per-function state (current func, existing param annotation
+  types, local returns, local types) is swapped on FunctionDef entry; leave_FunctionDef
+  applies param annotations and the inferred return annotation (preserving default
+  spacing); __init__ bodies of ctor-heavy classes (>= 50% of self.X stores come from
+  parameters, no risky base classes) annotate "self.X = value" assigns as
+  "self.X: T = value"; leave_Assign converts recorded module/attribute assigns to
+  AnnAssign preserving whitespace. Every applied change records an Edit(kind, detail):
+  ("param", "{fname}({key}): {typ}"), ("return", "{fname} -> {typ}"), ("module",
+  "{name}: {typ}"), ("attr", "self.{name}: {typ}").
+- annotate_source(ctx, add_future=True): run the transformer; when add_future and any
+  edit contains "|" and the file lacks the future import and the style is pep604,
+  request it; then _apply_needed_imports via libcst.codemod AddImportsVisitor:
+  sorted typing names from ctx.needed not already defined, "import re" when need_re,
+  "from pathlib import Path" when need_path, "from __future__ import annotations"
+  when need_future - each only when the name/module is not already defined; returns
+  (new code, edits, list of added import descriptors).
+- repair_imports(text): standalone pass that collects names referenced by param/
+  return/AnnAssign annotations (including names inside string annotations via a
+  word-leaf regex), and adds missing TYPING_NAMES imports, "import re" when "re." is
+  used, and Path when referenced - never the future import. Returns (code, added).
+- strip_annotations(text) via _AnnotationRemover: removes parameter annotations,
+  return annotations, and AnnAssigns that carry values (converted to plain Assign);
+  valueless AnnAssigns stay; classes that are annotation-driven (decorator
+  dataclass/define/frozen/attrs or base NamedTuple/TypedDict/BaseModel/
+  DeclarativeBase, matched on the last dotted segment) keep all their AnnAssigns.
+  Records Edit kinds strip-param/strip-return/strip-ann with the removed text.
+
+HINT DATA TABLES (module-level dicts/sets/frozensets/tuples; data-driven, exactness
+matters more than the specific split between tables)
+- BUILTIN_TYPES, NUMERIC {"int","float","complex"}, TYPING_NAMES (Any, Optional,
+  Union, Iterator, Iterable, Sequence, Mapping, MutableMapping, TextIO, IO, Callable,
+  Generator, AsyncIterator, AsyncIterable, NoReturn, TypeVar, ClassVar, Final,
+  Literal, TypedDict, NamedTuple, Protocol, overload, cast, TYPE_CHECKING, Self).
+- ATTR_EVIDENCE: tuple of (attribute->weight dict, type, hard flag) triples over
+  PATH_ATTRS, STR_ATTRS, RICH_STR_ATTRS, BYTES_ATTRS, DICT_ATTRS, RICH_DICT_ATTRS,
+  LIST_ATTRS, SET_ATTRS, FILE_ATTRS, FILE_STR_ATTRS, MATCH_ATTRS, MATCH_RICH,
+  PROCESS_ATTRS, PROCESS_RICH, REQUESTS_ATTRS, DT_ATTRS.
+- NAME_HINTS, PATH_LIKE_NAMES, EXPR_NAME_HINTS, CONTAINER_NAMES, CALLABLE_HINTS,
+  ANY_OBJECT_NAMES, ITERABLE_NAMES, BYTES_SUFFIXES, BYTES_NAMES, STR_SUFFIXES,
+  INT_SUFFIXES, BOOL_SUFFIXES, BOOL_PREFIXES: name/suffix -> type heuristics.
+- BUILTIN_CALL_RETURNS, CONTAINER_CALLS, METHOD_RETURNS, MODULE_CALL_RETURNS,
+  MODULE_ATTR_RETURNS, DUNDER_RETURNS, BASE_METHOD_RETURNS, DUNDER_CONST_OK,
+  RISKY_BASES, ANNOTATION_DRIVEN_DECORATORS {dataclass, define, frozen, attrs},
+  ANNOTATION_DRIVEN_BASES {NamedTuple, TypedDict, BaseModel, DeclarativeBase},
+  PRIORITIES, ANY_ONLY, EVIDENCE_TYPES, CALL_EVIDENCE, SEQUENCE_CALLS, ITER_CALLS,
+  STR_PASS_CALLS, FILE_PASS_CALLS, PATH_PASS_CALLS, COMMAND_PASS_CALLS,
+  PATH_CALL_ATTRS, TS_ATTRS, AST_ATTRS, ERROR_STATUSES, VARARG "__VARARG__", KWARG
+  "__KWARG__".
+
+CONSTANTS
+- Tunables: DEFAULT_JOBS 4; DEFAULT_PASSES 6; MAX_INFER_DEPTH 6; MAX_TUPLE_ELEMENTS
+  4; MIN_CTOR_STORE_RATIO 0.5; MIN_DIFF_MATCH_RATIO 0.4 (declared, currently
+  unused); HIGH_EVIDENCE_SCORE 10; CONFLICT_EVIDENCE_SCORE 6; MIN_CONFLICT_SIGNALS
+  3; ALWAYS_RAISES_MAX_STMTS 2; MIN_FACTORY_BODY_STMTS 2; SHORT_NAME_MAX_LEN 2;
+  TWO_ARGS_COUNT 2; FALLBACK_PRIORITY 99; CACHE_VERSION 1; CACHE_DEFAULT_NAME
+  ".annot_cache.json". ERROR_STATUSES also declares infer-error and write-error,
+  which the pipeline never produces. ANSI colors for diffs; DIFF_STYLES includes an
+  unused "meta" entry.
+- Regexes compiled at import: PEP604 pipe-None, generic "Name[args]", iterable
+  element extraction, name-leaf, yield-from container, bare "re." usage - plus
+  atom_re(name) building cached word-boundary patterns per name.
+
+EDGE CASES & ERROR HANDLING
+- A file that fails LibCST parsing becomes parse-error and never raises; worker
+  crashes never abort the batch. Cache writes are atomic; a corrupt or version-
+  mismatched cache file is silently ignored.
+- Encoding safety: results must re-encode through the file's detected encoding, so
+  files that cannot round-trip are rejected with encoding-error and never written.
+- Structural safety: any change beyond annotations (CST comparison with whitespace,
+  defaults, and syntax hidden) rejects the file; the new text must also compile().
+- Undefined names introduced by inferred annotations are rejected; repair_imports
+  runs after the multi-pass loop to backfill missing typing imports.
+- SIGINT is cooperative: finish the current file, flush the cache, exit 0 via the
+  normal summary (or 130 on a second press). --check and --diff never write.
+- Backup files are the raw original bytes with a ".py.bak"-style double suffix.
+
+NON-FUNCTIONAL
+- Determinism: single-threaded per file; parallelism only across files; sorted
+  import insertion; order-preserving unions. Multi-pass inference converges because
+  earlier passes annotate names later passes read.
+- Performance: one LibCST parse per pass per file; process pool with configurable
+  jobs; cache prevents reprocessing unchanged files across runs (--resume).
+- Portability: Linux/Termux first; no Windows-specific code; Python 3.11+; below 3.12
+  the NotRequired/override imports come from typing_extensions.
+- Logging via loguru to stderr only; --quiet silences everything; --verbose logs
+  each edit and unchanged files at DEBUG."""
+
 from __future__ import annotations
 import argparse
 import builtins

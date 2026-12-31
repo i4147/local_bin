@@ -1,22 +1,259 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Multi-template script / code initializer.
+r"""PROMPT: initer.py, a multi-template source-file initializer CLI.
 
-Creates a new file from a built-in template.
-The template is picked automatically from the target filename's
-extension or exact name (e.g.
-Makefile), or explicitly via a flag or --template NAME.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (Termux shebang), VERSION "1.0.0", that creates a new source
+  or config file from one of ~28 built-in templates (or a custom template file), selected
+  automatically from the target filename's extension or exact name, or explicitly via
+  per-template flags / --template NAME / --template-file PATH.
+- Rendering replaces @@KEY@@ placeholders with escaped values; optional post-processing can
+  syntax-check, format, git-add, run a hook, or open the result.
+- Dependencies: loguru (stderr logging configured at import: level from env LOGURU_LEVEL
+  default "INFO", format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>"); dh.atomic_write (atomic write helper accepting an encoding
+  keyword) from the private sibling module dh; stdlib only otherwise.
 
-Examples -------- initer.py app.py # Python argparse CLI (auto)
-initer.py app.py -t # Typer + Loguru + Rich initer.py lib.rs # Rust
-single-file initer.py index.html # HTML5 skeleton initer.py style.css
-# modern CSS initer.py Makefile # Makefile skeleton initer.py foo -r #
-Rust, appends .rs initer.py --template rust foo # same initer.py
---template-file ./x.tmpl out.txt initer.py -l # list all templates
-initer.py -l --as-json # machine-readable
+FUNCTIONAL REQUIREMENTS -- CLI SURFACE (build_parser, prog "initer.py")
+- description "Generate a new source/config file from a built-in template.",
+  formatter_class=argparse.RawDescriptionHelpFormatter, epilog with usage examples.
+- filename: type=Path, nargs="?", help "Target filename. Extension or exact name selects
+  the template."
+- Mutually exclusive template-selection group: one store_const flag per template (dest
+  "template", const=template name): -g/--generic, -t/--typer, -s/--sh, -z/--zsh,
+  -r/--rust, -j/--js, --cjs, -T/--ts, -w/--html, -y/--css, -C/--c-lang, -c/--cpp,
+  -G/--go, -k/--kotlin, -L/--lua, -b/--ruby, -J/--java, --sql, -x/--tex, -m/--md,
+  --nix, --json, --yaml, --toml, --ini, --makefile, --dockerfile, --gitignore,
+  --editorconfig, --license-file; plus --template NAME (metavar NAME).
+- --template-file PATH: render a custom template file ("-" reads stdin).
+- -V/--version (store_true; prints "initer.py {VERSION}" and exits 0); -l/--list;
+  -v/--verbose (accepted, currently unused); -q/--quiet; -a/--as-json.
+- Output: -o/--output DIR; --stdout (print, don't write); -n/--dry-run; -D/--diff
+  (unified diff before overwriting); -f/--force; -B/--backup (.bak before overwrite);
+  -N/--no-exec (don't chmod +x); --mode OCTAL (explicit file mode); --shebang STR.
+- Content: -d/--description; -A/--author; -e/--email; --year INT; -E/--date YYYY-MM-DD;
+  --var KEY=VALUE (repeatable); --license SPDX; -I/--title; --lang (default "en");
+  -O/--no-timestamp; --no-config (skip git config lookups); -M/--minimal (strip TODO
+  scaffolding lines).
+- Post-processing: --check (syntax-check); -F/--format (run formatter); --git (git init +
+  add when not in a repo); -p/--post-hook CMD; -i/--interactive (prompt for description);
+  -P/--open (open in $EDITOR); -R/--open-dir (open containing directory).
 
-"""
+FUNCTIONAL REQUIREMENTS -- TEMPLATE RESOLUTION (resolve_template)
+- --template NAME: must exist in TEMPLATES else _die "unknown template '{name}'. Use -l to
+  list."
+- Else the target's exact name in EXACT_NAMES (Makefile/makefile/GNUmakefile, Dockerfile/
+  Containerfile, .gitignore/.gitignore.template, .editorconfig, LICENSE/LICENSE.txt/
+  LICENSE.md/COPYING).
+- Else the lowercased suffix in EXT_MAP. Otherwise _die "cannot infer a template from
+  '{target.name}'. Pass a template flag, use --template NAME, or add an extension. Run
+  with -l to see all templates."
+- _die(message) prints "error: {message}" to stderr and raises SystemExit(2).
+- Target fix-up (_resolve_target): when -o/--output DIR is given the file is created
+  inside DIR; when the template has an extension and the given name has no suffix (and is
+  not an exact name), the template extension is appended (e.g. "foo" + rust -> "foo.rs").
+- --template-file: body from the file or stdin; a synthetic TemplateSpec(name="custom",
+  label="custom template", ext="", default_desc="", escape=esc_generic, comment="#").
+
+FUNCTIONAL REQUIREMENTS -- TOKENS & RENDERING (_build_tokens, render)
+- Token values (each replaced as @@KEY@@): DESCRIPTION (escaped), DATE, YEAR, AUTHOR
+  (escaped), EMAIL (escaped), TITLE (escaped), LANG, FILENAME, STEM (escaped), CLASSNAME,
+  LICENSE_TEXT. User --var entries are added afterwards with uppercased keys and are NOT
+  escaped.
+- DATE: "" with --no-timestamp; else --date parsed with date.fromisoformat (invalid ->
+  _die "--date must be YYYY-MM-DD, got {date!r}"); else today().isoformat(). YEAR:
+  --year, else the --date year, else the current year.
+- AUTHOR/EMAIL: CLI value, else git config user.name / user.email (unless --no-config),
+  else $USER for author (email defaults ""). get_git_config returns None when git is
+  absent, fails, or returns empty.
+- DESCRIPTION: CLI value; else, with --interactive, an input() prompt
+  "Description [{default}]:" (EOF falls back to the default); else the template default.
+- TITLE defaults to the target stem; LANG defaults to "en".
+- LICENSE: --license or DEFAULT_LICENSE "MIT". LICENSE_TEXTS bundles the standard MIT
+  License, ISC License and Unlicense texts (verbatim standard wording); MIT and ISC
+  copyright lines use @@YEAR@@ and @@AUTHOR@@ placeholders, Unlicense has none. Unknown
+  SPDX ids fall back to the MIT text with a stderr warning (only for the license
+  template): "warning: no bundled text for '{name}'; using MIT text. Add it to
+  LICENSE_TEXTS if needed." @@AUTHOR@@ substitutes the author or "<author>".
+- Escapers: esc_generic (backslash and double-quote); esc_shell (also $ and backtick);
+  esc_html (& < > "); esc_json (backslash, quote, newlines, tabs as \n \r \t escapes);
+  esc_sql ('' doubling); esc_tex (backslash -> \textbackslash{}, & % $ # _ { } ~ ^ with
+  LaTeX escapes, ~ -> \textasciitilde{}, ^ -> \textasciicircum{}); esc_none (identity).
+- render(template, values) does sequential str.replace of "@@{key}@@" per value.
+- pascal_case(s): split on [_-]+, capitalize each part, "Main" when empty, prefix "_"
+  when the result starts with a digit.
+- --shebang STR replaces the first line only when the body starts with "#!"
+  (replace_shebang; a body without one gets the new shebang prepended). --minimal removes
+  every line containing "TODO:" (strip_todos keeps the trailing-newline state).
+- --license injects a header via inject_license: line "{comment} SPDX-License-Identifier:
+  {license}" plus "{comment} Copyright (c) {year} {author}" when the author is set,
+  inserted after the shebang line when present, else at the top.
+
+FUNCTIONAL REQUIREMENTS -- OUTPUT HANDLING (_write_output)
+- --stdout: write content to stdout, return "created".
+- Otherwise mkdir parents; existing target: read old text (undecodable -> ""); equal
+  content -> print "unchanged: {target}" (unless quiet) and return "unchanged"; without
+  --force _die "'{target}' already exists. Use --force to overwrite."; with --diff print
+  a unified diff to stderr (fromfile=str(path), tofile=str(path) + " (new)"); with
+  --backup write "{target}.bak" and print "backup:    {backup}".
+- --dry-run prints "[dry-run] would create|would overwrite: {target}  (template={name})"
+  and returns "created"/"overwritten" without writing.
+- Real write via dh.atomic_write(target, content, encoding="utf-8"). Mode: --mode (parsed
+  as octal int in main; invalid -> parser.error "--mode expects an octal integer (e.g.
+  0755), got {value!r}") wins; else when the template is executable and not --no-exec,
+  chmod adds S_IXUSR | S_IXGRP | S_IXOTH. Prints "created: {target}  (template={name})" or
+  "overwritten: ..." unless quiet. Returns "created" or "overwritten".
+- Post-processing runs only when not --stdout, not --dry-run, and the action is not
+  "unchanged": --check (failure prints "check FAILED ({cmd}):\n{msg}" to stderr and main
+  returns 1; success prints "check OK: {first two cmd parts}"); -F/--format (formatter
+  command; the path is appended when the formatter spec lacks the __PATH__ token;
+  "formatted: {path}" or "format failed (...)" on stderr); --git (walk up from the file's
+  parent for a .git dir: "git add" inside it, else "git init" + "git add" in the file's
+  parent; prints "git add: {path}" or "git init + add: {path}"); -p/--post-hook (run via
+  shell in the file's parent; "post-hook ok: {hook}" or "post-hook failed (exit {n}):
+  {stderr}"); -P/--open (spawn $EDITOR/$VISUAL with the file, or print "$EDITOR not set;
+  open manually: {path}"); -R/--open-dir (spawn open/xdg-open/explorer with the parent
+  dir, or print "open manually: {target}").
+- -a/--as-json (when not --stdout) prints a one-line JSON object: path (resolved), template
+  name, action, byte length of the content.
+
+FUNCTIONAL REQUIREMENTS -- LISTING (list_templates)
+- Plain: aligned columns headed "NAME  EXT/NAME  FLAG  LABEL" (widths from the widest
+  row); EXT/NAME shows the extension, else the exact names, else "(none)"; FLAG shows the
+  template flags joined with ", " or "--template {name}".
+- --as-json: json.dumps (indent=2) of a list of objects with name, label, extension,
+  flags, exact_names, executable, default_description.
+
+TEMPLATE REGISTRY (TemplateSpec fields: name, label, ext, body, default_desc, flag,
+escape, exact_names, executable, comment, check, formatter; check/formatter replace the
+literal token __PATH__ with the target path; run_cmd skips a command whose binary is not
+on PATH returning (True, "skipped (not found): {cmd}"))
+- python: ext .py; flags -g/--generic; executable; comment "#"; check python3 -m
+  py_compile; formatter black. Body: a small argparse-less CLI scaffold (Termux env-python
+  shebang, module docstring with @@DESCRIPTION@@/@@DATE@@, a process_file(path) stub with
+  a TODO marker, a main() that collects files from argv paths or the cwd via dh helpers
+  get_files/mpf and returns 0).
+- typer: ext .py; flags -t/--typer; executable; check py_compile; formatter black. Body:
+  a Typer + Loguru + Rich parallel file-processing CLI scaffold (typer.Typer app with a
+  run command taking target/pattern/workers/in-flight/threads/verbose, a bounded
+  ProcessPoolExecutor/ThreadPoolExecutor runner with a Rich progress bar, @@DESCRIPTION@@
+  and @@DATE@@ placeholders).
+- sh: ext .sh; flags -s/--sh; escape esc_shell; executable; check sh -n; formatter shfmt
+  -w. Body: Termux bash shebang, header comment block, set -eu, main() with a TODO.
+- zsh: ext .zsh; flags -z/--zsh; escape esc_shell; executable; check zsh -n; formatter
+  shfmt -w -ln zsh. Body: Termux zsh shebang, emulate -L zsh, setopt errexit nounset
+  pipefail, main() with a TODO.
+- rust: ext .rs; flags -r/--rust; comment //; check rustc --edition=2021 --emit=metadata
+  --crate-type=lib; formatter rustfmt. Body: env rust-script shebang, a main() ->
+  ExitCode with a -h/--help handler printing usage.
+- js (ext .mjs, -j/--js), cjs (ext .cjs, --cjs), ts (ext .ts, -T/--ts): comment //; js/cjs
+  check node --check; all three formatter prettier --write. Bodies: Node ESM/CommonJS/
+  TypeScript scripts with a -h/--help handler, a main(argv) and a TODO marker.
+- html: ext .html; flags -w/--html; escape esc_html; comment "<!--" (literal HTML comment
+  opener); formatter prettier --write. Body: HTML5 skeleton using @@LANG@@, @@TITLE@@,
+  @@DESCRIPTION@@ (meta viewport, stylesheet link, module script).
+- css: ext .css; flags -y/--css; comment "/*"; formatter prettier --write. Body: modern
+  CSS with @layer reset/base/components/utilities, light/dark custom properties.
+- c: ext .c; flags -C/--c-lang; comment "/*"; check gcc -fsyntax-only; formatter
+  clang-format -i. Body: C main() with -h/--help usage handler and a TODO.
+- cpp: ext .cpp; flags -c/--cpp; comment //; check g++ -std=c++17 -fsyntax-only;
+  formatter clang-format -i. Body: C++17 anonymous-namespace main() with help handler.
+- go: ext .go; flags -G/--go; comment //; check gofmt -e; formatter gofmt -w. Body:
+  package main with usage() and a -h/--help loop.
+- kotlin: ext .kt; flags -k/--kotlin; comment //. Body: Kotlin main(args) with a when
+  dispatch on --help.
+- lua: ext .lua; flags -L/--lua; executable; comment --; check luac -p. Body: env lua
+  shebang, usage function, arg loop.
+- ruby: ext .rb; flags -b/--ruby; executable; comment "#"; check ruby -c. Body: frozen
+  string literal comment, optparse-based --help.
+- java: ext .java; flags -J/--java; comment //. Body: public class @@CLASSNAME@@ with a
+  switch-based --help handler and printUsage().
+- sql: ext .sql; flags --sql; escape esc_sql; comment --. Body: header comments plus
+  "SELECT 1 AS ok;".
+- tex: ext .tex; flags -x/--tex; escape esc_tex; comment %. Body: article documentclass
+  Hello, world! skeleton.
+- markdown: ext .md; flags -m/--md; comment "<!--". Body: "# @@TITLE@@" heading, the
+  description, and an italic "Created on: @@DATE@@" line.
+- nix: ext .nix; flags --nix; comment "#". Body: mkShell expression.
+- json: ext .json; flags --json; escape esc_json; check python3 -m json.tool. Body: a
+  {"name": "@@STEM@@", "description": ..., "version": "0.1.0"} object.
+- yaml: ext .yaml; flags --yaml; comment "#"; check python3 -c with yaml.safe_load. Body:
+  name @@STEM@@ / version 0.1.0 mapping.
+- toml: ext .toml; flags --toml; comment "#"; check python3 -c with tomllib.load. Body:
+  [package] table.
+- ini: ext .ini; flags --ini; comment ";". Body: [main] key = value.
+- makefile: ext ""; flags --makefile; exact_names Makefile/makefile/GNUmakefile; comment
+  "#". Body: .PHONY all/clean skeleton.
+- dockerfile: ext ""; flags --dockerfile; exact_names Dockerfile/Containerfile; comment
+  "#". Body: FROM alpine:latest with an echo CMD.
+- gitignore: ext ""; flags --gitignore; exact_names .gitignore/.gitignore.template;
+  comment "#". Body: common ignore patterns (.pyc, __pycache__, .venv, node_modules,
+  target, *.o, *.so, *.tmp, .DS_Store).
+- editorconfig: ext ""; flags --editorconfig; exact_names .editorconfig; comment "#".
+  Body: root = true, utf-8/lf/final-newline/space indent 4, 2 for web file types.
+- license: ext ""; flags --license-file; exact_names LICENSE/LICENSE.txt/LICENSE.md/
+  COPYING; comment "#". Body is exactly "@@LICENSE_TEXT@@".
+- EXT_MAP (suffix -> template): .py python; .sh/.bash sh; .zsh zsh; .rs rust; .js/.mjs
+  js; .cjs cjs; .ts ts; .html/.htm html; .css css; .c/.h c; .cpp/.cc/.cxx/.hpp cpp; .go
+  go; .kt/.kts kotlin; .lua lua; .rb ruby; .java java; .sql sql; .tex tex; .md/.markdown
+  markdown; .nix nix; .json json; .yaml/.yml yaml; .toml toml; .ini ini.
+- EXACT_NAMES is built from every template's exact_names.
+
+FUNCTIONAL REQUIREMENTS -- MAIN FLOW (main(argv=None) -> int)
+- --version prints "initer.py {VERSION}" -> 0. --list calls list_templates(args.as_json)
+  -> 0. Missing filename -> parser.error("the following arguments are required:
+  filename"). --mode is converted from octal string here.
+- Then: resolve spec (or build the custom one), fix the target, build tokens, apply the
+  shebang override, render, --minimal, --license, _write_output, post-processing, optional
+  --as-json summary, return 0 (1 when --check failed).
+
+PUBLIC INTERFACE (exact signatures)
+- @dataclass(frozen=True) class TemplateSpec: name: str; label: str; ext: str; body: str;
+  default_desc: str; flag: tuple[str, ...] = (); escape: Callable[[str], str] =
+  esc_generic; exact_names: tuple[str, ...] = (); executable: bool = False; comment: str =
+  "#"; check: tuple[str, ...] = (); formatter: tuple[str, ...] = ()
+- Constants: VERSION: str; the ~28 template body constants (PYTHON_GENERIC, PYTHON_TYPER,
+  SHELL_SH, SHELL_ZSH, RUST, JS_MJS, JS_CJS, TS, HTML, CSS, C_LANG, CPP, GO, KOTLIN, LUA,
+  RUBY, JAVA, SQL, TEX, MARKDOWN, NIX, JSON_TPL, YAML, TOML, INI, MAKEFILE, DOCKERFILE,
+  GITIGNORE, EDITORCONFIG, LICENSE_TPL); LICENSE_TEXTS: dict[str, str]; DEFAULT_LICENSE;
+  TEMPLATES: dict[str, TemplateSpec]; EXT_MAP: dict[str, str]; EXACT_NAMES: dict[str, str]
+- Functions: esc_generic(s: str) -> str; esc_shell(s: str) -> str; esc_html(s: str) ->
+  str; esc_json(s: str) -> str; esc_sql(s: str) -> str; esc_tex(s: str) -> str;
+  esc_none(s: str) -> str; render(template: str, values: Mapping[str, str]) -> str;
+  pascal_case(s: str) -> str; get_git_config(key: str) -> str | None; run_cmd(cmd:
+  Sequence[str], cwd: Path | None = None) -> tuple[bool, str]; inject_license(content:
+  str, license_name: str, comment: str, year: int, author: str) -> str; replace_shebang(
+  content: str, new_shebang: str) -> str; strip_todos(content: str) -> str;
+  resolve_template(args: argparse.Namespace, target: Path) -> TemplateSpec;
+  list_templates(as_json: bool) -> None; build_parser() -> argparse.ArgumentParser;
+  main(argv: Sequence[str] | None = None) -> int
+- Private helpers to keep: _die, _resolve_target, _print_diff, _write_output,
+  _maybe_check, _maybe_format, _maybe_git, _maybe_hook, _open_path, _parse_var
+  (ArgumentTypeError "--var expects KEY=VALUE, got: {s!r}"; key stripped, value kept),
+  _build_tokens.
+- Entry point: if __name__ == "__main__": raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Unknown template, uninferrable template, existing target without --force, unreadable
+  --template-file (OSError -> _die "cannot read --template-file: {exc}"), bad --date and
+  bad --var all exit 2 with "error: ..." on stderr.
+- Existing-but-identical content is a no-op ("unchanged"), never rewritten, and skips
+  post-processing.
+- Commands whose binaries are missing are skipped gracefully (checks report "skipped");
+  failed checks exit 1; failed formats/hooks only warn on stderr.
+- git is optional throughout (shutil.which guard); $EDITOR/$VISUAL and openers are
+  optional with friendly fallbacks.
+- Writes are atomic via dh.atomic_write; .bak backups are written before overwrite.
+
+NON-FUNCTIONAL
+- Deterministic output for fixed inputs (same tokens -> same bytes); --date/--year/
+  --no-timestamp enable fully reproducible generation.
+- --dry-run and --stdout never touch the filesystem; --quiet suppresses non-error
+  chatter; --as-json provides machine-readable summaries.
+- Template bodies must be syntactically valid scaffolds for their language so --check can
+  pass on fresh files; shebangs follow the Termux convention
+  (/data/data/com.termux/files/usr/bin/env python, .../bash, .../zsh) for script
+  templates, /usr/bin/env for lua/ruby, env rust-script for rust."""
 
 from __future__ import annotations
 import argparse

@@ -1,9 +1,125 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Convert JSON from a file or stdin into a Markdown table or list.
+r"""PROMPT: json2md.py, a CLI that converts JSON from files or stdin
+into a GitHub-flavored Markdown table or bullet list, flattening nested objects into
+columns with several array-handling modes.
 
-"""
+PURPOSE & SCOPE
+- Read JSON documents (from files, directories scanned recursively for *.json, or "-" for
+  stdin), flatten nested objects into dot-separated column paths, optionally expand or
+  join arrays, rename/exclude/sort columns, and render a Markdown table or list to
+  stdout or an atomically written file.
+- Dependencies: loguru (module load: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green>
+  | <level>{level: <8}</level> | <level>{message}</level>"); no records emitted during
+  normal operation) and the shared helper module "dh" providing atomic_write(path, text,
+  encoding=...) which writes text files atomically. Stdlib: argparse, fnmatch,
+  fnmatch.translate, itertools.product, json, os, re, sys, pathlib.Path, typing
+  (TYPE_CHECKING, Any, TextIO). Start with `from __future__ import annotations`;
+  collections.abc Iterator/Sequence under `if TYPE_CHECKING:`.
+- Shebang (first line above the docstring): the Termux env path
+  /data/data/com.termux/files/usr/bin/env followed by "python".
+
+PUBLIC INTERFACE (exact)
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  fast os.scandir-based drop-in for Path.glob()/rglob() with identical pattern semantics
+  (*, ?, [...]; dotfiles matched; whole-component **; ** never enters symlinked
+  directories). Absolute patterns raise NotImplementedError("Non-relative patterns are
+  unsupported"); split on "/" dropping empty/"." parts; trailing "/" appends an empty
+  part; recursive prepends "**"; non-recursive empty pattern raises
+  ValueError(f"Unacceptable pattern: {pattern!r}"); "**" only as a whole component (else
+  ValueError "Invalid pattern: '**' can only be an entire path component"); other parts
+  matched with re.compile(fnmatch.translate(part)).match; depth-first walk; nothing
+  yields when root is not a directory.
+- def parse_header(value: str) -> tuple[str, str]: argparse type for --header; split on
+  the first "="; both the path and the label must be non-empty or raise
+  argparse.ArgumentTypeError("headers must use PATH=LABEL, for example user.name=User").
+- def read_json(source: str) -> Any: json.load(sys.stdin) for "-", otherwise open the
+  path in text mode UTF-8 and json.load it.
+- def expand_arrays(value: Any, array_mode: str) -> list[Any]: with mode "expand", a
+  list becomes the flat concatenation of expanding each item (an empty list yields one
+  empty list); a dict becomes the cartesian product (itertools.product) of expanding
+  each key's value, re-zipped into dicts (strict); any other value yields [value]. With
+  modes "json"/"join" every value, lists included, yields [value] unchanged.
+- def flatten_object(value: Any, *, separator: str, array_mode: str, prefix: str = '')
+  -> dict[str, Any]: a dict recurses per key with path prefix + separator + key (or the
+  bare key at the root); an EMPTY dict under a prefix maps that prefix to the empty
+  dict itself; a non-dict under a prefix maps prefix -> value; a bare scalar at the top
+  maps the literal key "value" to it.
+- def make_rows(data: Any, *, separator: str, array_mode: str) -> list[dict[str, Any]]:
+  a top-level list becomes one source item per element, anything else a single item;
+  each item goes through expand_arrays then flatten_object (so -a expand multiplies
+  rows).
+- def stringify(value: Any, *, array_mode: str, null_text: str) -> str: None ->
+  null_text; bool -> "true"/"false"; a list under mode "join" -> its items stringified
+  (recursively with mode "json") joined by ", "; any dict or list -> compact
+  json.dumps(ensure_ascii=False, separators=(",", ":")); everything else -> str(value)
+  (so bare strings are unquoted).
+- def escape_markdown_cell(value: str) -> str: backslash doubled, "|" escaped as
+  backslash-pipe, then "\r\n", "\n" and "\r" each become the literal "<br>".
+- def get_columns(rows: Sequence[dict[str, Any]], *, headers: dict[str, str], excludes:
+  Sequence[str], sort_columns: bool) -> list[str]: union of row keys in first-seen
+  order, dropping any column matching an exclude pattern via
+  fnmatch.fnmatchcase(column, pattern); with sort_columns, sort by the displayed header
+  (headers.get(column, column)) casefolded.
+- def render_table(rows, columns, *, headers, array_mode, null_text, no_header) -> str:
+  empty column list -> "". Cells are escape_markdown_cell(stringify(row.get(column),
+  ...)) - a missing column stringifies as null_text. Unless no_header, emit the header
+  row "| " + " | ".join(escaped header labels) + " |" (headers.get(column, column))
+  and the alignment row "| " + " | ".join("---" per column) + " |". Then one row per
+  record in the same pipe format. Join all lines with "\n".
+- def render_list(rows, columns, *, headers, array_mode, null_text) -> str: per row,
+  "- **Item {index}**" (1-based) followed by one two-space-indented bullet per column:
+  "  - **{label}:** {value}" with label and value escaped like table cells.
+- def resolve_sources(paths: Sequence[str]) -> tuple[list[str], list[str]]: "-" passes
+  through; a directory contributes sorted _scandir_glob(path, "*.json", recursive=True);
+  a file itself; anything else records the warning f"json2md: path not found: {path}".
+  Deduplicate by resolved path string; return (source strings, warnings).
+- def build_parser() -> argparse.ArgumentParser; def run(args: argparse.Namespace, *,
+  stdout: TextIO) -> None; def main(argv: Sequence[str] | None = None) -> int.
+
+CLI SURFACE
+- description "Convert JSON from a file or stdin into a Markdown table or list."
+- Positional paths (nargs="*", default ["."], help "JSON input file(s) or directories
+  ('-' reads stdin; default: current directory, recursive)"); -o/--output (default
+  None, help "write Markdown to this file instead of stdout"); -f/--format (choices
+  ["table", "list"], default "table", help "output format (default: table)"); -a/
+  --array-mode (choices ["json", "join", "expand"], default "json", help "how to
+  display or handle arrays: compact JSON, join scalar values, or expand array items
+  into rows (default: json)"); -s/--separator (default ".", help "separator used in
+  flattened column paths (default: .)"); --header (append, type=parse_header,
+  metavar "PATH=LABEL", help "rename a flattened column; may be supplied more than
+  once"); -e/--exclude (append, metavar "GLOB", help "exclude columns matching a glob
+  pattern; may be supplied more than once"); -S/--sort-columns (store_true, help "sort
+  columns alphabetically by their displayed header"); -n/--no-header (store_true, help
+  "omit the header and separator rows (table format only)"); -N/--null-text (default is
+  the em dash chr(8212), help "text to use for JSON null values (default: " + em dash
+  + ")").
+- main(): parser.error("--separator cannot be empty") for an empty separator;
+  parser.error("--no-header is only valid with --format table") otherwise; resolve
+  sources and print every warning to stderr; no sources -> stderr
+  "json-to-markdown: no input files found" and return 1; -o with more than one source
+  -> parser.error("--output cannot be combined with multiple inputs"). Then for each
+  source, set args.input and call run; (OSError, json.JSONDecodeError) prints
+  f"json-to-markdown: {error}" to stderr and returns 1 (aborting remaining sources);
+  otherwise return 0.
+- run(): read the JSON, build headers dict from the --header pairs, make_rows, then
+  get_columns, then render_table (honoring --no-header) or render_list. With -o write
+  markdown + "\n" via dh.atomic_write(Path(args.output), ..., encoding="utf-8");
+  otherwise stdout.write(markdown + "\n").
+- Guard: raise SystemExit(main()).
+
+EDGE CASES & NON-FUNCTIONAL
+- A top-level scalar renders under the column name "value"; a top-level empty object
+  produces no columns and therefore empty output (table) or items with no bullets
+  (list).
+- Missing cells in heterogeneous rows display as null_text (default em dash chr(8212)).
+- Pipes, backslashes and newlines inside values are escaped so tables stay well-formed;
+  "<br>" substitutes line breaks.
+- Multiple inputs are converted one after another to stdout; stdin ("-" ) may appear
+  among them; each conversion is independent.
+- Output is deterministic for a given input and flag set; -o writes atomically via the
+  shared helper; stdout writes are plain UTF-8 text."""
 
 from __future__ import annotations
 import argparse

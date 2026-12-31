@@ -1,51 +1,229 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-taplo_format.py -- single-file TOML formatter (consolidated v1 + v2 +
-v3).
+"""PROMPT: taplo.py, a single-file TOML formatter CLI (Taplo clone).
 
-This is the merge of three iterations of the same tool:
+PURPOSE & SCOPE
+- Implement taplo_format.py v1.0.0: a self-contained TOML formatter that parses TOML with a
+  hand-written recursive-descent parser into a lightweight AST, re-renders it with configurable
+  indentation/alignment/array-layout options, validates that the data is unchanged (tomllib or
+  tomli; falls back to parse-only checks), and rewrites files atomically. It supports file
+  trees, explicit files, stdin, --check/--diff modes, parallel workers and a --self-test.
 
-* v1: a compact parser/renderer with indent_string,
-trailing_newline, validate, BOM stripping, atomic writes,
-- for stdin, and a strict _same_data equality check. * v2/v3
-(functionally identical): a fuller parser (scalar classification,
-datetimes with a space separator, quoted-key unquoting, multi-line
-string re-indenting, array open-comments), entry/comment alignment,
-glob --exclude, coloured output, and a built-in --self-test.
+CLI SURFACE (exact; prog "taplo_format.py"; description "Format TOML files (a single-file
+Taplo formatter clone)."; epilog "With no PATH given, every *.toml file below the current
+directory is formatted in place.")
+- paths: nargs="*", default [], help "files or directories (default: .; '-' reads stdin)".
+- --check: do not write, exit 2 when a file would change. --diff: print a unified diff
+  instead of writing. --stdin: read from stdin, write result to stdout.
+- -j/--workers/--jobs (dest workers, int, default 0): parallel workers (default: cpu count).
+- --exclude GLOB: action append, default [] - skip files matching GLOB or directory name.
+- --indent/--indent-width (dest indent, int, default 2): "indent width (default: 2, use 0 for
+  tabs)"; --indent-tabs: indent with tabs.
+- --no-align-entries; --no-align-comments; --allowed-blank-lines N (default 2);
+  --column-width N (default 80, max width for collapsing arrays); --inline-width N (default
+  80, width above which single-line arrays expand).
+- --no-array-trailing-comma; --no-array-auto-expand; --no-array-auto-collapse;
+  --no-compact-arrays (empty arrays render as "[ ]"); --compact-inline-tables (inline tables
+  render as "{a = 1}" instead of "{ a = 1 }").
+- --indent-tables (indent nested tables and their entries); --indent-entries (indent entries
+  inside tables); --reorder-keys (alphabetically sort the keys of every table).
+- --crlf (default None = auto-detect from source); --lf (forces LF); --no-trailing-newline;
+  --no-semantic-check (skip the parsed-data equality check); --no-validate (skip all tomllib
+  safety checks); --self-test; -q/--quiet (only show errors).
+- -V/--version: "taplo_format.py 1.0.0".
+- Exit codes: 0 ok; 1 on any per-file/stdin error or bad root; 2 when --check found changes;
+  130 on KeyboardInterrupt (caught in the '__main__' guard).
+- Options mapping (build_options): indent string is chr(9) when --indent-tabs or indent <= 0
+  else indent spaces; every --no-X flag negates its Options default.
 
-The consolidated version keeps the v2/v3 parser and renderer as the
-base and adds back the v1 features that were lost, plus fixes:
+OPTIONS DATATYPE
+- @dataclass Options with fields (defaults): indent "  " (two spaces), align_entries True,
+  align_comments True, allowed_blank_lines 2, column_width 80, inline_width 80,
+  array_trailing_comma True, array_auto_expand True, array_auto_collapse True,
+  compact_arrays True, compact_inline_tables False, indent_tables False, indent_entries
+  False, reorder_keys False, trailing_newline True, crlf Optional[bool] = None (auto),
+  no_semantic_check False, validate True; plus a read-only property indent_string returning
+  indent (v1 spelling).
 
-* Options accepts both spellings: indent (v2) /
-indent_string (v1, as a property), validate (v1) /
-no_semantic_check (v2). * trailing_newline and
---no-trailing-newline (v1). * Depth-aware --indent-tables /
---indent-entries (v1 logic; v2/v3 had no --indent-tables flag
-and indented even top-level entries). * BOM stripping on read
-(utf-8-sig) and atomic writes via a temp file + os.replace
-that preserves the original file mode (v1). * Strict semantic
-equality: bool is not confused with int, int/float
-cross-comparison and nan handling (v1 _same_data). *
-Explicitly named files are formatted even without a .toml suffix
-(v1); discovered files still only match *.toml (v2/v3). *
---exclude accepts globs *and* plain directory names (v1 + v2/v3).
-* stdin via --stdin (v2/v3) *or* - in PATHS (v1). * CLI
-aliases from both: -j/--workers/--jobs,
---indent/--indent-width, --indent-tabs, --no-validate /
---no-semantic-check, -V/--version/--version. *
-format_toml(source, opts=None) works with or without options, and
-format_and_validate / iter_toml_files are kept as
-v1-compatible wrappers.
-ParseError is an alias of FormatError.
+PARSER
+- Recursion over a normalized source string (all CRLF/CR converted to LF before parsing).
+  Parser(src) tracks an index; errors raise FormatError("line %d, column %d: %s") computed
+  from LF counts. ParseError is a module-level alias of FormatError.
+- Top-level parse() produces a flat item list: Blank(count) runs, Comment(text) (without the
+  leading '#'), Table(keys, array, comment) for [table]/[[array-of-tables]] headers, and
+  Entry(keys, value, comment) for key = value lines; each entry/table may carry a trailing
+  comment; expect_eol enforces the line end.
+- Keys: dotted paths of Key(raw, content, quoted); bare keys use [A-Za-z0-9_-]+; quoted keys
+  (basic or literal, single-line only) are unquoted in the render when their content is bare.
+- Values: Str(raw, text, multiline, delim, indent) - single-line basic/literal strings (with
+  escape skipping only in basic strings) and triple-delimiter multi-line strings (a run of 5+
+  quotes is not a terminator; the terminator is the first 3-quote run of length < 5); Array
+  (open_comment, elems, newline, trailing_comma) where elems are ("v", value) plus ("c",
+  comment) standalone lines and ("t", comment) same-line trailing comments; a comment before
+  the first element on the '[' line becomes open_comment; commas must follow a value;
+  InlineTable(pairs) with 'k = v' pairs, commas between, no trailing comma; Scalar(text,
+  kind) via classify_scalar.
+- classify_scalar(text): "bool" for true/false; "datetime" via regexes allowing
+  YYYY-MM-DD, optional 'T'/'t'/' ' + HH:MM:SS(.frac)? and Z/z/+HH:MM offsets, and local
+  times HH:MM:SS(.frac)?; "number" via INT (sign, hex/octal/binary/underscored decimals) and
+  FLOAT (underscores, exponents, leading-dot forms, inf, nan); anything else raises
+  FormatError("invalid value %r"). A leading '+' is stripped from numbers. A date followed
+  by a space and a digit is re-scanned as one datetime token (space separator).
 
-Usage:
-    python taplo_format.py [PATHS ...] [--check] [--diff] [options]
-    python taplo_format.py --stdin < file.toml python taplo_format.py
-    --self-test With no PATHS, every *.toml below the current
-    directory is formatted in place (skipping VCS / venv / build
-    directories).
+RENDERER
+- format_toml(source, opts=None) -> str: normalize line endings, parse, layout with LF joins,
+  append a trailing LF when opts.trailing_newline and the text is non-empty, then convert to
+  CRLF when opts.crlf is True or (None and the original source contained CRLF).
+- layout walks the item list keeping a current run of entries/comments and the depth (number
+  of key parts) of the enclosing table header: blanks are capped at opts.allowed_blank_lines
+  and suppressed immediately after a table header (any comment or entry ends suppression);
+  table headers render as '['/'[[' + keys_repr + ']'/']]]' with an optional two-space
+  fmt_comment; header indent and entry indent are indent*(depth-1) under indent_tables, one
+  indent under indent_entries (entries only), else empty.
+- flush_run renders one run: entries render "keys = value" (or multi-line arrays/strings);
+  entry alignment pads keys to the longest key in the run (only when align_entries, more than
+  one entry, and the max length <= 60); comment alignment computes a common column from the
+  last-line lengths (+2) capped at 100 and pads with spaces, else two spaces before the
+  comment; standalone comments indent to the alignment column (or the entry indent).
+  reorder_keys sorts entries case-insensitively by their key contents, each entry keeping its
+  preceding comments; comments that precede the first entry or follow the last are emitted
+  after the sorted entries.
+- fmt_comment(text): rstrip; blank -> '#'; a leading space/tab is kept after '#'; a leading
+  alphanumeric or '_' gets one space after '#'; other leading characters are kept as-is.
+- Arrays: choose_inline decides single-line vs expanded - an array with open_comment or any
+  comment element cannot inline; a multi-line array collapses only when array_auto_collapse
+  and the total line fits column_width; a single-line array expands only when
+  array_auto_expand and it exceeds inline_width. Expanded arrays: '[' head (plus two-space
+  open comment), elements each on their own line at one deeper indent with a trailing comma
+  (dropped on the last value when array_trailing_comma is False), 't' comments appended to
+  the previous element line after two spaces, 'c' comments on their own line, nested
+  non-inline arrays recursed, and the closing ']' at the entry indent. Multi-line strings
+  inside arrays keep content and closing delimiter verbatim; the comma goes after the closing
+  delimiter.
+- render_inline renders scalars/strings (never multi-line)/arrays/inline tables on one line
+  ("[]" / "[ ]" and "{}" / "{ }" per the compact flags); render_inline_or_fail raises
+  FormatError("value cannot be represented on a single line") when a value cannot.
 
-"""
+VALIDATION
+- tomllib import with fallback chain: tomllib, then tomli as tomllib, else None (parse-only).
+- validate(text, opts, want_data=False): always re-parse with the built-in Parser; when
+  tomllib is available also tomllib.loads and return the data when wanted.
+- semantic_equal(a, b): strict equality - bool never equals int (True vs 1 differ), int/float
+  may cross-compare, dicts compare by key set and recursively, lists by length and pairwise,
+  floats compare by repr (so nan equals itself) or ==.
+- format_and_validate(source, opts=None): format, then when opts.validate and tomllib exist
+  compare tomllib.loads of input and output, raising ValueError("input is not valid TOML:
+  %s"), ValueError("formatted output is not valid TOML (refusing to write): %s") or
+  ValueError("formatted output changed the data (refusing to write)").
+
+FILES & PROCESSING
+- collect_files(roots, extra_excludes): explicit files are accepted regardless of suffix;
+  directory roots walk via _scandir_glob(path, '*', recursive=True) keeping only *.toml
+  files whose relative path avoids SKIP_DIRS (.git .hg .svn .bzr node_modules
+  bower_components .venv venv env .env __pycache__ .mypy_cache .pytest_cache .ruff_cache
+  .tox .nox dist build target .idea .vscode .eggs _build site-packages); excludes match the
+  posix relative path, the file name, any single path component (plain directory names), or
+  the path relative to the root; a missing root raises FormatError("no such file or
+  directory: %s"); results dedupe by resolved path and sort by posix path. iter_toml_files
+  is a v1-compatible wrapper.
+- _scandir_glob(root, pattern, *, recursive=False): os.scandir-based drop-in for
+  Path.glob/rglob (same wildcard semantics, dotfiles matched, '**' whole-component only,
+  symlinked directories not followed; NotImplementedError for absolute patterns, ValueError
+  for empty non-recursive patterns).
+- Report(path, status, message="", changed=False, diff="") dataclass; process_file((path_str,
+  opts, mode)) reads bytes and decodes utf-8-sig (BOM stripped; UnicodeDecodeError ->
+  "not valid UTF-8: %s"); with opts.validate the input is validated first ("invalid TOML,
+  not formatting: %s"), then formatted and re-validated including the semantic check
+  ("formatted document is not data-identical to the original"; outer message "validation
+  failed, file left untouched: %s"); check mode returns "needs-format"/"clean" (+ diff);
+  unchanged files return "unchanged"; diff mode returns "diff" (+ diff); write mode writes
+  atomically: temp file named "{name}.taplo-tmp" in the same directory, write UTF-8 bytes,
+  chmod to the original mode (OSError suppressed), os.replace; failure cleans up the temp
+  file and reports "could not write: %s"; success reports "formatted".
+- make_diff(before, after, name): difflib.unified_diff with fromfile "a/{name}" and tofile
+  "b/{name}". describe(report) prints a 10-character status label (formatted / unchanged /
+  clean / would fix / diff / error, each padded) with colors 32/36/36/33/33/31 followed by
+  the path and " -- {message}". supports_color(): stdout isatty and NO_COLOR unset; paint
+  wraps with chr(27) ANSI codes.
+
+MAIN FLOW
+- main(argv=None): parse args, build Options; --self-test runs self_test(opts) and returns
+  its code; when tomllib is None print "note: tomllib/tomli not available, falling back to
+  the built-in parser for validation" to stderr. --stdin (or '-' among paths) reads stdin,
+  validates and formats (errors print "error: %s" and exit 1), writes the result to stdout.
+  Otherwise roots default to ["."]; collect_files errors print "error: %s" and exit 1; no
+  files prints "no TOML files found in {roots}" (unless quiet) and exits 0. Mode is
+  check/diff/write; tasks are (str(path), opts, mode) tuples; workers = args.workers or
+  os.cpu_count() clamped to [1, len(tasks)]; a multiprocessing.Pool with imap_unordered when
+  more than one worker, else serial. Per report: errors and changes counted; quiet hides
+  everything except "error" and "needs-format"; the describe line and (for diff/check) the
+  diff are printed. Summary (unless quiet): "{N} file(s): {C} changed, {K} clean, {E}
+  error(s)" painted bold. Exit 1 when errors, 2 when --check and changes, else 0.
+- '__main__' guard: SystemExit(main()) with KeyboardInterrupt mapped to exit code 130.
+
+SELF-TEST
+- self_test(opts) -> int: run a table of fixed (source, expected) format_toml cases covering:
+  simple entries; array collapsing "[1, 2, 3]"; blank-line caps (4 blanks -> 2 kept with
+  "[a.c]" headers intact); inline comments preserved; wrapped arrays joined; entry alignment
+  ('bb = 1' / 'a  = 2' inside a table); inline tables; space-separated datetimes; quoted-key
+  unquoting ('"left-pad"' -> left-pad); empty array compaction to '[]'; empty inline table
+  expansion to '{ }'; same-line array comments ('1,  # one' alignment); empty input; CRLF
+  preserved; 1 and 2 blank lines preserved; a leading comment line preserved; multi-line
+  strings round-tripped both with and without a leading newline in the body. Then four
+  option-specific checks: trailing_newline=False drops the final newline; reorder_keys sorts
+  ('[t]' case with aligned 'a'/'bb'); indent_tables renders '  [a.b]' plus indented entries;
+  indent_entries indents entries by one unit. Finally format the built-in SAMPLE document
+  (a deliberately messy TOML exercising inline comments, misaligned strings under
+  [owner.name], a quoted key, an empty array, a wrapped array, a long array, an inline
+  table, a triple-quoted multi-line string and a [server] table with an underscored int and
+  a bool), validate it, assert idempotence ("FAIL idempotence: formatting SAMPLE twice
+  changed it" on failure), print the formatted sample and "--- {N} failure(s) ---"; return 1
+  when any check failed else 0. Each failed case prints its label plus repr() of input,
+  output and expected.
+
+PUBLIC INTERFACE (pin exactly)
+- __version__ = "1.0.0"; CR = chr(13); LF = chr(10); CRLF; ParseError = FormatError;
+  BARE_KEY_CHARS; WS; DATETIME_RE; LOCAL_TIME_RE; INT_RE; FLOAT_RE; SKIP_DIRS; SAMPLE.
+- Functions: classify_scalar(text) -> str; is_bare(text) -> bool; key_repr(key) -> str;
+  keys_repr(keys) -> str; fmt_comment(text) -> str; render_inline(value, opts) ->
+  Optional[str]; choose_inline(arr, prefix_len, opts) -> bool; _reindent(line, delta);
+  multiline_string_parts(value, indent_str, opts) -> (first, middle, closing);
+  render_inline_or_fail(value, opts) -> str; multiline_string_lines(value, indent_str, opts,
+  suffix) -> list[str]; array_lines(arr, indent_str, opts) -> list[str];
+  render_entry_parts(entry, indent_str, opts) -> (keys, first, middle, closing);
+  attach_comment(line, comment, col) -> str; reorder_parts(parts) -> list[dict];
+  flush_run(run, indent_str, opts, out); layout(items, opts) -> str; format_toml(source,
+  opts=None) -> str; validate(text, opts, want_data=False) -> Any; semantic_equal(a, b) ->
+  bool; format_and_validate(source, opts=None) -> str; collect_files(roots,
+  extra_excludes) -> list[Path]; iter_toml_files(paths, excludes) -> list[Path]; make_diff(
+  before, after, name) -> str; process_file(task) -> Report; supports_color() -> bool;
+  paint(text, code) -> str; describe(report) -> str; self_test(opts) -> int;
+  build_arg_parser() -> argparse.ArgumentParser; build_options(args) -> Options;
+  main(argv: Optional[list[str]] = None) -> int.
+- Dataclasses: Options (with indent_string property), Key(raw, content, quoted), Scalar(text,
+  kind), Str(raw, text, multiline, delim, indent), Array(open_comment, elems, newline,
+  trailing_comma), InlineTable(pairs), Blank(count), Comment(text), Table(keys, array,
+  comment), Entry(keys, value, comment), Report(path, status, message, changed, diff).
+- class Parser with __init__(src), error(msg, pos=None), eof, cur, at(s), skip_spaces,
+  skip_blank_and_ws, read_comment, expect_eol, parse, parse_table, parse_entry,
+  parse_key_path, parse_key_part, parse_value, parse_string(allow_key=False), parse_array,
+  parse_inline_table, parse_scalar.
+
+EDGE CASES & ERROR HANDLING
+- BOM stripped on read (utf-8-sig); output written as UTF-8; a lone CR or CRLF input is
+  normalized to LF for parsing and re-emitted as CRLF only when the source had CRLF (or
+  --crlf); --lf forces LF.
+- Validation failures never modify the file; atomic replace preserves the file mode; the
+  temp file is removed on failure.
+- Empty input formats to empty output; a file that formats to itself reports "unchanged";
+  --check exits 2 when anything would change; --diff prints instead of writing.
+- Explicitly named files are formatted whatever their suffix; only *.toml is discovered in
+  directory walks; excludes accept globs and bare directory names.
+
+NON-FUNCTIONAL
+- Preserve the Termux shebang '#!/data/data/com.termux/files/usr/bin/env python' as line 1.
+- Stdlib only besides the optional tomli backport; Python 3.11+ (from __future__ import
+  annotations); workers via multiprocessing.Pool over (path, Options, mode) tuples (Options
+  must stay picklable); deterministic output and ordering (sorted discovery, sorted parts)."""
 
 from __future__ import annotations
 import argparse

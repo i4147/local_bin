@@ -1,27 +1,313 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-extract_assets.py — Recursively extract CSS/JS/data-URIs and other
-referenced assets from HTML files, with optional HTML rewriting.
-Core (stdlib-only): - Inline <style>/<script> extraction - Remote
-<script src> / <link rel=stylesheet> download (-r) - data: URI
-decoding (-b) - srcset parsing, @import, CSS url(), @font-face - HTML
-rewriting with asset path substitution (--rewrite) -
-Relative-reference resolution (--resolve-relative) -
-Content-addressing, dedupe, global remote cache, flat/mirror layouts -
-SSRF protection, retries, rate limiting, per-host concurrency,
-max-bytes - Subresource-Integrity (SRI) verification, charset
-auto-detection - JSON-LD / importmap / noscript / template /
-service-worker capture - Manifest (JSON), checksums, JSON/CSV reports,
-zip archive Optional 3rd-party (auto-detected, silently skipped if
-absent): - charset_normalizer / chardet → robust encoding detection -
-tomli / tomllib / PyYAML → config files - tqdm → progress bar - brotli
-/ zstandard → br/zstd content-encoding - rjsmin / rcssmin → --minify -
-jsbeautifier / cssbeautifier → --beautify - pathspec →
---respect-gitignore Run `python extract_assets.py --help-optional` for
-the 3rd-party status.
+r"""PROMPT: excss.py - extract CSS/JS/data-URI and other referenced
+assets from HTML trees, optionally fetching remote assets and rewriting the HTML.
 
-"""
+PURPOSE & SCOPE
+- Implement an HTML asset-extraction CLI (internal name excss.py; argparse prog must be
+  'extract_assets.py'; default User-Agent 'html-extract/2.0.0' where __version__ = '2.0.0').
+- Given one or more scan roots, it discovers HTML files, extracts inline <style>/<script>
+  blocks, data: URIs, and attribute references (script src, stylesheet href, media, favicons,
+  preload links, srcset, iframes, meta images), optionally downloads remote URLs (-r),
+  optionally resolves local relative references, stores assets under an output dir with
+  several layout modes, and can rewrite the HTML to point at the extracted files.
+- Platform: Linux/Termux; begin with the Termux env-python shebang. Stdlib core plus hard
+  imports 'from dh import atomic_write' (a helper that writes bytes to a path atomically;
+  vendor an equivalent temp-file + os.replace helper if dh is unavailable) and
+  'from loguru import logger'.
+
+CLI SURFACE - build_arg_parser() must produce exactly these arguments
+- Top level: argparse.ArgumentParser(prog='extract_assets.py', description='Recursively
+  extract CSS/JS/data-URIs and other assets from HTML.',
+  formatter_class=argparse.ArgumentDefaultsHelpFormatter).
+- Positional: roots nargs='*' default=['.'] metavar='ROOT' (help: root director(ies) to scan).
+- -o/--out default 'assets'; -r/--remote (flag); -b/--base64 dest='extract_b64' (flag);
+  -V/--version action='version' version='%(prog)s 2.0.0'; --help-optional (flag).
+- Selection group: -i/--include (append, default [], metavar GLOB); -e/--exclude (append,
+  default [], metavar GLOB); -m/--max-depth (int, 0); -E/--exts (default
+  '.html,.htm,.xhtml,.shtml'); -n/--no-follow-symlinks (dest follow_symlinks, store_false,
+  default True); -R/--respect-gitignore (flag).
+- Inline extraction group: -N/--no-inline-styles; -O/--no-inline-scripts; -c/--concat-style;
+  -C/--concat-script; -a/--name-by-id; -s/--strip-comments; -M/--minify; -B/--beautify;
+  -x/--extract-noscript; -X/--extract-template; -T/--extract-jsonld; -S/--no-skip-jsonld
+  (dest skip_jsonld, store_false, default True; accepted but currently inert);
+  -A/--extract-importmap; -I/--script-types default '' (comma-separated type allow-list).
+- Remote fetching group: -l/--allow-host default ''; -d/--deny-private-ips; --retries int 2;
+  --rate float 0.0 (global RPS, 0 = unlimited); -p/--per-host int 0; -j/--jobs int 8;
+  -t/--timeout float 15.0; -y/--max-bytes int 52428800; -u/--user-agent default
+  'html-extract/2.0.0'; -H/--header (dest headers, append, metavar 'K: V'); -k/--cookie-file
+  (Path, None); -U/--auth default '' metavar 'user:pass'; -P/--proxy default ''; --insecure;
+  -D/--ca-bundle default ''; -K/--sri-check; -g/--strip-integrity (accepted but inert);
+  -f/--no-referer-from-page (dest referer_from_page, store_false, default True);
+  -Q/--no-quiet-404 (dest quiet_404, store_false, default True).
+- Extra asset classes group: -F/--favicon; -L/--preload; --media; -w/--webfonts;
+  -W/--manifest-webmanifest; --serviceworkers; --iframes; --iframes-follow (inert);
+  -G/--meta-images; --all-refs (enables favicon, preload, media, webfonts,
+  manifest_webmanifest, serviceworkers, iframes, meta_images, css_imports, css_urls,
+  sourcemaps); --sourcemaps; --css-imports; --css-urls.
+- Data URIs group: --data-min int 0; --data-max int 0; --data-keep-small (keep small data
+  URIs inline under --rewrite).
+- HTML rewrite group: --rewrite; --rewrite-inplace; --rewrite-suffix default '.extracted';
+  --resolve-relative; --defer-scripts.
+- Output layout group: --flat; --content-addressed; --mirror-host; --global-remote-cache;
+  --overwrite (default True; inert); --no-overwrite (inert); --skip-existing; --incremental;
+  --no-atomic (dest atomic, store_false, default True); --clean.
+- Reporting group: --manifest (dest manifest_file, Path, metavar PATH); --checksums;
+  --report choices ('', 'json', 'csv') default ''; -z/--zip (dest zip_output); --fail-on-warn;
+  --exit-partial int 2; -Y/--dry-run.
+- Misc group: --charset default 'auto'; -q/--quiet; -v/--verbose (count, 0);
+  --color choices ('auto','always','never') default 'auto'; --log-file (Path);
+  --config (dest config_file, Path); --print-config.
+- Exit codes: 0 normally; --fail-on-warn with failed pages returns opts.exit_partial (2).
+  --help-optional and --print-config print and return 0.
+
+FUNCTIONAL REQUIREMENTS
+- main(argv: Sequence[str] | None = None) -> int: parse; if help_optional print the optional
+  library table and return 0; if config_file load and apply it; if print_config print
+  json.dumps(vars(args), indent=2, default=str) and return 0. Configure loguru: logger.remove
+  then add stderr with level WARNING when quiet, DEBUG when verbose >= 2, else INFO, format
+  '{level} {message}'; also add opts.log_file at the same level when given. --clean removes
+  the out dir (rmtree) unless dry-run. Always mkdir the out dir. Discover files, log 'found
+  {} HTML file(s) under {}'. Build a Fetcher only when opts.remote. Process each page inside a
+  tqdm wrapper when tqdm is installed, files exist and not quiet; per-page exceptions are
+  logged via log.exception('failed on {}: {}') and counted as failed. Then write manifest,
+  report (to {out}/report.{fmt}), checksums, zip, in that order. Final log 'done: {} page(s),
+  {} inline block(s), {} ref(s), {} data URI(s), {} failed' with the summed counts. Return
+  opts.exit_partial when fail_on_warn and failed > 0, else 0.
+- _load_config(path: Path) -> dict[str, Any]: missing -> log warning 'config file not found:
+  {}' and {}; '.toml' via tomllib/tomli when available; '.yaml'/'.yml' via yaml.safe_load when
+  available; otherwise try json.loads, falling back to a 'cannot parse config file: {}'
+  warning and {}.
+- _apply_config(args, parser, cfg): for each key, dest = key.replace('-', '_'); set only when
+  the dest exists on args and the current value still equals the parser default.
+- _to_options(args: argparse.Namespace) -> Options: roots resolved to absolute Paths (first is
+  root, rest extra_roots), out resolved, exts split on ','; --all-refs turns on the eleven
+  class flags listed above.
+- Optional third parties (try/except import, silently absent): tomllib/tomli, PyYAML,
+  charset_normalizer then chardet, tqdm, brotli, zstandard, rcssmin+rjsmin (both or neither),
+  cssbeautifier+jsbeautifier, pathspec. _print_optional_status() prints a fixed-width table:
+  header f"{'library':<32} {'status':<10} feature", a 40-dash separator, then one row per
+  library with 'OK' or 'missing' and its feature description.
+
+PUBLIC INTERFACE - pin these top-level names exactly
+- __version__: str = '2.0.0'; log = logger.
+- Regex constants: _DATA_URI_RE = r'^data:(?P<meta>[^,]*),(?P<body>.*)$' with re.DOTALL;
+  _CSS_URL_RE = r"url\(\s*(?P<q>['\"]?)(?P<url>[^)'\"]+?)(?P=q)\s*\)" with IGNORECASE|DOTALL;
+  _CSS_IMPORT_RE = r"@import\s+(?:url\(\s*)?(?P<q>['\"]?)(?P<url>[^)'\";]+)(?P=q)" with
+  IGNORECASE; _SW_REGISTER_RE matching navigator.serviceWorker.register('URL' (dots and
+  whitespace-tolerant, quote kind captured as url); _SOURCEMAP_RE =
+  r'//[#@]\s*sourceMappingURL=(?P<url>\S+)'; _SRCSET_SPLIT_RE = r',\s*'.
+- _HTML_EXTS = ('.html', '.htm', '.xhtml', '.shtml'); _JS_LIKE_TYPES = {'',
+  'text/javascript', 'application/javascript', 'module', 'text/ecmascript',
+  'application/ecmascript', 'text/jscript'}; _NON_JS_TYPES = {'application/ld+json',
+  'application/json', 'importmap', 'text/template', 'text/x-template', 'text/html'}.
+- def _sha256(data: bytes) -> str (hex digest); def _short_hash(data: bytes | str) -> str
+  (sha256 of the utf-8 encoded value, first 16 chars).
+- def _ext_for_mime(mime: str | None, fallback: str = '.bin') -> str: manual map
+  text/javascript and application/javascript -> .js, text/css -> .css, image/svg+xml -> .svg,
+  image/jpeg -> .jpg, font/woff2 -> .woff2, font/woff and application/font-woff -> .woff,
+  application/font-woff2 -> .woff2; strip ';params', lowercase, then mimetypes.
+  guess_extension, else fallback.
+- def parse_data_uri(uri: str) -> tuple[str, bytes] | None: split meta on ';'; base64 flag
+  case-insensitive; mime = first part containing '/' else 'text/plain'; base64.b64decode(
+  validate=False) or urllib.parse.unquote_to_bytes; any exception -> None.
+- def find_attr_value_span(tag_text: str, attr_name: str) -> tuple[int, int, str] | None:
+  regex (IGNORECASE) with lookbehind not-[A-Za-z0-9_-] before the attr name, then = then one
+  of double-quoted, single-quoted, or bare [^\s>]+; return the value span and its quote
+  character ('"', "'", or '' for bare).
+- def parse_srcset(value: str) -> list[tuple[str, str]]: split on the comma regex, strip,
+  first whitespace-separated token is the URL, the rest is the descriptor.
+- def apply_edits(source: str, edits: Sequence[Edit]) -> str: sort by start, skip edits that
+  overlap the cursor, splice replacement text, append the tail.
+- def rel_href(from_file: Path, to_file: Path) -> str: POSIX relative path computed from the
+  common resolved-parts prefix; '..' segments upward; '.' when identical.
+- def decode_bytes(raw: bytes, declared: str | None) -> tuple[str, str]: BOM sniffing first
+  (utf-8-sig, utf-16-le, utf-16-be, each with errors='replace'); then the declared codec
+  (LookupError ignored); then a <meta charset=...> regex over the first 8192 raw bytes; then
+  charset_normalizer .from_bytes().best() or chardet .detect(); then strict utf-8; finally
+  latin-1.
+- def verify_sri(data: bytes, integrity: str) -> bool: True when any sha256/sha384/sha512
+  'algo-base64' token matches the digest.
+- def _maybe_minify(kind: str, text: str) -> str and def _maybe_beautify(kind: str, text:
+  str) -> str: rcssmin/rjsmin and cssbeautifier/jsbeautifier when importable, else unchanged.
+- def scan_css_refs(css: str) -> tuple[list[str], list[str]]: (@import URLs, url() URLs),
+  skipping empty, 'data:' and '#' urls.
+- def strip_css_comments(css: str) -> str: remove /\*...\*/ spans (DOTALL).
+- def strip_js_line_comments(js: str) -> str: remove whole lines matching ^\s*// except those
+  followed by '#' or '@' (keeps sourceMappingURL pragma lines).
+- @dataclass(slots=True) Edit(start: int, end: int, text: str).
+- @dataclass(slots=True) InlineBlock(kind: str, text: str, start: int, end: int, index: int,
+  name_hint: str | None = None).
+- @dataclass(slots=True) Ref(url, kind, tag, start, end, quote, attr, integrity=None,
+  cross_origin=None, referer=None, saved_path: Path | None = None, error=None, sha256=None,
+  size=None, mime=None).
+- @dataclass(slots=True) DataUriHit(uri, mime, payload: bytes, sha256, start, end, quote,
+  saved_path: Path | None = None).
+- @dataclass Options: fields root: Path, out: Path, extra_roots: tuple = (); booleans default
+  False except overwrite=True, skip_jsonld=True, atomic=True, follow_symlinks=True,
+  referer_from_page=True, quiet_404=True; include/exclude/headers default empty lists; ints
+  max_depth=0, retries=2, per_host=0, jobs=8, max_bytes=50*1024*1024, exit_partial=2,
+  data_min=0, data_max=0, verbose=0; floats rate=0.0, timeout=15.0; strings script_types='',
+  allow_host='', auth='', proxy='', ca_bundle='', report='', charset='auto', color='auto',
+  rewrite_suffix='.extracted', user_agent=f'html-extract/{__version__}'; Paths cookie_file/
+  manifest_file/log_file/config_file = None; exts=_HTML_EXTS; also inert fields max_redirects
+  =10, strip_integrity=False, iframes_follow=False, data_map=False and the rest of the flag
+  booleans named after the CLI options above.
+- @dataclass PageResult(html_path: Path, html_rel: str, out_path: Path | None = None,
+  charset: str = 'utf-8', inline_css/inline_js/refs/data_uris/jsonld/importmaps/noscripts/
+  templates/service_workers/errors as empty list fields).
+- class AssetStore: __init__(opts); page_dir(html_rel: str) -> Path; allocate(page_dir: Path,
+  bucket: str, name: str, content: bytes | None = None, *, url: str | None = None) -> Path;
+  write(path: Path, data: bytes) -> None.
+- class Fetcher: __init__(opts); is_allowed(url: str) -> bool; fetch(url: str, referer:
+  str | None = None) -> tuple[bytes, str | None]; private helpers _host_sem,
+  _apply_global_rate, _do_fetch, _read_limited.
+- class HtmlExtractor(HTMLParser): __init__(opts: Options, page_url: str | None, source: str);
+  overrides handle_starttag, handle_startendtag, handle_data, handle_endtag; private
+  _abs, _want_script_type, _record_ref, _scan_data_uris, _record_srcset, _finalize_inline.
+- class PageProcessor: __init__(opts, store: AssetStore, fetcher: Fetcher | None, root: Path);
+  process(html_path: Path) -> PageResult; private _out_path_for, _resolve_local,
+  _fetch_remotes.
+- def _fill_inline_paths(blocks: list[InlineBlock], path: Path, source: str, out_html: Path,
+  opts: Options, edits: list[Edit], *, concat_anchor: InlineBlock) -> None (used by
+  --concat-style: rewrite the anchor block to a stylesheet link when opts.rewrite).
+- def discover_html_files(opts: Options) -> list[Path]; def _scandir_glob(root: Path,
+  pattern: str, *, recursive: bool = False) -> Iterator[Path] (os.scandir-based Path.glob/
+  rglob drop-in with identical pattern semantics, same as described for other modules);
+  def write_manifest(path: Path, store: AssetStore, pages: list[PageResult]) -> None;
+  def write_report(path: Path, fmt: str, pages: list[PageResult]) -> None;
+  def write_checksums(assets_dir: Path) -> None; def zip_assets(assets_dir: Path) -> None;
+  def build_arg_parser() -> argparse.ArgumentParser; _load_config, _apply_config,
+  _to_options, _print_optional_status, main. Guard: if __name__ == '__main__': raise
+  SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- File discovery (discover_html_files): iterate [root, *extra_roots]; load .gitignore via
+  pathspec 'gitwildmatch' when respect_gitignore and pathspec are available; walk with
+  _scandir_glob(root, '*', recursive=True); keep files whose lowercase suffix is in exts;
+  enforce max_depth (parts count relative to the root), follow_symlinks; skip anything that
+  resolves inside the output dir (is_relative_to); dedupe by resolved path; filter include
+  (any fnmatch against the root-relative posix path) and exclude; apply the gitignore spec;
+  return the sorted list.
+- HtmlExtractor: subclass HTMLParser with convert_charrefs=True; maintain a line-offset
+  table so _abs() = line_offsets[line-1] + col gives absolute offsets into source. Tag
+  rules (tag and attr names lowercased): style (unless no_inline_styles) opens a 'style'
+  buffer, remembering the tag start and content start; script with a src attribute records a
+  'js' Ref (src span via find_attr_value_span) and never buffers; application/ld+json and
+  application/json types are captured to jsonld only when extract_jsonld; type 'importmap'
+  only when extract_importmap; other scripts require _want_script_type: reject _NON_JS_TYPES;
+  when -I was given accept only the listed lowercase types (empty string allowed via the
+  list); otherwise accept _JS_LIKE_TYPES or any type starting 'text/' or containing '/'.
+  link: rel containing 'stylesheet' -> 'css' Ref; with --preload, rel preload/modulepreload/
+  prefetch maps as=script->js, style->css, font->font, image->media, else 'other'; with
+  --favicon rel icon/shortcut icon/apple-touch-icon -> 'favicon' kind; with
+  --manifest-webmanifest rel manifest -> 'other'. meta with --meta-images: property/name
+  og:image, og:image:url or twitter:image records a 'media' Ref on the content attribute.
+  --media: src and poster attributes on any tag -> 'media' Refs; srcset/imagesrcset record
+  each non-data URL as 'media' Refs located by find in the raw tag text. --iframes: iframe
+  src -> 'other'. --extract-b64: _scan_data_uris scans the raw tag text for src/href/poster/
+  data-src data: URIs and data: entries inside srcset, honoring data_min/data_max payload
+  bounds, recording DataUriHit spans. template and noscript tags are depth-tracked; on the
+  matching close tag, when enabled, the inner source slice is captured. handle_startendtag
+  delegates to start+end for script/style. On close: _finalize_inline builds the InlineBlock
+  (end = content_start + len(content) + len(closing tag)); applies strip-comments, minify or
+  beautify in that order; derives name_hint from the id attribute (chars outside
+  [A-Za-z0-9_-] replaced by '_') when --name-by-id; for CSS also scans @import/url() refs
+  (kind 'css' for imports; 'font' when --webfonts else 'media' for urls; start=end=-1 so
+  they are fetch-only, never rewritten); for JS also scans serviceWorker.register and
+  sourceMappingURL refs when those flags are on (kind 'other', start=end=-1).
+- PageProcessor.process: read bytes; decode with declared = None when charset == 'auto';
+  page_url = html_path.as_uri() when absolute; parse (errors -> PageResult.errors
+  ['parse: {e}'] returned early). Output layout via store.page_dir(rel) (flat or
+  content-addressed -> root; else root / html stem). Inline CSS: with --concat-style merge
+  all blocks with blank-line joins into '{stem}.inline.css', rewrite the first block to
+  '<link rel="stylesheet" href="{rel}">' and blank the rest; otherwise write each block as
+  '{name_hint}.css' or 'inline_{index}.css' in the 'css' bucket, rewriting each block to a
+  link element when --rewrite. Inline JS mirrors this with '{stem}.inline.js', 'js' bucket,
+  names 'inline_{index}.js', and replacement '<script src="{href}"></script>' with ' defer'
+  inserted before the closing bracket when --defer-scripts. jsonld_{i}.json,
+  importmap_{i}.json, noscript_{i}.html and template_{i}.html go to the 'data' bucket.
+  data URIs are grouped by sha256; the first payload is written as '{sha[:16]}{ext}' to the
+  'data' bucket; every hit records saved_path and, under --rewrite, is replaced by the
+  relative href unless --data-keep-small and --data-max are set and the payload is within
+  the bound. Refs: skip start < 0 and data: URLs; prefix '//' with 'https:'; http(s) URLs
+  are collected for remote fetching; other non-'#'/mailto:/javascript: URLs are resolved
+  locally when --resolve-relative (strip query/fragment, unquote, try root-relative then
+  html-relative candidates; copy the found file into the 'local' bucket under its own name
+  and rewrite the attribute). Remote fetch (_fetch_remotes) only when -r and a Fetcher
+  exist: a ThreadPoolExecutor(max_workers=jobs) runs one task per ref; each fetches with
+  referer = the page file URI when referer_from_page; records mime/size/sha256; verifies
+  SRI when -K and an integrity attribute exists (mismatch -> Ref.error 'SRI mismatch',
+  no file); allocates 'remote' bucket name '{_short_hash(url)}_{basename}' (basename from
+  the URL path, else 'remote{ext_for_mime}'); quiet_404 turns 404 into Ref.error '404'
+  without logging; other exceptions set Ref.error, append '{url}: {e}' to page errors and
+  log a warning. Rewrites for saved refs are appended as Edits. Finally, when --rewrite and
+  edits exist: new source = apply_edits(source, edits); out path = the original file when
+  --rewrite-inplace else stem + rewrite_suffix + suffix; payload encoded with the detected
+  charset (errors 'replace') or utf-8; dry-run logs '[dry-run] would write {} ({} bytes)',
+  else atomic_write plus log 'rewrote {} ({} bytes)'; PageResult.out_path set.
+- AssetStore.allocate precedence: url cache when --global-remote-cache; content addressing
+  when --content-addressed and bytes exist (path _sha/{h[:2]}/{h[2:4]}/{h}{ext}); global
+  remote cache path _remote/{host}/{_short_hash(url)}_{tail}; --flat -> root/name; 'remote'
+  bucket with --mirror-host -> _remote/{host}/{url path}; default page_dir/bucket/name. All
+  caches are guarded by a threading.Lock. AssetStore.write: dry-run only logs; skip when
+  --skip-existing or --incremental and the path exists; mkdir parents; when atomic write to
+  '{name}.part' then replace, else direct atomic_write; log 'wrote {} ({} bytes)'.
+- Fetcher: builds an opener with an SSL context (unverified when --insecure, cafile when
+  -D), a MozillaCookieJar loaded with ignore_disciscard/ignore_expires (plain CookieJar on
+  load failure) when -k names an existing file, a ProxyHandler for both schemes when -P,
+  and headers: User-Agent plus each -H value split on the first ':'. is_allowed: scheme must
+  be http/https; -l restricts to the comma-separated host list (netloc or hostname,
+  case-insensitive); -d resolves the host via getaddrinfo(proto=IPPROTO_TCP) and rejects
+  when any IP is private/loopback/link-local/reserved/multicast/unspecified (DNS failure
+  rejects). fetch(): blocked URLs raise RuntimeError 'URL blocked by policy: {url}';
+  per-host semaphore (limit per_host or jobs); retries+1 attempts with global rate limiting
+  (min gap 1/rate under a lock); HTTPError 4xx except 429 re-raises immediately; URLError/
+  TimeoutError/ConnectionError retry with backoff sleep 1.0 * 2**attempt; exhausted ->
+  RuntimeError 'fetch failed after {n} attempt(s): {url}: {last}'. _do_fetch adds Referer
+  and Basic Authorization headers, opens with the timeout, reads 65536-byte chunks enforcing
+  max_bytes (RuntimeError 'response exceeds max-bytes={n}'), decodes Content-Encoding
+  gzip/x-gzip, deflate, br (brotli) and zstd (zstandard) when the library is available, and
+  returns (data, content type).
+- Reports: write_manifest emits {'version', 'generated_at' (time.strftime
+  '%Y-%m-%dT%H:%M:%SZ' over time.gmtime()), 'assets_dir', 'pages': [...]} where each page
+  records source, output, charset, inline_css/inline_js entries ({'path': str(block.start),
+  'size', 'sha256', 'name'}), refs ({'url','kind','tag','attr','path','sha256','size',
+  'mime','error'}), data_uris ({'sha256','mime','path','size'}), jsonld/importmaps/noscripts/
+  templates as counts, and errors; json.dumps(indent=2, default=str) via atomic_write; log
+  'manifest {arrow} {path}' with arrow = chr(0x2192). write_report builds rows (keys page,
+  kind, source, url, path, size, sha256, error): inline blocks (source 'inline', url '',
+  path str(block.start)), refs (source 'remote' for http(s) URLs else 'local', path
+  str(saved_path) or '', size or 0, sha256 or '', error or '') and data URIs (kind 'data',
+  source 'data:'); 'json' writes json.dumps(rows, indent=2) atomically, 'csv' writes a
+  DictWriter with newline='' and the header order page,kind,source,url,path,size,sha256,
+  error; log 'report ({fmt}) {arrow} {path}'. write_checksums walks the out dir recursively,
+  writes '{sha256}  {relative posix path}' lines plus a trailing newline to SHA256SUMS via
+  atomic_write and logs 'SHA256SUMS {arrow} {n} entries'. zip_assets writes a ZIP_DEFLATED
+  archive at assets_dir.with_suffix('.zip') with posix relative arcnames, logging
+  'zip {arrow} {path}'.
+
+EDGE CASES & ERROR HANDLING
+- HTML parse exceptions become PageResult.errors entries ('parse: {e}') and abort that page.
+- Charset handling never hard-fails: BOMs, declared codecs, meta tags, statistical
+  detection and latin-1 fallbacks all end in a decodable string.
+- Refs discovered inside CSS/JS text carry start = end = -1 and are never rewritten, only
+  fetched (remote) or skipped.
+- Overlapping edits are dropped by apply_edits (later-by-position wins); attribute spans are
+  computed from the raw start-tag text so rewritten HTML keeps the surrounding tag intact.
+- The out directory is always created, even for dry runs; --clean is skipped on dry runs.
+- 404s are silent by default (quiet_404 True); every other fetch failure logs a warning and
+  marks both the Ref error and the page error list.
+- --skip-existing / --incremental skip writes for existing paths; --no-atomic disables the
+  .part staging; --dry-run logs '[dry-run] would write {} ({} bytes)' instead of writing.
+
+NON-FUNCTIONAL
+- All file writes go through atomic_write (dh) or the .part + replace dance; the store is
+  thread-safe (locks around caches); remote fetching is bounded (jobs, per-host semaphores,
+  global RPS, per-request timeout, max-bytes cap with 64 KiB streaming, retry budget with
+  exponential backoff); SSRF protections are opt-in via -l/-d; page processing is
+  single-threaded with remote I/O parallelized; output is deterministic (sorted discovery,
+  stable bucket naming, content-addressed dedupe)."""
 
 from __future__ import annotations
 import argparse

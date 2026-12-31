@@ -1,4 +1,229 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: ifmt.py, a parallel Python source flattener CLI.
+
+PURPOSE & SCOPE
+- Implement ifmt v2.2.0: reformat Python files by collapsing bracketed expressions that span
+  multiple lines into one line, joining wrapped/backslash-continued statements, and normalizing
+  token spacing - while guaranteeing the output compiles to identical code objects. Files are
+  processed in parallel with a content cache, diff/check/interactive modes, a git-ratchet mode,
+  and a config file (ifmt.toml / pyproject.toml [tool.ifmt]).
+
+CLI SURFACE (exact; prog "ifmt"; description is the literal string "Flatten multi-line Python
+constructs (calls, collections, subscripts, parameter lists, compound headers) onto single
+lines while preserving the original token text." - keep it verbatim, it is not __doc__)
+- paths: nargs="*", metavar PATH, help "Python files or directories; default: .".
+- -c/--check: only report files that would change (no writes).
+- -d/--diff: print a unified diff instead of writing.
+- -i/--interactive: show each diff, ask before writing.
+- --ratchet REF: only reformat statements changed since this git ref.
+- --fmt-comments: BooleanOptionalAction, default False - add fmt on-markers around functions
+  and flattened constants.
+- --explain: say why each line was changed.
+- --cache: BooleanOptionalAction, default True - skip clean files using .ifmt-cache.json.
+- -q/--quiet; --explain store_true flags.
+- -j/--workers: type positive_int, default default_workers() (clamp of CPU count to [1, 8],
+  via os.sched_getaffinity with os.cpu_count fallback).
+- --color: nargs="?", choices auto|always|never, const "always", default "always" (help text
+  claims "default: auto" - reproduce the flag as coded); --no-color sets color=never.
+- --exclude GLOB: action append, default [] - skip matching files/dirs (fnmatch on path or
+  basename), repeatable.
+- --extensions EXTS: default ".py,.pyi" (comma separated; parsed to a tuple, blank -> SUFFIXES).
+- --max-line-length N: positive int, default 120; --warn-line-length: warn when output lines
+  exceed it.
+- --stdin: read source from stdin, write formatted result to stdout.
+- --no-verify: skip post-rewrite verification.
+- --version: action version, "ifmt {__version__}".
+- Exit codes: 0 ok; 1 when any file errored or --check found changes; 2 for CLI misuse
+  (--stdin with paths/--interactive/--ratchet; --interactive with --check/--diff), bad config,
+  or argument/root errors; 130 on KeyboardInterrupt ("Interrupted.").
+
+PROCESSING MODEL
+- main(argv): parse; NO_COLOR env disables color; ignore SyntaxWarning; validate conflicts;
+  roots = sorted set of os.path.realpath(strict=True) over paths (["."] default); find_config
+  from os.path.commonpath(roots) (cwd for stdin); validate_config -> defaults + warning notes;
+  parser.set_defaults(**defaults) and RE-PARSE argv so config applies under explicit flags;
+  OPTIONS.project = config directory; notes printed yellow; then --stdin -> _run_stdin() else
+  run(roots).
+- _run_stdin: format stdin bytes (name "<stdin>", reasons when --explain); InvalidPython or
+  VerificationError -> "[error] stdin: ..." and 1; else write bytes to stdout and print sorted
+  "    line {n}: {reason}" lines.
+- run(roots): discover() targets; empty -> "No Python files found." (yellow) and 0. Header
+  (bold, unless quiet): "ifmt {version}: {total:,} file(s), {human(size)}, {workers} worker(s)".
+  Cache loaded from {project}/.ifmt-cache.json unless --ratchet. Results stream from
+  results(workers). Interactive mode prints each diff then ask() -> "Apply changes to {name}?
+  [y]es/[n]o/[a]ll/[q]uit: " (EOF -> q, blank -> n; a applies to the rest; q stops with
+  "Stopped; remaining files left untouched." and keeps prior work). Progress row per file:
+  "[{done}/{total}]    {name:<width}    {delta:>6}" where name is basename display(), truncated
+  from the left with chr(0x2026) to name_width (max(8, min(longest, terminal_width - fixed -
+  1))); value/error colorized (error 31, bytes freed 32, added 33, unchanged 2; counter dim 2).
+  Reasons printed dim as "    line {n}: {reason}". Failures collected and reprinted sorted:
+  blank line + "{N} file(s) not written:" (bold red) then "  {name}: {error}" (red). Summary
+  (bold): "Flattened {c:,}/{t:,} file(s) in {s:.2f}s" (+ " ({t/s:.1f} file(s)/s)"),
+  "Would flatten" under --check/--diff; ", {human} freed"/"added" (or "would be freed" when
+  dry) / ", no net size change"; ", {n} cached"; ", {n} skipped"; ", {n} error(s)".
+- results(workers): serial map when interactive, fewer than 4 files, fewer than 2 workers, or
+  no "fork" start method; otherwise order targets largest-first, chunk = max(1, min(16, total
+  // (workers * 8))), gc.freeze(), then a fork-context Pool whose initializer sets SIGINT to
+  SIG_IGN, drained with imap_unordered.
+- File writes are atomic (replace_file): refuse when st_nlink > 1 ("Refusing to break hard
+  links; edit this file separately"), require os.access W_OK ("File is not writable"), write a
+  .ifmt- prefixed temp file in the same dir, copy the original mode (chmod, tolerating
+  EPERM/ENOTSUP), re-check the stat signature (dev/ino/size/mtime_ns/ctime_ns) and fail with
+  "File changed during processing; refusing to overwrite it" when it moved, then os.replace.
+
+FORMATTING ALGORITHM (core invariants)
+- Tokenize with tokenize.generate_tokens over io.StringIO(source, newline=""); wrap each token
+  as Token(type, string, start, end, row, end_row) where start/end are absolute character
+  offsets computed from per-line start offsets; SyntaxError/TokenError become InvalidPython
+  with a caret report (_error_report shows the line, a '^' run under the offending token and
+  "token: {repr}"; _syntax_report maps SyntaxError offsets, only using end_column when the
+  error spans one line).
+- F-strings (and T-strings when present) are atomic: FSTRING_STARTS..FSTRING_ENDS spans are
+  found by bracket depth (_fstring_end) and copied verbatim from the source slice.
+- _plan builds the edit list: (a) any top-level (depth-0) bracketed region whose closing row
+  exceeds its opening row is flattened: comments inside the region are hoisted as an insert at
+  the start of the statement's line (indent + comment + newline each), and the whole
+  open..close span is replaced by its _render; (b) when two adjacent significant tokens sit on
+  different rows (wrapped headers, backslash continuations) the gap between them is replaced by
+  a single space. Newline style is CRLF when the source contains any CRLF, else LF.
+- _render re-emits tokens lo..hi with canonical spacing: no space after openers "([{" or before
+  closers ")]}" or around "." (except a space BEFORE "." when the previous token is a NUMBER);
+  single space after ","; ":" tight inside subscripts but spaced elsewhere (lambda colons
+  spaced); "=" spaced only at annotation defaults (detected by _annotation_defaults: an "="
+  whose backward scan at depth 0 hits ":" before ","); "*" and "**" tight in unary context,
+  spaced as binary operators; "~" tight; keywords always spaced from neighbors; pending
+  separators model the token that just ended (after ",", openers, "." etc.).
+- Trailing commas in flattened regions are dropped unless _keep_trailing_comma: never for
+  dict/set displays "{"; never for type-parameter brackets ("[", preceded by def/class or
+  "async def"); for "[" keep only in call-like single-element displays; never after
+  import/with; otherwise keep only a single trailing comma in a non-call-like bracket. Region
+  close pops a pending trailing comma by deleting the comma + its separator from the output.
+- Verification (unless --no-verify): compile(source, name, "exec", dont_inherit=True) before
+  and after; _code_equal compares co_code/co_names/co_varnames/co_freevars/co_cellvars/
+  argcounts/co_flags plus recursively co_consts; on mismatch fall back to same_ast structural
+  ast comparison (ignoring attributes); failures raise VerificationError ("Formatted code is
+  invalid...", "Formatted code does not match the original AST"); compile errors of the input
+  raise InvalidPython ("Invalid input..."). Overlapping replaces in _apply raise
+  VerificationError("internal error: overlapping edits").
+- format_bytes(raw, ...): empty bytes pass through; encoding via tokenize.detect_encoding fed
+  by PHYSICAL_LINE byte-sliced reads; decode -> format_source -> re-encode in the same
+  encoding, raising VerificationError("Rewrite would change the encoding declaration") when
+  the round trip is not stable; unchanged input returns the original bytes object.
+- format_source(source, *, verify=True, name="<source>", changes=None, reasons=None,
+  fmt_comments=False): tokenize, plan edits, ast.parse (errors -> InvalidPython "Invalid
+  input..."), compute entities; when changes is given, _select keeps only edits that begin on
+  a line touched by the git diff (statement ranges plus whole def ranges; Changes.touches:
+  lines within [first,last], gap rows within [first,last)); --explain fills reasons
+  ("joined multi-line {describe} (lines {a}-{b})", ", removed {n} redundant trailing
+  comma(s)", "joined a continued line (backslash or wrapped header)", "moved comment(s) above
+  the statement so joining would not swallow code"; _describe: dict/set display; subscript vs
+  list display; parameter list after def; call arguments vs parenthesized expression/tuple);
+  --fmt-comments runs _markers which, for every function/async-def entity (row = min of def
+  and decorator lines) and every module-level constant that actually changed (skipping
+  entities already inside a "# fmt: off" region), inserts at the statement start
+  "{indent}{newline}" and at its end "{indent}# fmt: on{newline}" (plus a leading newline when
+  the file ends without one), merging with comment inserts; no edits -> return source
+  unchanged.
+- Module-level entities (_entities): assignments (Assign/AnnAssign/AugAssign) outside any
+  function and FunctionDef/AsyncFunctionDef nodes, matched to the first token on their row,
+  kept only when the leading indent length equals node.col_offset; end_row is the row of the
+  first NEWLINE token at or after node.lineno (via bisect over NEWLINE rows).
+- --ratchet (changed_since): git -C dir --literal-pathspecs; check_ref (lru_cached) verifies
+  "{ref}^{commit}" with rev-parse --verify --quiet (ValueError when missing); cat-file -e
+  "{ref}:./{name}" - missing file at ref -> None (format everything); else git diff
+  --no-ext-diff --no-textconv --no-color -U0 {ref} -- {name} parsed with HUNK regex
+  rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@" building Changes(lines, gaps) (count 0 ->
+  deletion gap row); diff failure raises OSError("git diff failed: ...").
+
+CACHE & CONFIG
+- Cache file .ifmt-cache.json in the project (config) directory; JSON {"fingerprint": str,
+  "files": {path: {mtime_ns, size, sha256}}}; fingerprint =
+  "{version}:{py_major}.{py_minor}:{verify_enabled}:{fmt_comments}:{sha256 of this file}" so
+  tool/py-version/flag changes invalidate; hits require matching size AND sha256 and skip
+  formatting (long-line warnings still computed); saved atomically (mkstemp + os.replace,
+  compact separators), only for files that still exist, "[warn] cache not saved: ..." on
+  OSError; a file whose entry matches is reported as cached.
+- find_config(start): walk upward preferring ifmt.toml (its table is data["tool"]["ifmt"] when
+  a tool table exists, else the whole file), then pyproject.toml [tool.ifmt]; stop at the
+  first directory containing .git (no config); at the filesystem root return the origin. TOML
+  parse errors: ifmt.toml raises ValueError ("ifmt.toml: ..."), unreadable pyproject.toml
+  warns and is ignored.
+- validate_config(table, path): table must be a dict ("[tool.ifmt] must be a table"); known
+  keys (exclude, extensions, max-line-length, warn-line-length, workers, color, quiet, verify,
+  cache, fmt-comments) type-checked (lists of strings / positive ints / bools / color in
+  auto|always|never); unknown keys warn with a did-you-mean (difflib.get_close_matches on the
+  lowercased, dash-normalized key) or the valid-key list; "verify" maps to no_verify (inverted)
+  and "extensions" to a comma string; dashes become underscores.
+
+FILE DISCOVERY
+- discover(roots, *, exclude=(), extensions=SUFFIXES): explicit files must end with a known
+  extension or have none (else ValueError "Not a Python source file or directory: {name}");
+  directories walked with os.scandir skipping dot-directories and SKIP_DIRS
+  (__pycache__ .git .hg .svn .tox .venv venv .mypy_cache .pytest_cache .ruff_cache .eggs
+  build dist node_modules); extension-less files included when they start with "#!" and
+  contain "python" within the first 256 bytes; fnmatch excludes on full path or basename;
+  unreadable directories warn "skipped directory {name}: {strerror}" to stderr; returns
+  [Target(path, size)] sorted by path.
+
+PUBLIC INTERFACE (module level; exact signatures)
+- Exceptions: InvalidPython(ValueError), VerificationError(RuntimeError).
+- NamedTuples: Token(type, string, start, end, row, end_row); Target(path, size);
+  Changes(lines: frozenset[int], gaps: frozenset[int]) with touches(first, last) (lines
+  inclusive, gaps first<=n<last); Entity(is_def, name, row, end_row, indent); Result(index,
+  changed=False, saved=0, diff="", error="", long_lines=(), data=b"", before=None, reasons=(),
+  entry=None, cached=False).
+- Helpers: display(path) (printable basename); default_workers(); has_python_shebang(path);
+  detect_encoding(data); human(value) ("{n} B" or "{x:.1f} KB/MB/GB"); _excluded(path,
+  patterns); discover(roots, *, exclude=(), extensions=SUFFIXES); _error_report /
+  _syntax_report; _tokenize(source) -> (tokens, line_starts); _fstring_end / _fstring_indices;
+  _unary_context(prev); _annotation_defaults; _separator; _call_like; _type_params;
+  _keep_trailing_comma; _render(tokens, lo, hi, source); _statement_first; _emit_region;
+  _plan; _statements; _entities; _select; _markers; _dropped_commas; _describe; _explain;
+  _apply(source, edits); same_ast(a, b); _code_equal; _compile; _verify.
+- format_source(source, *, verify: bool = True, name: str = "<source>", changes:
+  Changes | None = None, reasons: list[tuple[int, str]] | None = None, fmt_comments: bool =
+  False) -> str; format_bytes(raw, *, verify=True, name="<file>", changes=None, reasons=None,
+  fmt_comments=False) -> bytes.
+- Git/IO: _git(directory, *args); check_ref(directory, ref) (functools.lru_cache(maxsize=None));
+  changed_since(path, ref) -> Changes | None; signature(stat_result); replace_file(path, data,
+  before); paint(text, code, enabled); cache_fingerprint(); cache_entry(stat_result, data);
+  load_cache(path); save_cache(path, files).
+- Config: _load_toml; find_config(start) -> (path, table, directory); validate_config(table,
+  path) -> (defaults, notes); _long_lines(data, limit); _diff_text(old, new, name).
+- Driver: process(index) -> Result; say(text, code=""); row(done, total, result, name_width);
+  results(workers); _terminal_width(); ask(name); run(roots) -> int; positive_int(value);
+  build_parser(); _color_enabled(mode, stream, plain); _run_stdin();
+  main(argv: Sequence[str] | None = None) -> int; 'if __name__ == "__main__":
+  raise SystemExit(main())'.
+- Module-level state: __version__ = "2.2.0"; TARGETS: list[Target]; OPTIONS =
+  argparse.Namespace(); CACHE: dict[str, dict]; COLOR_OUT/COLOR_ERR booleans (globals set by
+  main and read by workers via fork).
+- Regexes/sets to reproduce: PHYSICAL_LINE rb"[^\r\n]*(?:\r\n?|\n|\Z)"; FMT_TOGGLE
+  r"#\s*fmt:\s*(off|on)\b"; HUNK rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@" (MULTILINE);
+  ERROR_TOKEN r"\w+|\S"; OPEN "([{"; CLOSE ")]}"; _PAIRS; _TIGHT_BEFORE ")]},;"; OPERATORS
+  (arithmetic/comparison/bitwise/arrow/walrus set); KEYWORDS (statement keywords plus None/
+  True/False); _SKIP_RENDER {COMMENT, NL, NEWLINE, INDENT, DEDENT}; _LAYOUT adds ENDMARKER.
+
+EDGE CASES & ERROR HANDLING
+- Empty files short-circuit to unchanged; files that decode, format and re-encode identically
+  keep their original bytes; BOM/encoding declarations preserved by the round-trip check.
+- Unwritable files, hard links, races and mid-flight modifications are never clobbered
+  (atomic temp + signature check); per-file failures degrade to error Results (message
+  "{type}: {strerror or str}") and exit 1.
+- Syntax errors anywhere produce InvalidPython with positioned caret output, not tracebacks.
+- Interactive EOF on the prompt behaves like "quit"; Ctrl-C in the parent prints "Interrupted."
+  and exits 130 while pool workers ignore SIGINT.
+- --check/--diff never write; the diff renderer colors headers/hunks/+/- lines and appends
+  "\\ No newline at end of file" when a diff line lacked a terminator.
+
+NON-FUNCTIONAL
+- Preserve the Termux shebang '#!/data/data/com.termux/files/usr/bin/env python' as line 1.
+- Stdlib only (argparse, ast, bisect, difflib, errno, fnmatch, functools, gc, hashlib, io,
+  json, os, re, shutil, signal, stat, subprocess, sys, time, token, tokenize, types, warnings,
+  tomllib and multiprocessing/tempfile lazily); Python 3.11+.
+- Deterministic single pass per file; parallelism only across files (fork pool, chunked,
+  largest-first); memory: whole-file buffers, cache keyed by path."""
+
 from __future__ import annotations
 import argparse
 import ast

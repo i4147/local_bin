@@ -1,4 +1,87 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""PROMPT: fix_diff_files.py -- an interactive CLI that finds
+Python files whose Termux shebang lines were contaminated by pasted diff output
+(shebang lines prefixed with "-"), shows the affected file with the contaminated
+lines color-highlighted, and rewrites the file after an explicit "y" confirmation;
+single-file tool for Linux/Termux (shebang
+'#!/data/data/com.termux/files/usr/bin/env python'), Python 3.11+.
+
+PURPOSE & SCOPE
+- Dependency: from dh import cprint -- a shared helper that prints text to stdout in
+  an ANSI color given as an (r, g, b) integer tuple, e.g. cprint(line,
+  color=(r, g, b)).
+- The shebang marker is the module constant SHEBANG =
+  "#!/data/data/com.termux/files/usr/bin/env python".
+
+FUNCTIONAL REQUIREMENTS
+- Exact argparse surface (main, description "Fix diff-contaminated shebang lines in
+  Python files."): paths (nargs="*", help "files or directories to process
+  (default: current directory, recursive)"); an empty list defaults to ["."].
+- File collection (collect_files): each path argument that is a directory expands to
+  its .py files via _scandir_glob(path, "*.py", recursive=True); a plain file is
+  used as-is; a missing path prints "warning: path not found: {raw}" to stderr and
+  is skipped; duplicates are removed by resolved path (first occurrence wins).
+- Per-file processing (process_file), fully interactive:
+  - Read the file as utf-8; on UnicodeDecodeError or OSError return the tuple
+    (path, 0, "{ExceptionTypeName}: {exc}") and do nothing else.
+  - Split into lines keeping line endings. Lines containing SHEBANG are classified:
+    those starting with "-" are "contaminated" (collected in a minus list); other
+    shebang-containing lines are "kept" (collected in an out list). Lines without
+    the shebang are ignored by this classification.
+  - When no kept shebang line exists, return None without printing anything.
+  - Otherwise print the entire original file: each line whose value is in the minus
+    list is printed via cprint with a single random color (r, g, b each drawn with
+    secrets.randbelow(255) -- lazy import of secrets.randbelow); every other line is
+    printed with plain print().
+  - Then print the concatenation of all kept shebang lines via cprint with a second,
+    freshly drawn random color.
+  - Read one line of user input via input(); only an answer of exactly "y" proceeds;
+  anything else returns None without modifying the file.
+  - On "y", overwrite the file with exactly "".join(out) -- i.e. the kept shebang
+  lines only, written with path.write_text(..., encoding="utf-8"); an OSError during
+  the write is swallowed; the function then returns None in every outcome (the
+  annotated return type tuple[Path, int, Optional[str]] is only honoured on read
+  errors).
+- main ignores process_file results, and having no return statement it returns None,
+  so the CLI always exits with status 0.
+
+PUBLIC INTERFACE
+- SHEBANG = "#!/data/data/com.termux/files/usr/bin/env python".
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob/Path.rglob with identical
+  pattern semantics -- *, ?, [...] and whole-component ** wildcards; dotfiles
+  matched; ** does not descend into symlinked directories; component names matched
+  with re.compile(fnmatch.translate(part)).match; non-relative patterns raise
+  NotImplementedError("Non-relative patterns are unsupported"); empty pattern with
+  recursive=False raises ValueError f"Unacceptable pattern: {pattern!r}"; "**" is
+  only valid as a whole component; recursive=True prepends "**" (rglob semantics);
+  a trailing "/" matches directories only; OSError while listing is skipped.
+- process_file(path: Path) -> tuple[Path, int, Optional[str]]: interactive flow
+  described above (returns None in all paths except read errors).
+- collect_files(paths: list[str]) -> list[Path]: expansion described above.
+- main(argv: Optional[list[str]] = None) -> int: parse, collect, and run
+  process_file over every collected file; returns None (exit status 0).
+- Guard "if __name__ == '__main__': raise SystemExit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Pure stdlib besides dh.cprint: argparse, fnmatch.translate, os, pathlib, re, sys,
+  typing (Iterable, Iterator, Optional); secrets.randbelow imported lazily inside
+  process_file.
+- Highlight colors are intentionally random per run (two independent draws) so the
+  flagged lines are easy to spot; randomness is not used for any control flow.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable or non-utf-8 files are reported through the return tuple and skipped
+  visually (nothing printed); the loop continues with the next file.
+- Files with only contaminated shebang lines (nothing kept) are silently skipped.
+- A declined confirmation leaves the file untouched.
+- Write failures are silently ignored (file may remain unchanged); processing
+  continues.
+
+NON-FUNCTIONAL
+- Interactive only: stdout is the review display, stdin carries the y/n decision.
+- No dry-run flag; confirmation is the safety mechanism. Exit status is always 0."""
+
 from __future__ import annotations
 import argparse
 from fnmatch import translate

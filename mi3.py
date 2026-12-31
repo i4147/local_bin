@@ -1,4 +1,192 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""PROMPT: mi3.py, a LibCST CLI that moves top-level imports into functions.
+
+PURPOSE & SCOPE
+- Single-file tool for Linux and Termux/Android; shebang
+  "#!/data/data/com.termux/files/usr/bin/env python"; no module docstring.
+- Moves module-level imports into every function or class that references them (lazy-import
+  inlining), using LibCST (hard top-level dependency: "import libcst as cst" plus
+  libcst.metadata MetadataWrapper/ScopeProvider and the scope_provider names Access,
+  AnnotationScope, ClassScope, ComprehensionScope, FunctionScope, GlobalScope,
+  ImportAssignment, Scope) so formatting and comments are preserved. loguru is imported
+  lazily inside functions for logging.
+- Safety-first: scope-aware analysis, generated code validated by compile() before any write,
+  atomic replacement that refuses hard-linked or concurrently-changed files, and Termux-aware
+  worker selection.
+
+FUNCTIONAL REQUIREMENTS
+- CLI: "mi3.py [PATH ...] [-c] [-d] [-D] [-3] [-j N|auto] [-e NAME] [-C auto|always|never]".
+  Paths are .py/.pyw files and/or directories walked recursively (default "."). Exit codes:
+  0 success; 1 on any discovery/file error, or when --check is set and any file would change;
+  2 for argument errors (usage printed to stderr); 130 on KeyboardInterrupt.
+- Modes: default writes changes atomically; -D/--dry-run reports without writing; -c/--check
+  is a dry run that exits 1 when changes are needed; -d/--diff prints a unified diff and never
+  writes. --check, --diff and --dry-run never modify files.
+- Per-file console output (stdout, ANSI-styled when color is on): "Updated {path}" (green 32)
+  or in dry-run "Would update {path}" (yellow 33); "No changes for {path}" (cyan 36); diffs
+  colored with "--- "/"+++ " bold cyan (1;36), "@@" cyan (36), "-" red (31), "+" green (32).
+  Final summary line "{changed} changed, {unchanged} unchanged, {errors} errors" (cyan 36,
+  suppressed in --diff mode). Logging goes to stderr via loguru (format
+  "<level>{level}</level>: {message}", colorized per the color mode, backtrace/diagnose off).
+- --third-party-only (-3): only third-party imports are moved (stdlib, relative and local
+  first-party imports stay at top level); local module names are discovered from the file's
+  directory, its package parents, the cwd and ./src.
+- --jobs/-j: "auto" (default) resolves to min(4, cpus) on Termux and min(8, cpus) elsewhere
+  (at least 1); integers below 1 or non-numeric values raise argument errors ("--jobs must
+  be at least 1, got {n}" / "Invalid --jobs value: {v!r} (expected 'auto' or positive
+  integer)").
+- Discovery: os.walk (topdown, no symlink following); directory names in SKIP_DIRS
+  ({.cache, .git, .hg, .mypy_cache, .nox, .pytest_cache, .ruff_cache, .tox, .venv,
+  __pycache__, build, dist, env, node_modules, venv}) or -e/--exclude are pruned; only
+  .py/.pyw non-symlink files; each path deduplicated by strict resolve(); resolution/walk
+  errors count as errors and are logged.
+- Move rules (all must hold for an import alias to move): the statement is a top-level
+  SimpleStatementLine import (not __future__, not a star import); the bound name has exactly
+  one module-level assignment which is this import; the name is not "__all__"; every
+  reference resolves to this import; no reference is an annotation that would break (string
+  annotations, or any annotation when "from __future__ import annotations" is active); every
+  reference has a owning function/class scope (module- or class-level uses block the move);
+  the owner neither declares the name global nor rebinds it. Imports with attached comments
+  are left alone when the move would split the statement or share its line.
+- Output rewriting: moved imports are inserted right after the owner's docstring (a
+  multi-statement docstring line is split first; a one-line suite becomes an indented block);
+  the top-level statement keeps any remaining aliases (rebuilt with correct trailing commas,
+  parenthesized from-imports keep their original last-comma style, stray semicolons dropped);
+  when the first statement of the module is removed entirely, its non-comment leading blank
+  lines are dropped.
+- Every rewrite is validated by compile() before writing; failure raises InvalidPythonError
+  ("Invalid Python generated for {filename}: {exc}") and is reported as a per-file error.
+
+PUBLIC INTERFACE
+- Type aliases: OwnerNode = cst.FunctionDef | cst.ClassDef; OwnerScope = FunctionScope |
+  ClassScope; SmallImport = cst.Import | cst.ImportFrom; ColorMode = Literal["auto",
+  "always", "never"].
+- Constants: DEFAULT_WORKERS: int = 8; DISCOVER_SUFFIXES: frozenset[str] = {".py", ".pyw"};
+  SKIP_DIRS: frozenset[str] (list above).
+- @dataclass(frozen=True, slots=True) FileResult: path: Path, changed: bool, diff: str = "",
+  error: str | None = None.
+- @dataclass(slots=True) DiscoveryState: seen: set[Path] (default_factory set), discovered:
+  int = 0, errors: int = 0.
+- class InvalidPythonError(ValueError).
+- Library entry points (exact signatures):
+  - move_imports(source: str, *, filename: str = "<string>", encoding: str = "utf-8",
+    third_party_only: bool = False, local: frozenset[str] = frozenset()) -> str: transform
+    source text and return the rewritten source (BOM preserved; validated).
+  - process_file(path: Path, *, third_party_only: bool = False) -> FileResult: public
+    single-file API; writes in place, prints "Updated {path}" / "No changes for {path}",
+    raises RuntimeError("Failed {path}: {error}") after logging on failure.
+  - validate_python_code(source: str, *, filename: str = "<string>", encoding: str =
+    "utf-8") -> None: compile() gate (utf-8-sig BOM handled); raises InvalidPythonError.
+  - color_diff(diff: str, *, enabled: bool) -> str; _style(text: str, ansi_code: str,
+    enabled: bool) -> str; _color_enabled(mode: ColorMode, stream: Any) -> bool (always, or
+    auto and stream.isatty()).
+- Analysis helpers (exact signatures): is_termux() -> bool (TERMUX_VERSION env, or PREFIX
+  containing "com.termux", or /data/data/com.termux existing); resolve_worker_count(jobs_arg:
+  str) -> int; binding_name(alias: cst.ImportAlias) -> str (asname or leftmost name of the
+  dotted target); is_import(node: cst.CSTNode) -> TypeGuard[SmallImport]; is_future_import(
+  node: cst.CSTNode) -> bool; owner_for_access(scope: Scope | None) -> tuple[OwnerNode,
+  OwnerScope] | None (innermost enclosing function; a class only when the access happens in
+  the class body itself or in an annotation scope directly under it); root_name(node:
+  cst.CSTNode) -> str | None; references_import(ref: Access, name: str, assignments:
+  Iterable[ImportAssignment]) -> bool (module/class-scope references always count; function/
+  comprehension references count when the name's local assignments include this import);
+  contains_comment(node: cst.CSTNode) -> bool; subset_import(original: SmallImport, aliases:
+  Iterable[cst.ImportAlias], *, inserted: bool) -> SmallImport (ValueError on empty alias
+  list or wildcard; comma/semicolon repair); is_docstring(stmt: cst.BaseStatement) -> bool;
+  block_for_insertion(body: cst.BaseSuite, imports: list[cst.BaseStatement]) ->
+  cst.IndentedBlock; _modules_in(directory: Path) -> frozenset[str] (lru_cache(maxsize=None);
+  module stems plus package directory names, excluding SKIP_DIRS; OSError logged, not
+  raised); local_modules(path: Path) -> frozenset[str] (file dir, package parents, cwd,
+  cwd/src); is_third_party(module: str, local: frozenset[str]) -> bool; imported_module(
+  small: SmallImport, alias: cst.ImportAlias) -> str; analyze(module: cst.Module, wrapper:
+  MetadataWrapper, *, third_party_only: bool = False, local: frozenset[str] = frozenset())
+  -> tuple[dict[tuple[int, int], SmallImport | None], dict[int, list[cst.BaseStatement]]].
+- Classes: CommentFinder(cst.CSTVisitor) (found flag, stops at first comment);
+  GlobalDeclarations(cst.CSTVisitor) (__init__(scopes: dict[cst.CSTNode, Scope]); records
+  global-declared names per scope); ImportMover(cst.CSTTransformer) (__init__(plan:
+  dict[tuple[int, int], SmallImport | None], inserts: dict[int, list[cst.BaseStatement]]);
+  leave_FunctionDef/leave_ClassDef insert prepared import lines after the docstring;
+  leave_Module applies the removal/substitution plan and cleans up semicolons and leading
+  blank lines); LoggingArgumentParser(argparse.ArgumentParser) (error() logs
+  "Argument error: {message}" via loguru, prints usage to stderr, exits 2).
+- I/O helpers (exact signatures): _make_diff(path: Path, before: str, after: str) -> str
+  (unified diff, both file labels str(path), each line newline-terminated);
+  _stat_identity(info: os.stat_result) -> tuple of (st_dev, st_ino, st_size, st_mtime_ns,
+  st_ctime_ns, st_mode, st_nlink); _write_atomic(path: Path, data: bytes, original:
+  os.stat_result) -> None; _process_one(path: Path, *, dry_run: bool, include_diff: bool,
+  third_party_only: bool = False) -> FileResult; discover_files(paths: list[Path], state:
+  DiscoveryState, extra_excludes: frozenset[str] = frozenset()) -> Iterator[Path];
+  _configure_logging(mode: ColorMode) -> None; build_parser() -> LoggingArgumentParser;
+  main(argv: list[str] | None = None) -> int; guard "if __name__ == '__main__':
+  raise SystemExit(main())".
+- argparse: description "Move module imports into every function/class that uses them.
+  Validate generated Python before atomic writes; tuned for Termux and multi-core runs.",
+  RawDescriptionHelpFormatter, epilog with usage examples ("python move_imports.py",
+  "python move_imports.py src/a.py src/b.py pkg/", "python move_imports.py --check pkg/",
+  "python move_imports.py --dry-run -j 2 pkg/", "python move_imports.py --diff --color
+  always .", "python move_imports.py -3 --diff ." plus the notes "--check, --diff, and
+  --dry-run never write files." and "LibCST parses each source file in memory; paths/results
+  stream, file text does not."). Options: paths nargs="*" type=Path default [Path()] metavar
+  PATH; -c/--check; -d/--diff; -D/--dry-run; --third-party-only/-3; --jobs/-j default
+  "auto" metavar "N|auto"; -e/--exclude (append, metavar NAME); -C/--color choices
+  (auto, always, never) default auto. Parsing uses parse_intermixed_args.
+
+ARCHITECTURE & ALGORITHMS
+- analyze() builds: (a) a plan mapping (statement index, small-statement index) of the
+  module body to the replacement import (subset of kept aliases) or None (remove entirely);
+  (b) inserts mapping id(owner FunctionDef/ClassDef) to ready-to-insert
+  SimpleStatementLine nodes. Import assignments are gathered from the global scope keyed by
+  (id(import statement), id(bound node)); a name qualifies only when it has exactly one
+  global assignment. When a whole single-import line moves to exactly one owner, the original
+  statement line is reused (leading lines kept only when they carry comments; a trailing
+  comment after a semicolon is preserved with its spacing); otherwise per-owner subset
+  imports are synthesized via subset_import(..., inserted=True).
+- References are considered only when they resolve to the import in question (function and
+  comprehension scopes must bind the name to this import; module/class references always
+  count as uses and block the move since they have no function owner).
+- move_imports() runs MetadataWrapper(cst.parse_module(source)) (BOM stripped before parsing
+  and re-prefixed after), analyze(), then ImportMover; the result is compiled before return.
+- _process_one(): stat, read bytes, re-stat identity check ("File changed while being read:
+  {path}"), encoding via tokenize.detect_encoding, decode, move_imports (with
+  local_modules(path) when third_party_only), no-op detection, hard-link refusal ("Cannot
+  atomically replace hard-linked file: {path}"), optional diff, then _write_atomic unless
+  dry-run. Any exception becomes FileResult.error = "{type name}: {exc}".
+- _write_atomic(): NamedTemporaryFile (prefix ".{name}.", suffix ".tmp", same directory,
+  delete=False), write + flush + fsync, chmod to the original mode, re-stat identity check
+  ("File changed during processing; refusing overwrite: {path}"), os.replace, temp unlinked
+  in finally.
+- main(): configures loguru twice (initial "auto", then the requested mode), resolves
+  workers, streams discovery, submits _process_one per file to a ThreadPoolExecutor (the
+  first file is submitted before consuming the rest of the iterator so discovery and
+  processing overlap), aggregates as_completed results, and prints the summary. Mode name
+  logged as "Starting {n} worker(s) in {diff|check|dry-run|write} mode"; "Finished {n}
+  files: {summary}" logged at info. "No Python source files found" is a warning; an empty
+  run with errors exits 1, without errors exits 0. KeyboardInterrupt exits 130 with
+  "Interrupted after {n} changes; completed file writes remain applied".
+
+EDGE CASES & ERROR HANDLING
+- Never moves: __future__ imports, star imports, "__all__" bindings, multi-assigned names,
+  names referenced at module or class level, annotation-only uses (string annotations or
+  under future-annotations), names declared global or rebound in a candidate owner, imports
+  sharing a statement line with comments when a split would be needed, dotted bindings used
+  via their root name, wildcard imports.
+- Hard-linked files and files that change mid-read or mid-write are refused, never clobbered.
+- UTF-8 BOM and PEP 263 encodings are preserved (decode with detected encoding, re-encode for
+  write; utf-8-sig BOM handled in validation).
+- Symlinked files and directories are never followed or rewritten; walk errors are logged and
+  counted, not fatal.
+- Generated output that fails compile() is never written (InvalidPythonError per file).
+- Invalid --jobs values and usage errors exit 2 through LoggingArgumentParser.error.
+
+NON-FUNCTIONAL
+- Deterministic: sorted directory traversal, deterministic diff labels, no timestamps.
+- Atomicity: fsync + identity re-check + os.replace; dry modes guaranteed side-effect free.
+- Performance: files processed concurrently in a thread pool (LibCST releases the GIL only
+  partly; worker count is a knob), lru_cache on per-directory module listings, streaming
+  discovery; each file's text is held in memory only while processing it.
+- Portability: Termux detection adjusts default workers; no shell-outs; pure LibCST rewrite
+  preserves formatting and comments."""
+
 from __future__ import annotations
 import argparse
 from collections import defaultdict

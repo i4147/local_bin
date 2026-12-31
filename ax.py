@@ -1,5 +1,254 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+r"""PROMPT: ax.py is the "auto_extract" library (version 0.1.3), a
+web-article extraction and crawling toolkit with a one-argument CLI: fetch a URL and pretty-print
+an Article whose lazily computed facets include title, lead image, publish date, article text,
+links, headings, code, JSON-LD and microdata; it also provides robots.txt-respecting seed
+crawlers (generic Crawler, MediumCrawler, SteemitCrawler) that persist new articles as JSONL.
+
+PURPOSE & SCOPE
+- Single-file Python 3.11+ module in a Linux/Termux bin repo; first line is the Termux env-python
+  shebang (hash-bang followed by /data/data/com.termux/files/usr/bin/env python); the file begins
+  with "from __future__ import annotations" and has no other module docstring content.
+- Module-level third-party imports: diskcache, extruct, just, justext, loguru (logger), requests,
+  requests_viewer (view_html, view_tree). Imported lazily inside functions: tldextract,
+  langdetect, ujson, lxml.html, metadate.parse_date, pyxdameraulevenshtein,
+  urllib.parse.urljoin, tempfile, webbrowser, pprint. Stdlib: contextlib, hashlib, html,
+  json as j, os, pathlib.Path, re, sys, time, typing (TYPE_CHECKING, Any), urllib.request,
+  urllib.robotparser; collections.abc Callable/Iterable under TYPE_CHECKING only.
+- Logging setup at import: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"),
+  format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>").
+- Constants: __project__ = "auto_extract"; __version__: str = "0.1.3";
+  CACHE = diskcache.Cache(Path("~/.auto_extract").expanduser()) created at import time.
+
+FUNCTIONAL REQUIREMENTS
+- Text helpers: normalize(s) replaces each whitespace run with "\n" when the run contains a
+  newline else " ", then strips. fscore(x, y) returns the harmonic mean of the fraction of x's
+  items present in y and the fraction of y's items present in x (token/list overlap), 0 on
+  ZeroDivisionError. get_text_and_tail(node) = (node.text or "") + " " + (node.tail or "").
+  get_full_text(tree) = normalize of all nodes' text+tail joined by "\n".
+- extract_domain(url) lazily uses tldextract; name = ".".join of non-empty (subdomain, domain,
+  suffix); protocol = url.split("//", 1)[0]; returns (name, protocol + "//" + name).
+- extract_links(tree, domain, only_this_domain=True): xpath "//a/@href" resolved with
+  urljoin(domain, href); when restricted, keep only URLs containing the domain string.
+  extract_headings(tree): first non-empty list among //h1, //h2, //h3 text_content() values.
+- get_language(tree, domain=None, lang_default="en"): prefer the root "lang" attribute, then
+  langdetect.detect over "//p/text()" plus "//div/text()" (fallback text_content()) with
+  LangDetectException suppressed, then domain TLD mapping com->en, nl->nl, fr->fr, de->de, else
+  lang_default; always returns the first two characters.
+- Title extraction: generate_rule_dictionary() builds a nested rank table for tags h1..h4,
+  attributes id, class and "", each with a "title" and a plain entry, filled by an increasing
+  counter so lower header numbers and id/title attributes rank better; the module constant
+  rule_dc holds the result. get_score_from_title_dict(node, dc) returns (best rank capped at
+  100, node.text_content()) when node.tag is in dc, preferring the "title" rank when an
+  attribute value contains the substring "title", else (101, ""). sorted_title_candidates(tree,
+  rule_dict) keeps non-empty candidates scored != 101, sorted by score. get_title(tree, url,
+  rule_dict=rule_dc) additionally collects head titles via xpaths .//title/text(),
+  .//meta[contains(@name, "title")]/@content and .//meta[contains(@property, "title")]/@content
+  plus a proposal from the URL's last path segment (extension stripped, "-" to spaces, words
+  title-cased unless already all caps); it picks the candidate maximizing fscore of lowercased
+  word lists against any meta; when the best score is < 0.3 and metas exist it falls back to
+  metas[0]; the result is the part before the first "|", stripped.
+- get_title_index(tree, title): the last document-order node index whose normalized text+tail
+  equals the title, else the first index with fscore(title words, node words) > 0.5 among nodes
+  with text under 500 characters.
+- Images: general_ok_img(img_candidate, original_url, wrong_imgs) accepts img/@src, meta/@content
+  or a style background-image URL matched by regex background-image:[ ]*url\((http[^)]+);
+  rejects absent links, links over 1000 chars, urljoin results not starting with "http", and any
+  candidate having an attribute value containing a wrong_imgs substring. dimensions_ok rejects
+  height or width integer attributes under 100 (ValueError ignored). get_images(tree,
+  original_url, title_index, wrong_atts=None) returns None when title_index is None; default
+  wrong_atts = ["adsense", "icon", "logo", "advert", "toolbar", "footer", "layout", "banner"];
+  candidates from xpaths //img[string-length(@src) > 3], //meta[contains(@property, "image")]
+  and //*[contains(@style, "background-image")]; img-tag candidates must also pass
+  dimensions_ok; survivors are ranked by document-order distance to title_index, resolved with
+  urljoin(original_url, value) and deduplicated preserving order.
+- extract_jsonld(tree): for each //script[@type="application/ld+json"]/text(), parse with ujson;
+  on ValueError retry after removing lines matching ^\s*(//.*|<!--.*-->); on ValueError retry
+  with the stdlib json module; on JSONDecodeError retry stdlib json over html.unescape of the
+  text after a no-op single-quote replace; append every parsed value.
+- get_content(response_body, title, language, url) -> (date, body): lazily uses lxml.html and
+  metadate.parse_date. Language falls back to "en" unless present in lang_to_stoplist
+  ({"nl": justext.get_stoplist("Dutch"), "en": justext.get_stoplist("English")}). justext picks
+  paragraphs that are not boilerplate or are headings (good indices). The publish date first
+  tries parse_date(url) when it is a publish date (date = md.start_date, date_text = md.text[0]);
+  otherwise scans paragraphs ordered by edge_distance from the good-index range with length under
+  100 using parse_date(x.text, lang=language); for non-English pages an English re-parse with a
+  lower min_level wins; first publish date found stops the scan. date_text falls back to the
+  sentinel "NOTGONNAMATCH". body = "\n".join of good paragraphs that are not boilerplate, whose
+  index follows the first good index, and that differ from the title and date text via
+  different() (simple mode: text not in (title, date_str); non-simple mode:
+  damerau_levenshtein_distance(text, title) > 3 and distance(text, date_str) > 3). date may be
+  None and body may be None.
+- Article (lazy facets computed once and cached on the instance): title = get_title(tree, url);
+  image = first of get_images(tree, url, get_title_index(tree, title)) or ""; publish_date and
+  article_text unpack get_content(response_body, title, language, url); domain = first element of
+  extract_domain(url); language = get_language(tree); full_text = get_full_text(tree); code =
+  text_content of all //code nodes; links = extract_links(tree, domain); heading =
+  extract_headings(tree); extruct = extruct.extract(response_body) cached in CACHE under key
+  (response_hash, "extruct"); jsonld = extract_jsonld(tree); response_hash = md5 hexdigest of the
+  body bytes; microdata = extruct.w3cmicrodata.MicrodataExtractor().extract_items(tree, url).
+  __init__(response_body: bytes, response_url: str) parses the tree with lxml.html.fromstring and
+  sets url = id = response_url. __repr__ returns f"Article({obj})" with obj holding title,
+  domain, url and publish_date. Classmethod from_url(url, session) GETs via the session and
+  builds cls(response.content, url). to_dict(keys=("title", "publish_date", "url", "id",
+  "article_text", "code", "links", "image"), skip_if_empty=False) includes a key iff its value is
+  truthy or skip_if_empty is True (literal source semantics: skip_if_empty=True keeps all keys).
+  view() renders response_body through the module-level view_html.
+- URL gating: should_be_blocked(url) is True when any fragment of block_list matches via
+  re.search, or when iso2_countries_re matches (a "/" followed by an alternation of two-letter
+  country codes -- the ISO 3166-1 alpha-2 set used by the source, including duplicated entries
+  plus "an" and "xh" -- followed by ([/.?_-]|$)). remove_hash_after_last_dash(article_url)
+  strips a trailing "-<hash>" via re.sub(r"-[a-f]*[0-9]+[a-f]+[0-9]+[a-f0-9]+$", "", url).
+  file_extensions = {".jpg", ".png", ".zip", ".dmg", ".exe", ".gz"} gate link collection.
+- Storage (JSONL persistence under root "~/.tradex" by default): path = root/project_name;
+  index_path = path/index.jsonl; articles_path = path/articles.jsonl. __init__(project_name,
+  send_initially=False, root="~/.tradex", notify=None-default-noop) disables notify when
+  send_initially is False and no index file exists yet. seen lazily loads
+  just.iread(index_path, no_exist=[]) into a set; articles lazily loads the articles file as a
+  list; __len__ = len(seen); __repr__ = class name, path and count. add_articles(articles)
+  prints "{n} new articles in {project_name}" when non-empty, then either "handling new
+  articles!" plus notify(articles) or "ignoring"; then for each article appends article.id to the
+  index and article.to_dict() to both the in-memory list and the articles file via just.append;
+  returns len(self.articles). clear() removes the directory recursively with
+  just.remove(path, allow_recursive=True), resets both caches and prints "Removed {path}".
+  drop_one() pops one id from seen and filters the cached article list by .id.
+- UpfrontRobotFileParser subclasses urllib.robotparser.RobotFileParser; read(as_user_agent="*")
+  GETs self.url with that User-Agent and timeout 1: 401/403 set disallow_all, other 4xx set
+  allow_all, otherwise parse(r.text.splitlines()); any Exception sets allow_all.
+- Crawler: user_agent "Upfrontbot/1.0 (+https://www.upfront.ai/)" on a requests.Session.
+  setup_seeds skips empty seeds and seeds whose netloc (url.split("/")[2], only when the URL
+  has more than two slash-separated parts) contains "tumblr" or "ink.one", recording
+  extract_domain results and one robots parser per seed (robots.txt via urljoin(domain,
+  "robots.txt"); on read failure a fallback object whose can_fetch always returns True).
+  robots_can_fetch(url) = any parser allowing; within_domain(url) requires the netloc to contain
+  a seed domain name; get(url) returns response content or None on exception or status > 399
+  (timeout 3); pre_process_url strips the query string when remove_query_param.
+  return_seed_url_with_query_nonce(seed_url) appends ("&" if "?" present else "?") +
+  "additionals_param=" + str(int(time.time())). get_links() iterates zip(seed_urls, domains),
+  optionally nonces the seed, fetches it (failures print "no content in seed_url {seed_url}",
+  increment seed_error and continue), parses with lxml.html, calls make_links_absolute(domain)
+  and xpath url_xpath; each link is pre-processed then skipped when empty, already seen (by
+  get_id(link) id), outside the domain, blocked, equal to the seed, ending in a file extension,
+  disallowed by robots, matching any any_exclude_regexes, not matching all
+  all_required_regexes, or (when auto_detect_fn returned a pattern) not matching it; accepted
+  links are recorded as {link_id: link} and marked seen. save_articles_from_links builds
+  Article.from_url(link, session) objects with id = link_id and delegates to
+  storage.add_articles. start() returns that count. invalid_seeds is True when every seed failed.
+- MediumCrawler(pages, name, *args, **kwargs): seeds https://medium.com/{page}/latest, project
+  name f"medium_{name}", any_exclude_regexes ["/about", "/archive", "/welcome", "/tagged",
+  "/trending"], all_required_regexes [re_count("/", 4, 4)]. SteemitCrawler: seeds
+  https://steemit.com/{page}, name f"medium_{name}", all_required_regexes [re_count("/", 5, 5)],
+  any_exclude_regexes ["#"].
+- Rendering helpers: VIEW_HTML is a module-level HTML template (triple-quoted string) formatted
+  with five positional values -- {0} title, {1} date, {2} image, {3} body, {4} url used twice.
+  Its body: an html/body document with a div styled "margin: 24px auto 12px; max-width:
+  1055px;" holding an h1 ({0}), a paragraph "Published at: {1}", a centered img src {2} with
+  width "400px", a paragraph {3}, the sentence "See at" plus an anchor labelled "original URL"
+  pointing at {4}, followed by an iframe src {4} styled "width: 100%; height: 600px".
+  article(title, date, image, body, url) returns VIEW_HTML.format(...). The module-level
+  function view_html(x) shadows the requests_viewer import: it writes x to a
+  tempfile.NamedTemporaryFile(mode="w", suffix=".html", delete=False), opens
+  webbrowser.open("file://" + f.name) and sleeps 1 second.
+- CLI: main() takes no arguments, lazily imports pprint, and pretty-prints test_url(sys.argv[1]);
+  a missing argument raises IndexError. __main__ guard: raise SystemExit(main()).
+
+PUBLIC INTERFACE
+- class lazy_property: __init__(self, func: Callable[..., Any]) -> None copies func.__doc__ and
+  stores func; __get__(self, obj, cls) returns self when obj is None, otherwise computes
+  self.func(obj) once, stores it in obj.__dict__ under the function name and returns it.
+- Functions: fscore(x: Any, y: Any) -> float; normalize(s: str) -> str; get_text_and_tail(node:
+  Any) -> str; get_full_text(tree: Any) -> str; extract_domain(url: str) -> tuple[str, str];
+  extract_links(tree: Any, domain: str, only_this_domain: bool = True) -> list[str];
+  extract_headings(tree: Any) -> list[str]; get_language(tree: Any, domain: str | None = None,
+  lang_default: str = "en") -> str; generate_rule_dictionary() -> dict;
+  get_score_from_title_dict(node: Any, dc: dict) -> tuple[int, str]; get_meta_titles(tree: Any)
+  -> list[str]; sorted_title_candidates(tree: Any, rule_dict: dict) -> list[str]; get_title(
+  tree: Any, url: str | None, rule_dict: dict = rule_dc) -> str; get_title_index(tree: Any,
+  title: str) -> int | None; general_ok_img(img_candidate: Any, original_url: str, wrong_imgs:
+  list[str]) -> bool; dimensions_ok(img_candidate: Any) -> bool; get_images(tree: Any,
+  original_url: str, title_index: int | None, wrong_atts: list[str] | None = None) ->
+  list[str] | None; extract_jsonld(tree: Any) -> list[Any]; edge_distance(i: int, lower: int,
+  upper: int) -> int (min of distances to both bounds); different(text: str, title: str,
+  date_str: str, simple: bool = True) -> bool; get_content(response_body: bytes, title: str,
+  language: str, url: str) -> tuple[Any, str | None]; parse_article(response_body: bytes,
+  response_url: str) -> Article (thin constructor); extract_url(url: str) -> Article (plain
+  requests.get, keeps response.url); test_url(url: str) -> Article (alias of extract_url);
+  re_count(char: str, min_count: int, max_count: int) -> re.Pattern (regex requiring min..max
+  occurrences of char: "^" + "([^c]*c[^c]*)"{min,max} + "$"); make_regex(x: Any) -> re.Pattern
+  (compile strings, pass through others); should_be_blocked(url: str) -> bool;
+  remove_hash_after_last_dash(article_url: str) -> str; article(title: str, date: str, image:
+  str, body: str, url: str) -> str; view_html(x: str) -> None; main() -> None.
+- class Article: attributes response_body, tree, url, id; lazy properties title, image,
+  _date_and_article_text, domain, language, full_text, code, links, heading, extruct, jsonld,
+  response_hash, microdata; plain properties publish_date, article_text; methods __repr__,
+  from_url(cls, url: str, session: requests.Session) -> Article, to_dict(keys, skip_if_empty),
+  view().
+- class Storage: __init__(project_name: str, send_initially: bool = False, root: str =
+  "~/.tradex", notify: Callable[[list[Article]], None] | None = no-op) -> None; __len__;
+  __repr__; properties path, index_path, articles_path, index_path_exists, seen, articles;
+  methods add_articles(articles: list[Article]) -> int, clear(), drop_one().
+- class UpfrontRobotFileParser(urllib.robotparser.RobotFileParser): read(as_user_agent: str =
+  "*") -> None.
+- class Crawler: __init__(seed_urls: Any, name: str, info_type: str, all_required_regexes:
+  list | None = None, any_exclude_regexes: list | None = None, url_xpath: str = "//a/@href",
+  remove_query_param: bool = True, get_id: Callable[[str], str] =
+  remove_hash_after_last_dash, notify: two-arg no-op, add_query_param_nonce: bool = False,
+  auto_detect_fn: Callable | None = None) -> None; methods setup_seeds(seed_urls: list[str]),
+  get_robo_parser_domain(domain: str), robots_can_fetch(url: str) -> bool, invalid_seeds
+  (property) -> bool, within_domain(url: str) -> bool, get(url: str) -> bytes | None,
+  pre_process_url(url: str) -> str, view_tree(), return_seed_url_with_query_nonce(seed_url:
+  str) -> str, get_links() -> dict[str, str], save_articles_from_links(links: dict[str, str])
+  -> int, start() -> int. Subclasses MediumCrawler and SteemitCrawler take (pages: Any, name:
+  str, *args, **kwargs).
+- Constants: rule_dc; HTML_OR_JS_COMMENTLINE = re.compile(r"^\s*(//.*|<!--.*-->)");
+  lang_to_stoplist; CACHE; YYYYMMDD = re.compile(r"20\d{2}\d{2}\d{2}[/_-]"); YYYY_MM_DD =
+  re.compile(r"20\d{2}[/_-]\d{2}[/_-]\d{2}[/_-]"); YYYY_MM = re.compile(r"20\d{2}[/_-]*\d{2}
+  [/_-]"); YYYY = re.compile(r"[/_-]20\d{2}[/_-]"); iso2_countries (source string) and
+  iso2_countries_re; file_extensions; block_list; VIEW_HTML.
+- block_list entries (regex fragments, re.search semantics, order preserved): "#", "/@", "/#",
+  "/tag", "/api", r"\.pdf", "/job", "/faq", "/.pdf", "/home", "/feed", "/devs", "/team",
+  "[?]m=", "lang=", "/page", "/sign", "/terms", "/login", "/[?]m=", "/trend", "/about",
+  "/stats", "/brand", "/logout", "/author", "/tagged", "/latest", "[?]cat=", "/people",
+  "/upload", "/comment", "/careers", "careers[.]", "/welcome", "/support", "/privacy",
+  "/keyword", "/sitemap", "/[?]cat=", "/contact", "irc:///", "/archive", "/tutorial",
+  "/follower", "/support/", "/category", "/trending", "/register", "/download", "/newsfeed",
+  "/wp-login", "/password", "/community", "/following", "/categories", "/docs/following",
+  "/search", "/label", "{{", "/getting-started", "/profile", "/channel/", "/video/",
+  "/videos/".
+
+ARCHITECTURE & ALGORITHMS
+- Extraction is heuristic and layered: rule-ranked DOM candidates for the title, fscore token
+  overlap to reconcile with metadata, document-order distance to anchor images, justext
+  boilerplate removal plus metadate for the body/date. Time complexity is linear in DOM size
+  per facet except title matching which is O(candidates x metas).
+- All expensive Article facets use lazy_property so nothing is computed until accessed; the
+  extruct facet additionally persists across processes in the diskcache CACHE keyed by the md5
+  of the response body.
+- Heavy or rarely used libraries are imported inside the functions that need them; requests and
+  lxml.html are the workhorses for fetching and parsing.
+- The crawler pipeline is: fetch seeds -> absolutize links -> filter (seen, domain, blocklist,
+  robots, regex gates) -> fetch each surviving link as an Article -> persist via just JSONL
+  append; ids come from get_id (hash-stripping by default) and deduplicate across runs through
+  the index file.
+
+EDGE CASES & ERROR HANDLING
+- Robots parsing failures, seed fetch failures and per-link fetch failures degrade gracefully
+  (allow-all parser, skipped seeds with a printed message, None content).
+- Malformed JSON-LD goes through a three-stage parse fallback; unparseable scripts raise.
+- robots.txt HTTP 401/403 means disallow all; other 4xx and network errors mean allow all.
+- get() swallows all request exceptions and returns None for status codes above 399.
+- to_dict with skip_if_empty=False (default) omits empty-valued keys; True keeps every key.
+- The CLI requires sys.argv[1]; without it the process dies with IndexError.
+
+NON-FUNCTIONAL
+- Network tool: performs HTTP requests (timeouts 1 s for robots.txt, 3 s for page fetches) and
+  writes to ~/.auto_extract (diskcache), ~/.tradex (storage) and a temp .html file for viewing.
+- Deterministic given identical remote content; caching makes repeated extraction cheap.
+- Not tied to a specific platform beyond Python 3.11+ and the Termux shebang; no Windows-specific
+  code paths."""
+
 from __future__ import annotations
 import contextlib
 import hashlib

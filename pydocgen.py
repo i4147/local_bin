@@ -1,10 +1,152 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Generate readable markdown documentation from Python sources using
-libcst.
+r"""PROMPT: pydocgen.py, a CLI that generates readable markdown
+documentation from Python sources (files, directories, or dotted module names) using
+libcst, written concurrently by a process pool.
 
-"""
+PURPOSE & SCOPE
+- Single-file Termux/Linux CLI (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env). For each Python source it extracts module
+  docstring plus every function/class (including nested and methods) with signatures,
+  decorators and docstrings, renders a markdown page, and writes it under an output
+  directory mirroring the source tree layout.
+- Dotted module names (e.g. "json.tool") are imported live and documented from their
+  source or runtime docstring.
+- Third-party deps: libcst (parsing), loguru (logger reconfigured at import time; all
+  user-facing output is plain print() to stdout). Shared sibling helper module "dh"
+  provides SKIP_DIRS (set of directory names to prune) and atomic_write(target, content,
+  encoding="utf-8") used for output writes.
+- Module-level side effect on import: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green>
+  | <level>{level: <8}</level> | <level>{message}</level>") -- the LOGURU_LEVEL env var
+  controls the level.
+
+PUBLIC INTERFACE
+- Constants: DOC_SUFFIXES: frozenset[str] = frozenset({".py", ".pyi", ".pyx", ".pxd"});
+  FENCE: str = the three-backtick markdown fence marker; FileTask = tuple[str, str, str]
+  (file path, root, out_dir as strings); ModuleTask = tuple[str, str] (module name,
+  out_dir).
+- @dataclass FunctionInfo: name: str; signature: str; decorators: tuple[str, ...] = ();
+  doc: str = "".
+- @dataclass ClassInfo: name: str; signature: str; decorators: tuple[str, ...] = ();
+  doc: str = ""; methods: list[FunctionInfo] = field(default_factory=list).
+- @dataclass ModuleInfo: name: str = ""; doc: str = ""; functions: list[FunctionInfo] =
+  field(default_factory=list); classes: list[ClassInfo] = field(default_factory=list);
+  is_empty(self) -> bool returns not (self.doc or self.functions or self.classes).
+- _libcst_code(module: cst.Module, node: cst.CSTNode) -> str:
+  module.code_for_node(node).strip().rstrip(",").strip().
+- _libcst_suite_statements(body: cst.BaseSuite) -> list[cst.BaseStatement]: list of
+  body.body for IndentedBlock/SimpleStatementSuite, else [].
+- _libcst_parameters(module: cst.Module, params: cst.Parameters) -> str: render the
+  parameter list as comma-joined code: positional-only params then "/" when present,
+  then normal params; star_arg rendered directly when a Param, or a bare "*" when a
+  ParamStar and kwonly_params exist; then keyword-only params; then star_kwarg when
+  present.
+- _libcst_function_signature(module, node: cst.FunctionDef) -> str: "async def" when
+  asynchronous else "def", then f"{keyword} {name}({parameters})" plus " -> {annotation}"
+  when a return annotation exists.
+- _libcst_class_signature(module, node: cst.ClassDef) -> str: "class Name" or
+  "class Name(bases and keywords comma-joined)".
+- _libcst_decorators(module, node) -> tuple[str, ...]: decorator expressions without
+  the @ sign.
+- _libcst_collect(statements, prefix, functions, classes, module) -> None: recursive
+  walk; each FunctionDef appends FunctionInfo(name=prefix + name, signature, decorators,
+  node.get_docstring() or "") to *functions* and recurses into its body with prefix
+  "name." still appending to *functions*; each ClassDef appends ClassInfo to *classes*
+  and recurses into its body appending methods to that ClassInfo.methods and any nested
+  classes to *classes*.
+- extract_libcst(source: str) -> ModuleInfo: cst.parse_module; module docstring via
+  module.get_docstring() or ""; collect top-level statements with empty prefix.
+- _code_block(lines: Sequence[str]) -> list[str]: fence line FENCE + "python", the
+  lines, closing fence FENCE.
+- _signature_lines(decorators: tuple[str, ...], signature: str) -> list[str]: one
+  "@{decorator}" line per decorator then f"{signature}: ...".
+- render_markdown(info: ModuleInfo) -> str: exact line sequence -- level-1 heading (the
+  # character, space, module name in backticks) and blank line; module doc lines when
+  present then a blank line; under a "## Functions" heading (with blank line), each
+  function as a level-3 heading "### `name()`" (name in backticks plus "()" suffix),
+  blank line, a fenced python code block of its signature lines, blank line, doc lines
+  when present, blank line; under "## Classes", each class as level-3 heading, blank
+  line, code block, blank line, doc lines when present, blank line, then each method as
+  a level-4 heading "#### `name()`" followed by the same pattern; finally drop trailing
+  blank lines and collapse consecutive blank lines to one; return "\n".join(lines) +
+  "\n".
+- unique_path(path: Path) -> Path: path when it does not exist; else the first
+  "{stem}-{i}{suffix}" sibling (i counting from 1) that does not exist.
+- save_markdown(out_dir: Path, parts: Sequence[str], content: str) -> Path: join parts
+  under out_dir, mkdir parents, pick unique_path, atomic_write(target, content,
+  encoding="utf-8"), return the target.
+- module_display_name(path: Path, root: Path) -> str: resolved path relative to
+  resolved root (fallback path.stem on ValueError); strip the file suffix; drop a
+  trailing "__init__" part; join remaining parts with "."; empty result means the
+  resolved root's name, or path.stem when the root has no name.
+- markdown_parts(path: Path, root: Path) -> list[str]: relative .md path parts (suffix
+  swapped to ".md"); fallback [f"{path.stem}.md"] when not relative to root.
+- walk_python_files(directory: Path, out_dir: Path) -> Iterator[Path]: iterative DFS
+  with an explicit stack; children visited via sorted(current.iterdir()) with OSError
+  skipping the directory; directories are pruned when named in SKIP_DIRS, when the name
+  starts with ".", or when child.resolve() equals out_dir; files whose suffix is in
+  DOC_SUFFIXES are yielded.
+- expand_files(file_roots: Sequence[tuple[Path, Path]], out_dir: Path) ->
+  list[tuple[Path, Path]]: expand each (path, root) via walk_python_files when path is a
+  directory else the file itself; de-duplicate by resolved path; final list sorted by
+  str(path).
+- classify_targets(targets: Sequence[str]) -> tuple[list[tuple[Path, Path]],
+  list[str]]: existing path -> (candidate, root=candidate when a directory else its
+  parent); non-existing target whose dot-separated parts are all identifiers -> module
+  name; otherwise print f"skipped {target}: not an existing path or importable module
+  name" and drop it.
+- process_file_task(task: FileTask) -> bool: unpack the string triple; read the file
+  utf-8 (on OSError/UnicodeDecodeError print f"skipped {path}: {exc}" and return False);
+  extract_libcst (any Exception -> same skip pattern); when info.is_empty() return False
+  silently; set info.name via module_display_name; save_markdown(out_dir,
+  markdown_parts(path, root), render_markdown(info)); print f"wrote {output}"; True.
+- process_module_task(task: ModuleTask) -> bool: lazily import importlib and inspect;
+  print f"processing module {module_name}"; importlib.import_module (any Exception ->
+  print f"skipped module {module_name}: {exc}", False); try extract_libcst of
+  inspect.getsource(module) falling back to ModuleInfo(name=module_name,
+  doc=inspect.getdoc(module) or "") on any Exception; skip silently when empty; write
+  parts [*parts[:-1], f"{parts[-1]}.md"] from the dotted name split on "."; print
+  f"wrote {output}"; True.
+- build_parser() -> argparse.ArgumentParser: description "Generate readable markdown
+  documentation from Python sources using libcst."; positional targets nargs="*" help
+  "files, directories or dotted module names (default: current directory)"; -o/--out
+  default None help "output directory (default: ./<cwd-name>_doc)"; -j/--workers
+  type=int default 8 help "worker processes (default: 8)".
+- main(argv: Sequence[str] | None = None) -> int: lazily import
+  multiprocessing.get_context; parse argv; cwd = Path.cwd(); out_dir = resolved
+  Path(args.out) or Path(f"{cwd.name}_doc"); classify targets (default [str(cwd)]);
+  expand files; build FileTask/ModuleTask string tuples; total = both counts; when zero
+  print "nothing to process" and return 0; workers = max(1, min(args.workers, total));
+  print f"processing {total} target(s) using {workers} worker(s)"; with one worker run
+  tasks sequentially, else use get_context("spawn").Pool(workers) and sum
+  pool.imap_unordered(..., chunksize=1) over file tasks then module tasks; print
+  f"documented {documented}/{total} target(s) into {out_dir}"; return 0.
+
+ENTRY POINT
+- Standard guard: if __name__ == "__main__": raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Extraction is purely syntactic via libcst so formatting and unimportable sources still
+  document; runtime fallback (inspect.getdoc) only for imported modules whose source is
+  unavailable.
+- Output layout mirrors the source tree: a file a/b/c.py under root becomes
+  <out_dir>/a/b/c.md; modules become <out_dir>/dotted/path/name.md. Name collisions
+  never overwrite: unique_path appends -1, -2, ... before the .md suffix.
+- Tasks are plain string tuples so they pickle for the spawn context pool.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable or unparsable files are skipped with a printed message and counted as not
+  documented; empty modules (no docstring, functions, classes) are skipped silently.
+- Files outside the given root still document (stem-based display name and .md name).
+- Directories named in SKIP_DIRS, hidden dot-directories, and the output directory
+  itself are never walked, preventing self-documentation loops.
+- Module import failures and getsource failures degrade to the runtime docstring.
+
+NON-FUNCTIONAL
+- All progress output on stdout via print; deterministic sorted traversal and stable
+  dedup; atomic writes via dh.atomic_write; worker count clamped to [1, total];
+  LOGURU_LEVEL env var respected for the (otherwise unused) stderr logger."""
 
 from __future__ import annotations
 import argparse

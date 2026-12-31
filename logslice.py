@@ -1,10 +1,192 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Extract a time window from timestamped log files without modifying
-them.
+r"""PROMPT: logslice.py -- "logslice", a read-only CLI that cuts a
+time window out of timestamped log files: auto-detects the timestamp format per file,
+extracts inclusive --since/--until windows with optional grep filtering and context
+records, and emits text or JSON; single-file tool for Linux/Termux (shebang
+'#!/data/data/com.termux/files/usr/bin/env python'), Python 3.11+ (zoneinfo).
 
-"""
+PURPOSE & SCOPE
+- Never modifies input files. Handles many timestamp formats (RFC 5424, Common Log
+  Format, Go/Rust, ISO-8601 naive and with offset, Windows/IIS, Python logging,
+  RFC 3164 syslog, bare epoch numbers, JSON lines) by sampling the first lines of
+  each file and scoring candidate parsers.
+- Multiple files are scanned in parallel (threads) and merged, by default sorted by
+  timestamp.
+
+FUNCTIONAL REQUIREMENTS
+- Exact argparse surface (main, prog "logslice", description "Cut a time window out
+  of timestamped log files."): files (nargs="*", help "log files to read (default:
+  current directory, recursive)"); -s/--since and -u/--until (inclusive boundaries:
+  ISO timestamp, time-of-day, or signed relative duration like -30m); -d/--date
+  (YYYY-MM-DD paired with time-of-day boundaries); -a/--assume-year (int, default the
+  current year, used for RFC 3164 syslog timestamps); -t/--tz (timezone for offsetless
+  timestamps, default UTC); -c/--context (int, default 0, include N neighbouring
+  records around each match); -f/--format (choices text|json, default text); -g/--grep
+  (extra regex filter, matched against raw record bytes); -S/--stats (per-minute
+  histogram on stderr); -e/--explain-formats (show detection results and exit);
+  -n/--no-sort (keep file/record scan order instead of sorting by timestamp).
+- File collection: empty file list walks the current directory recursively keeping
+  files whose lowercase name ends with one of ".log", ".out", ".err"; directories are
+  walked with os.walk pruning dot-prefixed subdirectories, names sorted; existing
+  plain files pass through; missing paths print "warning: path not found: {item}" to
+  stderr; "-" entries are passed through unchanged; duplicates removed by realpath.
+  No files found -> parser.error("no log files found"); negative --context ->
+  parser.error("--context must be zero or greater").
+- Boundary parsing (parse_boundary): relative durations fullmatch
+  ([+-])(\d+(?:\.\d+)?)([smhd]) case-insensitive, seconds = amount * {s:1, m:60,
+  h:3600, d:86400}, applied to a reference datetime (until uses the parsed since
+  value, since defaults to now in tz), then converted to UTC; absolute values try
+  _as_datetime first, then time-of-day formats "%H:%M:%S.%f", "%H:%M:%S", "%H:%M"
+  combined with the -d date (default today) in tz; finally the first file's detected
+  pattern is tried on the encoded text; failure raises ValueError "cannot parse time
+  boundary: {text!r}". until earlier than since raises "--until is earlier than
+  --since".
+- Format detection (detect_format): read up to SAMPLE_LINES = 200 non-empty lines
+  (rstripped of CR/LF) with READ_BUFFER = 4 MiB buffering; every pattern is scored by
+  how many sample lines parse; the winner is max by (count, specificity); zero count
+  raises ValueError "{path}: no supported timestamp format found in the first {n}
+  non-empty lines"; an empty sample raises "{path}: file is empty or has no non-empty
+  sample lines". Sortedness is detected separately: the parsed sample timestamps must
+  be pairwise non-decreasing (in UTC) for the file to count as sorted.
+- Scanning (_scan_file): records are groups of lines -- a line whose timestamp parses
+  starts a new record, subsequent unparsed lines are appended to the current record's
+  raw bytes (original line endings preserved). Window membership is inclusive on both
+  ends and combined with the optional grep. Context N keeps N records before each
+  match (ring buffer) and N after (pending counter). A per-minute Counter (second and
+  microsecond zeroed) is built from matched records; earliest/latest timestamps of
+  ALL scanned records are tracked. For sorted files with an upper bound the scan
+  stops at the first record past it. When a lower bound exists, the file is sorted,
+  and context is 0, a binary search over byte offsets (_sorted_seek_offset) seeks
+  directly to the first qualifying record; physical line numbers after seeking are
+  estimated by counting newlines before the offset with a second stream. RFC 3164
+  year rollover: when a syslog timestamp jumps back by more than 180 days the assumed
+  year increments (and decrements on forward jumps over 180 days), reparsing the line.
+- Output: text mode writes each record's raw bytes to stdout.buffer, appending a
+  newline when missing; json mode prints one object per record with keys "file",
+  "line", "ts" (UTC ISO-8601 with "+00:00" replaced by "Z") and "raw" (utf-8 decoded
+  with replace, trailing CR/LF stripped), json.dumps(ensure_ascii=False). By default
+  records are sorted by (UTC timestamp, file order, line number); --no-sort keeps
+  scan order.
+- Diagnostics on stderr: when --tz is not given, warnings.warn("naive timestamps are
+  interpreted as UTC; use --tz to choose another timezone", RuntimeWarning); per file
+  "{path}: detected: {name} ({matches}/{n} sample lines)"; --explain-formats adds
+  "; sample sorted: yes|no" plus one "  {candidate}: {count}/{n}" line per pattern
+  with a nonzero count and then exits 0; when two scanned files have overlapping
+  timestamp ranges, "warning: selected files {a} and {b} have overlapping timestamp
+  ranges". --stats prints "Records per minute:" then, per sorted minute,
+  "{minute:%Y-%m-%d %H:%M}  {bar} {count}" where bar is "#" * max(1, count // scale)
+  and scale = max(1, (maximum + 59) // 60); an empty histogram prints "No matching
+  records.".
+- Exit codes: 0 success; 2 on OSError, ValueError, argparse.ArgumentTypeError or
+  re.error, printed as "logslice: error: {exc}" on stderr.
+
+PUBLIC INTERFACE
+- Constants: READ_BUFFER: int = 4 * 1024 * 1024; SAMPLE_LINES: int = 200; UTC =
+  timezone.utc; LOG_EXTENSIONS = (".log", ".out", ".err").
+- @dataclass(frozen=True) Pattern(name: str, regex: re.Pattern[bytes] | None, parse:
+  Callable[[bytes, timezone | ZoneInfo, int], datetime | None], specificity: int).
+- @dataclass Record(path: str, line_number: int, timestamp: datetime, raw: bytes,
+  sequence: int).
+- PATTERNS: list[Pattern] built with _make_pattern(name, regex, parser, specificity)
+  -- which precompiles the regex and wraps the parser as
+  lambda line, tz, year: parser(compiled.match(line), tz, year) -- containing exactly:
+  "RFC 5424" regex ^<\d{1,3}>\d+\s+([0-9T:.,+\-Z]+) via _parse_iso, specificity 110;
+  "Common Log Format" ^\d{1,2}/[A-Za-z]{3}/\d{4}:\d\d:\d\d:\d\d\s+[+-]\d{4} via
+  _parse_clf, 100; "Go/Rust timestamp"
+  ^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7,}(?:Z|[+-]\d\d:\d\d)) via _parse_iso, 95;
+  "ISO-8601 with offset"
+  ^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|z|[+-]\d\d:\d\d)) via _parse_iso,
+  90; "ISO-8601 naive" ^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:[.,]\d+)?) via _parse_iso,
+  80; "Windows/IIS timestamp"
+  ^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+[+-]\d\d:\d\d) via _parse_iso, 85; "Python
+  logging" ^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.,]\d+)\s+-\s+[^ ]+\s+-\s+\w+\s+- via
+  _parse_python, 84; "RFC 3164 / syslog"
+  ^([A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d)(?:\s|$) via _parse_syslog, 70; "Bare
+  epoch" ^([+-]?\d{10,19}(?:\.\d+)?)\s*(?:$|\s) via _parse_epoch, 60; and
+  Pattern("JSON timestamp", None, _parse_json, 75) whose parse receives the raw line.
+  (All regexes are bytes patterns; a legacy helper _parser(regex, fn, name,
+  specificity) with the same signature may exist but is superseded by
+  _make_pattern.)
+- _as_datetime(value: str, tz) -> datetime | None: strip; trailing Z/z becomes
+  "+00:00"; datetime.fromisoformat; naive results get tz; ValueError -> None.
+- _parse_iso/_parse_clf/_parse_syslog/_parse_epoch/_parse_python(match, tz, year):
+  ISO via _as_datetime on group 1; CLF via strptime "%d/%b/%Y:%H:%M:%S %z"; syslog via
+  strptime "%Y %b %d %H:%M:%S" on f"{year} {group}" then replace tzinfo=tz; epoch via
+  float with magnitude-scaled divisor (< 1e11 seconds, < 1e14 milliseconds,
+  < 1e17 microseconds, else nanoseconds) and datetime.fromtimestamp(..., UTC);
+  Python logging replaces "," with "." then _as_datetime. All swallow
+  ValueError/OverflowError/OSError and return None.
+- _find_json_timestamp(obj) -> object | None: recursive search for the first dict key
+  (case-insensitive) in {"ts", "time", "timestamp", "@timestamp", "t", "datetime"},
+  checking keys before recursing into values, then into lists.
+- _parse_json(line, tz, year) -> datetime | None: json.loads (ValueError/
+  UnicodeDecodeError -> None); numeric values use the epoch divisor heuristic; string
+  values try _as_datetime then a leading-numeric epoch fallback regex
+  ^([+-]?\d+(?:\.\d+)?).
+- parse_with(pattern, line, tz, year) -> datetime | None: regex guard then
+  pattern.parse, converting ValueError, OverflowError, OSError, UnicodeDecodeError to
+  None.
+- detect_format(path, tz, year) -> tuple[Pattern, list[bytes], list[tuple[Pattern,
+  int]]] (best pattern, sample lines, scores sorted by (count, specificity)
+  descending).
+- _to_utc(value: datetime) -> datetime (naive assumed UTC); _format_timestamp(value)
+  -> str (UTC ISO with "Z" suffix).
+- parse_boundary(text, *, pattern, tz, year, reference=None, default_date=None) ->
+  datetime as described above.
+- _sorted_seek_offset(path, pattern, lower, tz, year) -> int: binary search on byte
+  offsets -- probe mid, discard the partial line, read and parse the next line (look
+  ahead up to READ_BUFFER bytes for a parseable record start when the probe lands on
+  a continuation); when the parsed timestamp is None or >= lower, narrow left and
+  remember the candidate start, else narrow right; after convergence, scan forward to
+  the first record with timestamp >= lower (or file size).
+- _iter_records(stream, path, pattern, tz, year, start_line=1): record-grouping
+  generator with sequence numbers and the syslog year-rollover adjustment described
+  above.
+- _scan_file(path, pattern, tz, year, lower, upper, context, grep:
+  re.Pattern[bytes] | None, *, sorted_sample: bool) -> tuple[list[Record], Counter,
+  datetime | None, datetime | None, int] as described above.
+- _make_tz(value: str | None) -> timezone | ZoneInfo: empty -> UTC; ZoneInfo(value);
+  unknown zone raises argparse.ArgumentTypeError "unknown timezone: {value}".
+- _print_stats(histogram: Counter) -> None and collect_log_files(raw) as described
+  above.
+- main(argv: list[str] | None = None) -> int: full orchestration -- validation,
+  per-file detection (ThreadPoolExecutor with max_workers = min(32, file count or 1)
+  submitting _scan_file), deterministic merge, optional sort, overlap warnings,
+  output rendering, stats, error handling.
+- Guard "if __name__ == '__main__': raise SystemExit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Detection-then-scan pipeline: sample once, pick the best pattern by (match count,
+  specificity), then stream the whole file grouping lines into records via that one
+  parser; timestamps are always line-anchored so mid-message timestamps do not split
+  records.
+- Binary-search seek (O(log size) probes) only when provably safe: sorted file, no
+  leading context, lower bound present.
+- Thread pool for file-level parallelism; results recombined by original file order;
+  final ordering (timestamp, file order, line number) is deterministic.
+- Timezone handling: naive timestamps get --tz (default UTC); a RuntimeWarning is
+  emitted when --tz is absent; everything is normalized to UTC for comparison and
+  output.
+- stdlib only: argparse, collections (Counter, deque), dataclasses, datetime,
+  itertools.pairwise, json, os, pathlib, re, sys, typing, warnings, zoneinfo;
+  concurrent.futures imported lazily in main.
+
+EDGE CASES & ERROR HANDLING
+- Files that are not regular files raise "not a readable file: {path}".
+- Unparseable boundary text, empty files, unsupported formats, and inverted windows
+  are hard errors (exit 2) with the exact messages above.
+- Continuation lines (stack traces) stay attached to their record; a trailing record
+  without a newline still prints with one appended in text mode.
+- Multi-line raw record bytes are matched by --grep as a whole.
+- Unreadable directories/paths produce warnings, not failures.
+
+NON-FUNCTIONAL
+- Read-only: inputs are never modified; large-buffer binary I/O (4 MiB).
+- Sorted files with an upper bound stop scanning early; sorted files with a lower
+  bound skip via binary search.
+- Histogram scaling adapts to the busiest minute (each bucket at least one hash
+  mark)."""
 
 from __future__ import annotations
 import argparse

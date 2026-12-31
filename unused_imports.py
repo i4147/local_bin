@@ -1,20 +1,332 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-unused-imports: find and remove unused imports in Python files.
+"""PROMPT: unused_imports.py - an unused-import finder/remover CLI.
 
-Consolidated from four similar scripts.
-Key features:
+PURPOSE & SCOPE
+- Implement a single-file CLI (Python 3.11+; shebang
+  "#!/data/data/com.termux/files/usr/bin/env python"; Linux and Termux/Android)
+  that scans Python files or directory trees, reports unused imports, and
+  optionally removes them in place with lossless, formatting-preserving libcst
+  rewrites.
+- Key features: fast ast-based detection; libcst rewriting; parallel worker
+  processes; result caching between runs; colored unified diffs; an undo journal
+  for --apply sessions; optional filesystem backups; TYPE_CHECKING /
+  conditional / try-except awareness; explicit re-export detection ("from x
+  import y as y"); JSON output for tooling integration.
+- argparse prog name is "unused-imports"; VERSION = "2.0.0".
 
-* Fast AST-based unused-import detection * Lossless libcst-based
-rewriting (preserves formatting) * Parallel worker processes * Result
-caching between runs * Colored unified diffs * Undo journal for
---apply sessions * Optional filesystem backups * TYPE_CHECKING /
-conditional / try-except awareness * Explicit re-export detection
-(from x import y as y) * JSON output for tooling integration
+DEPENDENCIES
+- libcst (imported as cst, with MetadataWrapper and PositionProvider from
+  libcst.metadata) is a hard dependency used for the rewrite engine.
+- loguru is imported as "from loguru import logger"; when ImportError, fall back
+  to a minimal stdlib-logging shim class _FallbackLogger bound to the name
+  "logger": lazily creates logging.getLogger("unused-imports") with a
+  StreamHandler and Formatter "%(levelname)-8s | %(message)s" at INFO; remove()
+  and add() are no-ops; opt(exception=...) returns a new instance carrying
+  exc_info; debug/info/warning/error(msg, *args) format the message with the
+  args, strip tags matching a "<" ... ">" pattern, and emit through stdlib
+  logging.
+- Everything else is stdlib: argparse, ast, base64, contextlib, dataclasses,
+  difflib, fnmatch, hashlib, io, json, os, pathlib, re, shutil, sys, time,
+  tokenize, typing; multiprocessing.Pool and tempfile are imported lazily.
 
-Requires: Python 3.11+, libcst, loguru (falls back to stdlib logging).
+CLI SURFACE (build_parser() -> argparse.ArgumentParser; exact)
+- ArgumentParser(prog="unused-imports", description=DESCRIPTION, epilog=_EPILOG,
+  formatter_class=argparse.RawDescriptionHelpFormatter).
+- DESCRIPTION: "Find unused imports in Python files and (optionally) remove
+  them: fast ast analysis, lossless libcst rewrites, parallel workers, result
+  caching, colored diffs, undo journal."
+- Positional: paths, nargs="*", metavar="PATH", help "Python file(s) and/or
+  directory tree(s); default: '.'".
+- Mutually exclusive mode group, all dest="mode", action="store_const":
+  -d/--dry-run const "dry"; -w/--write const "apply"; -c/--check const "check";
+  -u/--undo const "undo"; parser.set_defaults(mode="dry").
+- -D/--diff: argparse.BooleanOptionalAction, default None.
+- -b/--backup: nargs="?", const="", default=None, metavar="DIR".
+- -x/--exclude: action="append", default=[], metavar="GLOB" (repeatable).
+- -n/--no-default-excludes: action="store_true".
+- -i/--include-init: action="store_true".
+- -s/--scan-strings: action="store_true".
+- -j/--workers: type=int, default=DEFAULT_WORKERS (4), metavar="N".
+- -m/--max-file-size: type=int, default=DEFAULT_MAX_FILE_BYTES (8 MiB),
+  metavar="BYTES".
+- -S/--state-dir: default=STATE_DIR_NAME (".cache"), metavar="DIR".
+- -C/--cache: argparse.BooleanOptionalAction, default=True.
+- -o/--color: choices=("auto", "always", "never"), default="auto".
+- -q/--quiet: action="store_true".
+- -J/--json (dest="json_output"): action="store_true" - machine-readable JSON
+  report on stdout.
+- -e/--debug: action="store_true" (DEBUG logging).
+- -l/--log-file: default=None, metavar="FILE".
+- -v/--version: action="version", version "%(prog)s {VERSION}".
+- _EPILOG (literal beginning with a newline; every line shifted two spaces
+  right here):
+  examples:
+    %(prog)s                        dry-run on the current directory (preview + diff)
+    %(prog)s src/ app.py            report unused imports in a tree and in one file
+    %(prog)s src/ -q --check        CI gate: exit 1 if removable imports are found
+    %(prog)s src/ --apply --backup  clean files, keep originals in the backup dir
+    %(prog)s --undo                 revert the most recent --apply session
+    %(prog)s src/ -x 'tests/*' -j 8 scan, skipping tests/, with 8 workers
+    %(prog)s src/ --json            machine-readable JSON report on stdout
 
-"""
+  exit status:
+    0    no findings (or successfully applied / undone)
+    1    --check found removable unused imports (or --undo had nothing to do)
+    2    errors: unreadable/invalid files, write failures, or no valid targets
+    130  aborted with Ctrl-C
+
+FUNCTIONAL REQUIREMENTS
+- Modes: dry (default; preview with colored diff unless quiet), apply (validated
+  in-place rewrites + undo journal + optional backups), check (report only; CI
+  gate), undo (revert the most recent apply session).
+- main(argv: list[str] | None = None) -> int: parse; args.workers < 1 ->
+  parser.error("--workers must be >= 1"); args.max_file_size < 1 ->
+  parser.error("--max-file-size must be positive"); show_diff = args.diff when
+  given, else (mode == "dry" and not quiet); excludes = tuple(DEFAULT_EXCLUDES)
+  + tuple(args.exclude), or only the user globs when --no-default-excludes;
+  Config with state_dir=os.path.abspath(args.state_dir), log_level "DEBUG" if
+  --debug else "INFO"; setup_logging; --backup with mode != "apply" logs the
+  warning "--backup is only meaningful with --apply; ignoring it" and is dropped;
+  mode "undo" -> _run_undo(cfg); targets, missing = _resolve_targets(args.paths
+  or ["."]); empty targets -> 2; _scan inside try/except KeyboardInterrupt ->
+  log "interrupted", return 130. __main__ guard: raise SystemExit(main()).
+- Per-file stdout report (suppressed entirely in --json mode; in quiet mode only
+  error lines print): error: "{display}  error: {error}" (display bold, "error:"
+  red); skipped __init__.py: "- {display} (skipped: __init__.py; use
+  --include-init)" dim; clean: "+ {display} (clean)" dim; with findings: header
+  "{display}  ({n} removable, {m} skipped)" (display bold, parenthetical dim),
+  then one line per finding: "  line {lineno:>5}  {display}  {detail}{ctx}" with
+  lineno cyan and display yellow; detail = red "remove '{bound}'" when fixable,
+  else yellow "skipped: {reason}"; ctx = two spaces plus a dim "[{context}]"
+  when the finding carries a context tag. With show_diff on: blank line,
+  colored diff, blank line.
+- Summary (skipped in --json mode): blank line, bold "Summary", rows
+  "  {label:<{width}}  {value:>6}" with labels "files scanned", "clean files",
+  "__init__.py skipped", "files with unused imports", "unused imports found",
+  "  ... removable", "  ... skipped (informational)", then "files modified"
+  (apply) or "files that would be modified" (dry), then "errors"; width =
+  longest label; errors red when nonzero; the two "  ..." rows yellow when
+  nonzero.
+- JSON output (_print_json, after processing): {"version", "mode",
+  "files_scanned", "files_with_unused", "unused_imports", "removable",
+  "skipped", "files_modified", "files_to_modify", "errors", "details"} printed
+  with json.dumps(..., indent=2); each detail is {"path", "unused", "changed",
+  "skipped_init", "error"} where "unused" lists fixable findings as {"name",
+  "line", "reason", "context"} and "changed" is true only when new_source was
+  written in apply mode; files with errors report "unused": [], "changed":
+  false and the error string.
+- Exit codes: 0 ok; 1 check found removable imports, or undo had nothing to do;
+  2 any file error / missing target / no valid targets; 130 Ctrl-C.
+- Undo final line: "undo: {restored} restored, {unchanged} already at original
+  state, {changed} skipped (changed), {failed} failed"; exit 2 when any restore
+  failed, 1 when restored + unchanged == 0, else 0.
+- Logging via setup_logging(level, log_file): logger.remove();
+  logger.add(sys.stderr, level=level, format "<dim>{time:HH:mm:ss}</dim> |
+  <level>{level:<8}</level> | <level>{message}</level>"); a log file adds a
+  DEBUG-level sink with rotation "10 MB" and utf-8 encoding. All logs go to
+  stderr, never stdout.
+
+PUBLIC INTERFACE (module top level; exact)
+- Constants: VERSION="2.0.0"; STATE_DIR_NAME=".cache"; CACHE_NAME=".cache.json";
+  UNDO_NAME=".undo.json"; JOURNAL_KEEP_SESSIONS=10; DEFAULT_WORKERS=4;
+  DEFAULT_MAX_FILE_BYTES=8*1024*1024; STR_TYPING_CALLS = frozenset({"cast",
+  "TypeVar", "ParamSpec", "TypeVarTuple", "NewType", "NamedTuple", "TypedDict",
+  "TypeAliasType"}); _TRY_NODES = (ast.Try, ast.TryStar) when ast.TryStar
+  exists, else (ast.Try,).
+- DEFAULT_EXCLUDES: tuple[str, ...] = (".git", ".hg", ".svn", "__pycache__",
+  ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".nox", ".venv",
+  "venv", "env", "node_modules", "build", "dist", ".eggs", "site-packages",
+  ".idea", ".vscode", STATE_DIR_NAME).
+- @dataclass(frozen=True, slots=True) Finding: lineno: int; display: str;
+  bound: str; fixable: bool; reason: str | None = None; context: str | None =
+  None (context tags: "TYPE_CHECKING", "conditional", "try/except",
+  "re-export").
+- @dataclass(frozen=True, slots=True) Plan: drop_all: bool; drop_names:
+  frozenset[str]; sole: bool.
+- @dataclass(slots=True) Analysis: findings: list[Finding]; plans:
+  dict[tuple[int, int], Plan] (keyed by (lineno, codepoint column)); property
+  removable -> count of fixable findings.
+- @dataclass(slots=True) FileResult: path: str; error: str | None = None;
+  findings: list[Finding] = []; new_source: str | None = None; diff: str | None
+  = None; encoding: str = "utf-8"; sha: str = ""; mtime_ns: int = 0; size: int
+  = 0; is_init: bool = False; skipped_init: bool = False.
+- @dataclass(slots=True) Totals: scanned, clean, with_issues, found, removable,
+  skipped, modified, errors, init_skipped, to_modify (ints, default 0).
+- @dataclass(frozen=True, slots=True) Config: mode: str = "dry" (dry|apply|
+  check|undo); excludes: tuple[str, ...] = (); include_init: bool = False;
+  scan_strings: bool = False; show_diff: bool = False; quiet: bool = False;
+  color: str = "auto"; workers: int = DEFAULT_WORKERS; max_file_size: int =
+  DEFAULT_MAX_FILE_BYTES; state_dir: str = STATE_DIR_NAME; cache_enabled: bool
+  = True; backup: str | None = None; log_file: str | None = None; log_level:
+  str = "INFO"; json_output: bool = False.
+- @dataclass(slots=True) CacheEntry: sha: str; mtime_ns: int; size: int;
+  findings: list[Finding] = []; @dataclass(slots=True) AppliedFile: path: str;
+  original_b64: str; original_sha: str; new_sha: str.
+- class Style: __slots__ ("enabled",); bold/dim/red/green/yellow/cyan wrap text
+  in chr(27) + "[{code}m{text}" + chr(27) + "[0m" when enabled (codes 1, 2, 31,
+  32, 33, 36).
+- class _UsageVisitor(ast.NodeVisitor), class _ImportRemover(cst.CSTTransformer),
+  class AnalysisCache (VERSION = 2), class UndoJournal - see below.
+- Functions (exact signatures): atomic_write(path: Path | str, data: bytes) ->
+  None; color_enabled(mode: str) -> bool; setup_logging(level: str, log_file:
+  str | None) -> None; display_path(path: Path | str) -> str; make_diff(display:
+  str, old: str, new: str) -> str; print_diff(diff: str, style: Style) -> None;
+  sha256_file(path: Path) -> str; decode_source(data: bytes) -> tuple[str, str];
+  analyze_source(source: str, *, is_init: bool, scan_strings: bool) -> Analysis;
+  transform_source(source: str, plans: dict[tuple[int, int], Plan]) ->
+  tuple[str | None, str | None]; validate_result(new_source: str, *, is_init:
+  bool, scan_strings: bool) -> str | None; iter_python_files(targets: list[Path],
+  cfg: Config) -> Iterator[Path]; backup_file(path: Path, backup_root: Path) ->
+  None; worker_analyze(path_str: str) -> FileResult; _analyze_one; _scan(cfg,
+  targets, missing) -> int; _run_undo(cfg: Config) -> int; build_parser() ->
+  argparse.ArgumentParser; main(argv: list[str] | None = None) -> int.
+
+ARCHITECTURE & ALGORITHMS
+- Analysis (analyze_source): ast.parse; parent map id(child) -> parent; a
+  _UsageVisitor pass; used = visitor.used + __all__ exports; line texts from
+  io.StringIO(source, newline="").readlines(). Per import statement, in order:
+  from __future__ import -> skipped entirely; star import -> one unfixable
+  finding (bound "*", reason "star import (never removed)"); noqa (case-
+  insensitive substring on any line from lineno to end_lineno) -> unfixable
+  "marked with # noqa"; then _import_context walks the ancestors and yields
+  (inside_try, inside_other_conditional, inside_type_checking) where a TYPE_
+  CHECKING test is an ast.Name "TYPE_CHECKING" or an ast.Attribute whose attr is
+  "TYPE_CHECKING": inside try (ast.Try/ast.TryStar) -> one unfixable finding
+  PER ALIAS (bound name, reason "inside try/except (possible optional import)",
+  context "try/except"); inside a non-TYPE_CHECKING conditional -> per-alias
+  unfixable findings (reason "inside conditional block", context
+  "conditional"); is_init with a relative from-import (level > 0) -> per-alias
+  unfixable findings (reason "relative re-export in __init__.py", context
+  "re-export"); otherwise each alias whose bound name is unused is either an
+  explicit re-export (from-import with asname == name -> unfixable finding,
+  reason "explicit re-export (``as`` alias)", context "re-export") or collected
+  as unused. When any are unused: one Plan is stored keyed by (lineno,
+  _codepoint_column(line, node.col_offset)) with drop_all = all aliases unused,
+  drop_names = frozenset of bound names, sole = _is_sole_statement; each unused
+  alias yields a fixable Finding (context "TYPE_CHECKING" when applicable).
+  Findings sort by lineno. Bound name: alias.asname, else for plain Import the
+  first dotted segment, else the alias name.
+- Usage collection (_UsageVisitor): Name nodes in Load/Del contexts; global and
+  nonlocal declarations; string annotations (arg annotations, function/async
+  returns, AnnAssign annotations) parsed with ast.parse(mode="eval"), falling
+  back to the identifier regex [A-Za-z_][A-Za-z0-9_]* on SyntaxError/ValueError/
+  RecursionError; calls named cast (first positional arg) or in
+  STR_TYPING_CALLS (all args and keyword values) treated as annotations; with
+  scan_strings, every string constant contributes regex identifiers.
+- Exports (_collect_exports): string constants in values assigned/augmented/
+  annotated to __all__, plus string constants in args of .append/.extend/
+  .insert attribute calls.
+- Rewrite engine (libcst): transform_source parses with cst.parse_module
+  (ParserSyntaxError -> (None, "libcst could not parse file: {exc}")), then
+  MetadataWrapper(module).visit(_ImportRemover(plans)); unmatched plans log a
+  warning ("{} plan(s) did not match an import statement; leaving them
+  untouched"); output equal to input -> (None, "transformation produced no
+  changes"); else (new_source, None).
+- _ImportRemover (METADATA_DEPENDENCIES = (PositionProvider,)): plans are
+  matched by the (line, column) of the original import statement via
+  PositionProvider; matched keys leave a pending set (property "unmatched").
+  leave_Import / leave_ImportFrom: no plan -> unchanged; drop_all (or every
+  alias dropped) -> cst.RemoveFromParent() remembering sole; otherwise keep the
+  aliases whose cst bound name (_cst_alias_bound: asname name, else the root
+  Name of the dotted attribute) is not in drop_names, fixing trailing commas
+  (_fix_trailing_comma resets a non-default comma only for unparenthesized
+  lists; a shortened parenthesized from-import moves the original trailing
+  comma onto the new last alias). leave_SimpleStatementLine: an emptied line
+  becomes [Pass()] when the drop was sole, else RemoveFromParent; a line whose
+  import was dropped has its last statement's semicolon reset to the sentinel
+  default.
+- validate_result: compile(new_source, "<unused-imports-transformed>", "exec")
+  and re-run analyze_source; must report zero fixable findings; error strings
+  "validation failed (compile): {exc}", "validation failed (re-analysis):
+  {exc!r}", "validation failed: {n} unused import(s) remain after transform".
+- Discovery (iter_python_files): os.walk(onerror=_walk_error) with excluded
+  directories pruned in flight; dirnames and filenames processed sorted; explicit
+  files must end ".py" (warning "not a Python file, skipping: {p}") and bypass
+  exclude filtering; dedupe by os.path.normpath(os.path.abspath(str(path)));
+  missing targets log "target not found: {p}"; walk errors log "walk error:
+  {exc}". _is_excluded: exact name match; pattern equal to any path component;
+  fnmatch.fnmatchcase of the pattern (trailing "/" stripped) against the
+  relative posix path, the file name, or any component.
+- Cache (AnalysisCache): JSON file {state_dir}/.cache.json shaped {"version": 2,
+  "entries": {abspath: {"sha", "mtime_ns", "size", "findings": [...]}}};
+  lookup hits when mtime_ns and size match, else re-hashes (sha256 streamed at
+  64 KiB) and refreshes the stat fields when the sha matches; save() drops
+  entries for nonexistent files and writes json.dumps(..., indent=1) via
+  atomic_write only when dirty; unreadable caches are ignored with a warning.
+- Scan driver (_scan): no files -> log "no Python files found under the given
+  targets", exit 2. Cached entries are reused unless they have findings and the
+  mode is apply or show_diff. Pending files go through multiprocessing.Pool(
+  processes=cfg.workers, initializer=_worker_init, initargs=(cfg,)).imap(
+  worker_analyze, pending, chunk) with chunk = max(1, len(pending) // (workers
+  * 4)); workers <= 1 run serially in-process. Successful results (sha set, no
+  error, not skipped_init) are cached. Log "analyzing {n} file(s), {m} served
+  from cache, with {w} worker(s)" or "all {n} file(s) served from cache". Then
+  cache.save(); apply writes; JSON or summary output; exit code.
+- Worker (_analyze_one): stat -> "cannot stat file: {exc}"; size > max ->
+  "file exceeds --max-file-size ({n} bytes)"; read + decode (tokenize.
+  detect_encoding) -> "cannot read/decode file: {exc}"; sha256 of the raw
+  bytes; is_init = filename == "__init__.py" -> skipped_init unless
+  include_init; SyntaxError -> "syntax error (line {n}): {msg}"; ValueError/
+  RecursionError/MemoryError -> "cannot parse file: {exc!r}"; then
+  _finish_analysis runs transform_source + validate_result and attaches
+  new_source and (when show_diff) the diff (make_diff with fromfile
+  "a/{display}", tofile "b/{display}"). worker_analyze never raises: any
+  exception is logged with its traceback (logger.opt(exception=True).error(
+  "internal error while analyzing {}", path_str)) and becomes FileResult(error
+  "internal error: {exc!r}").
+- Apply (_apply_results): candidates = results with new_source; empty -> log
+  "nothing to write". Per candidate: re-read original bytes ("cannot read {p}
+  before writing: {exc}"), encode new_source with the detected encoding ("cannot
+  re-encode {p}: {exc}"), optional backup (backup_file copies with copy2 under
+  backup root mirroring the absolute path; failure -> "backup failed for {p}:
+  {exc}"), atomic_write ("write failed for {p}: {exc}"); success increments
+  modified, logs "cleaned {p}", records AppliedFile(path, base64 original,
+  sha256 original, sha256 new) and refreshes the cache entry with empty
+  findings. Backup root = DIR when given else {state_dir}/backup plus a
+  strftime("%Y%m%d-%H%M%S") subdirectory. After writes log "{n} file(s)
+  written; undo journal updated (--undo reverts)" and "originals backed up
+  under {dir}".
+- Undo journal: {"sessions": [{"time": strftime("%Y-%m-%dT%H:%M:%S"), "files":
+  [asdict(AppliedFile)...]}...]} at {state_dir}/.undo.json, indent=1, atomic;
+  keep at most JOURNAL_KEEP_SESSIONS sessions; an empty journal file is
+  removed. _run_undo: empty -> warning "nothing to undo: the journal is empty",
+  exit 1; for the last session per record: missing file -> warning "undo: {p}
+  no longer exists, skipping"; current sha256 == recorded new_sha ->
+  atomic_write of the base64-decoded original, cache.drop, log "restored {p}";
+  == original_sha -> already unchanged; else warning "undo: {p} changed since
+  --apply, skipping"; failed restores keep their records; a fully consumed
+  session is dropped.
+
+EDGE CASES & ERROR HANDLING
+- Never touched: __future__ imports, star imports, noqa-marked imports, imports
+  inside try/except or other conditionals, relative re-exports in __init__.py,
+  explicit re-exports. TYPE_CHECKING-guarded imports are still removable but
+  tagged with the "TYPE_CHECKING" context. __init__.py files are skipped unless
+  --include-init (counted as init_skipped).
+- Sole statement of an indented block becomes "pass" instead of disappearing.
+- Per-file failures (missing, oversized, undecodable, unparsable, libcst parse
+  errors, worker crashes) never abort the run; they are counted as errors and
+  force exit code 2.
+- atomic_write(path, data): create parent directories, mkstemp in the target
+  directory (prefix ".{name}.", suffix ".tmp"), write + flush + fsync,
+  os.replace; unlink the temp file on any failure and re-raise.
+- Undo restores only files whose current sha256 equals the recorded post-apply
+  sha256; everything else is skipped safely.
+- KeyboardInterrupt: the pool run logs "interrupted - shutting down workers"
+  and re-raises; main catches it, logs "interrupted", returns 130.
+- Encoding: decode honors BOM/PEP 263; re-encode uses the same detected
+  encoding; encode failures are per-file errors. _codepoint_column converts ast
+  byte columns to codepoint columns for plan keys.
+- display_path falls back to the original string outside the CWD.
+
+NON-FUNCTIONAL
+- Determinism: sorted directory iteration, findings sorted by lineno, libcst
+  preserves all other formatting; repeated runs produce identical output.
+- Performance: parallel analysis via imap with adaptive chunksize; sha256
+  streamed at 64 KiB; cache short-circuits on mtime_ns + size before hashing.
+- Portability: stdlib plus libcst (+ optional loguru with a stdlib fallback);
+  runs on Termux and Linux; color auto-disabled on non-TTY, under NO_COLOR, or
+  TERM=dumb (color_enabled); --color always/never override."""
 
 from __future__ import annotations
 import argparse

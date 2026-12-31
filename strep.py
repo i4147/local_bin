@@ -1,13 +1,83 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Recursively strip all shared libraries (.so, .so.N, .so.N.N.N, ...) in
-the current directory, in parallel, using `rich` for nicely aligned
-output.
+"""PROMPT: strep.py - parallel .so strip tool with rich output.
 
-Requires: - binutils `strip` on PATH - rich (pip install rich)
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI named strep (shebang
+  '#!/data/data/com.termux/files/usr/bin/env python', 'from __future__ import annotations')
+  that recursively strips shared libraries (.so, .so.N, .so.N.N.N, ...) under the given
+  paths in parallel with binutils strip, printing aligned per-file results via rich.
+- External requirements: the 'strip' binary on PATH (binutils); third-party Python
+  packages rich (lazy import in main) and loguru (top-level 'from loguru import logger',
+  configured at import time but never used for messages - all output goes through the rich
+  console or stderr prints).
+- Stdlib: argparse, fnmatch.translate, os, pathlib.Path, re, sys, typing.TYPE_CHECKING
+  (collections.abc.Iterator under TYPE_CHECKING); lazily imported subprocess (strip_one)
+  and multiprocessing (main).
+- At import time configure loguru: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get('LOGURU_LEVEL', 'INFO'), format '<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>').
 
-"""
+CONSTANTS & HELPERS
+- SO_PATTERN: regex matching file names that end in '.so' optionally followed by one or
+  more '.<digits>' groups. NUM_WORKERS: int = 4.
+- _scandir_glob(root, pattern, *, recursive=False) -> Iterator[Path]: os.scandir-backed
+  drop-in for Path.glob/rglob: fnmatch.translate per '/'-separated component (dotfiles
+  matched), '**' valid only as a whole component, symlinked directories never descended,
+  absolute patterns raise NotImplementedError, empty non-recursive patterns raise
+  ValueError; recursive=True prepends '**' (rglob semantics).
+- walk_so_files(root) -> Iterator[Path]: every recursive match of '*' that is a regular,
+  non-symlink file whose name matches SO_PATTERN.
+- strip_one(path_str) -> (path_str, orig, new, ok, err): capture the original size; run
+  ['strip', '--strip-unneeded', path] with capture_output=True, text=True; a nonzero exit
+  returns (path, orig, orig, False, message) where message is the stripped stderr or
+  stdout or 'strip failed'; success returns (path, orig, new_size, True, None);
+  FileNotFoundError (no strip binary) returns (path, 0, 0, False, "'strip' not found in
+  PATH"); any other exception returns (path, 0, 0, False, '{type name}: {e}').
+- fmt_bytes(n) -> str: '0 B' for 0; values under 1024 as '{-}{n} B'; otherwise divide by
+  1024 across the units KiB, MiB, GiB, TiB, PiB, returning '{-}{value:.2f} {unit}' at the
+  first unit where the value drops below 1024, falling back to '{-}{value:.2f} EiB';
+  negative values carry a '-' sign.
+- collect_files(paths) -> list[Path]: directories are walked with walk_so_files; explicit
+  files are kept only when their name matches SO_PATTERN (otherwise 'warning: not a
+  shared object: {p}' to stderr); nonexistent paths print 'warning: path not found: {p}'
+  to stderr; results deduplicated by resolved path in first-seen order.
+
+CLI & OUTPUT (main() -> None)
+- ArgumentParser with description 'Recursively strip all shared libraries (.so*) in the
+  given paths.' (a literal, not the docstring); positional 'paths' nargs='*' default
+  ['.'] with help 'files or directories to strip (default: current directory,
+  recursive)'. main takes no argv parameter.
+- Build a rich Console; term_width = console.size.width. Collect files; zero files prints
+  '[yellow]No .so files found.[/yellow]' and returns.
+- Column layout: bytes_w = max(len(str(max file size)), 4) where the max size falls back
+  to 1 TiB (1 << 40) on OSError; ndigits = len(str(total)); counter width = 2 * ndigits
+  + 3 for '[NN/NN]'; two 2-space separators; fname_w = max(term_width - (counter width +
+  2 * 2 + bytes_w), 10); pad_fname = min(fname_w, longest file name).
+- Strip via multiprocessing.Pool(NUM_WORKERS) with pool.imap_unordered(strip_one, string
+  paths), enumerating results from 1. Per result build a rich Text line: the counter
+  '[{i:>{ndigits}}/{total}]' in bold; two spaces; the file name truncated to pad_fname
+  with a trailing chr(0x2026) ellipsis when too long (keeping at least 1 character) else
+  left-justified to pad_fname; two spaces; the bytes saved right-justified to bytes_w -
+  red plus '  ({err})' in red dim on failure (saved shown as 0), green when saved > 0
+  (accumulated into total_saved), dim when exactly 0, yellow when negative (file grew).
+  Print each line with console.print(line, soft_wrap=True).
+- After the pool closes, print a blank line then '[bold]Total space freed:[/bold]
+  [green]{total_saved}[/green] B ([bold green]{fmt_bytes(total_saved)}[/bold green])'.
+- __main__ guard: raise SystemExit(main()) (main returns None, so the process exits 0
+  even when files failed).
+
+EDGE CASES & ERROR HANDLING
+- Per-file strip failures never abort the run; they render as red rows with the error
+  text and count zero saved bytes.
+- Symlinked .so files are never touched (both during the walk and for explicit
+  arguments they are skipped; explicit non-.so files and missing paths warn on stderr).
+- Files that grow after stripping are reported in yellow with the negative delta.
+
+NON-FUNCTIONAL
+- Four fixed worker processes; unordered iteration for lowest latency.
+- Output width adapts to the terminal via the rich console size; names truncated with an
+  ellipsis only when necessary."""
 
 from __future__ import annotations
 import argparse

@@ -1,4 +1,229 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: restore_imports.py (v2.1.0), a CLI that
+moves lazy function/class-level imports of pure stdlib modules back to
+module top level in Python files, using ast for safety analysis and
+LibCST for formatting-preserving rewrites, with a verification pass that
+proves the change is import-only before anything is written.
+
+PURPOSE & SCOPE
+- Hard dependency: libcst. loguru is imported lazily inside functions
+  (logger used for stderr reporting). rich is optional (only for
+  --progress; module flag RICH). Shebang
+  '#!/data/data/com.termux/files/usr/bin/env python'; Python 3.11+.
+- Only imports of pure stdlib modules (sys.stdlib_module_names) that are
+  not shadowed by sibling modules are hoisted; everything else is kept
+  lazy with a per-name reason.
+- Safety contract: a file is rewritten only when the transformation can
+  be proven import-only (same multiset of imports, identical code with
+  imports/pass stripped, new source compiles).
+
+CLI SURFACE (argparse, description "Move lazy stdlib imports back to top
+level.")
+- Positional paths (nargs="*", type=Path, default [Path()]).
+- --check ("exit 1 if any file would change"); -d/--diff ("show colored
+  diff"); -w/--write ("write verified changes"); --backup ("keep .bak
+  copies (with --write)"); -j/--jobs (int, default os.cpu_count() or 1,
+  help "worker processes (default: cpus)"); --log (type=Path, default
+  Path("restore_imports.log"), help "error log file"); --progress
+  ("live rich progress bar (needs rich; off when stderr is not a
+  terminal)"); --ordered ("report results in path order instead of
+  completion order (still live)"); -f/--force (force-hoist imports
+  normally kept lazy for safety: KEEP_LAZY modules (platform-specific /
+  side-effecting), would-be builtin shadows, and class-level imports
+  used as attributes; genuine name conflicts and enclosing-scope
+  rebinds are still blocked; use with care); mutually exclusive -v/
+  --verbose ("also report unchanged files") and -q/--quiet ("only
+  warnings, errors and the final summary"); --color (choices auto|
+  always|never, default auto, help "diff coloring (default: auto)");
+  --exclude (repeatable, metavar GLOB, help "skip files matching a glob
+  (repeatable; matched against the full path and the path relative to
+  any root)"); --version printing "<prog> 2.1.0".
+- Validation (ap.error): "--check and --apply are mutually exclusive"
+  when --check and --write are combined; "--backup requires --apply"
+  when --backup is given without --write (messages intentionally use the
+  word --apply).
+- Exit codes: 0 clean; 1 --check with files that would change; 2 any
+  per-file error; 130 interrupted. __main__ guard: raise
+  SystemExit(main()).
+
+CORE MODEL
+- Key = tuple (module, name_or_None, asname_or_None); module for
+  from-imports includes leading dots for relative imports.
+- bound_name(key) -> asname or name or module.split(".")[0].
+- target_of(key) -> ("from", module, name) when a name exists, else
+  ("import", module if asname else module.split(".")[0]).
+- ast_keys(node) -> keys for ast Import / ImportFrom nodes.
+- Constants: SKIP_DIRS = {".git", ".hg", ".venv", "venv", "env",
+  "__pycache__", "node_modules", "site-packages", "build", "dist"};
+  KEEP_LAZY = {"__future__", "this", "antigravity", "msvcrt", "winreg",
+  "winsound", "nt", "_winapi", "fcntl", "termios", "tty", "pty", "pwd",
+  "grp", "posix", "resource", "syslog", "curses", "_curses", "readline",
+  "tkinter", "turtle", "idlelib", "ctypes.wintypes"}; SCOPES =
+  (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda);
+  LOG_FORMAT = "<level>{level: <8}</level> {message}"; LEVEL_STYLES
+  mapping loguru levels to rich colors (DEBUG magenta, INFO cyan,
+  SUCCESS green, WARNING yellow, ERROR red).
+- _key_in_keep_lazy(key): root module, full module, or module.name in
+  KEEP_LAZY.
+- is_hoistable_module(key, local, force=False) -> bool: False for
+  relative imports and star imports; False for KEEP_LAZY keys unless
+  force; True only when the root module is in
+  sys.stdlib_module_names and not in local (sibling module names).
+- other_bindings(node) -> names bound by non-import constructs: Store/
+  Del Names, def/class names, args, except/match-capture names, match
+  mapping rest.
+- analyze(tree: ast.Module, local: frozenset, force=False) -> (approved
+  keys, {blocked name: reason}, forced names): one recursive walk with a
+  scope chain (def/class names bind in their parent scope, args in their
+  function); records every bound name per scope, "global" declarations
+  (blocked "declared global"), attribute names used, and import targets
+  per bound name. Candidates are hoistable import keys found in the
+  bodies of function/async-function/class scopes (not Lambda). Blocking
+  reasons: "same name imported from different sources" (multiple
+  targets), "would shadow a builtin module-wide" (unless force, then the
+  name is recorded as forced), "also defined at module level",
+  "rebound in an enclosing scope" (any scope in the candidate's chains
+  below module level rebinds it), "class-level import may be used as an
+  attribute" (name imported in a class body and also used as an
+  attribute somewhere; unless force). approved = candidate keys whose
+  bound name is not blocked; the blocked map is filtered to candidate
+  names; forced names are the force-enabled exceptions above.
+
+REWRITE PIPELINE (LibCST)
+- dotted(node) -> str: cst Name/Attribute chain as a dotted string.
+- alias_key(stmt, alias) -> Key for cst Import/ImportFrom (relative
+  dots from stmt.relative).
+- clean(aliases): resets trailing commas to MaybeSentinel.DEFAULT.
+- class Hoister(cst.CSTTransformer): constructor takes the approved key
+  set and records found keys in insertion order. split(stmt) -> the
+  statement to keep, or None when fully hoisted: non-import statements
+  and star imports pass through; approved aliases are removed (recorded
+  in found); a partially hoisted statement is rebuilt from the surviving
+  aliases (from-imports also drop their parentheses). strip_block(block)
+  rewrites an IndentedBlock body line by line: statements are split,
+  fully-emptied lines disappear while their comments are preserved
+  (leading comment lines and the trailing comment become pending and are
+  re-attached to the next line or the block footer), partially emptied
+  lines drop their trailing semicolon, and an emptied block becomes a
+  single pass statement carrying the pending comments. One-line suites
+  are left untouched. leave_FunctionDef / leave_ClassDef apply
+  strip_block to the body.
+- add_top(module, keys): finds the insertion point after the module
+  docstring and any existing leading import block (a docstring is a
+  SimpleStatementLine with a single string Expr); computes the missing
+  keys, sorted by (is from-import, module, name, asname); plain imports
+  render "import X[ as Y]" first, then one "from M import a, b" line
+  per module; statements are parsed with cst.parse_statement and
+  inserted after the last __future__ import when one exists, else at the
+  top of the import block; when inserting at index 0 the original first
+  statement's leading lines (shebang/encoding comments) move onto the
+  new first import; interior insertions get one blank EmptyLine above;
+  when inserting right before a statement whose leading lines are all
+  comments, two blank EmptyLines are prepended to it.
+- is_type_checking_test(test) -> bool: matches TYPE_CHECKING, typing.
+  TYPE_CHECKING, t.TYPE_CHECKING in any case (Name or Attribute).
+- prune_type_checking(module, hoisted): removes hoisted imports that are
+  duplicated inside a module-level "if TYPE_CHECKING:" block (exact
+  duplicates only); an emptied if without else/elif is dropped entirely
+  with its comments preserved onto the next statement or the module
+  footer; a non-empty if is stripped via the same block logic, gaining a
+  pass only when it must keep a branch.
+- verify(old, new, filename): compile(new, filename, "exec",
+  dont_inherit=True); parse both with ast; the Counters of ast_keys over
+  each tree must have equal key sets (else ValueError "imports lost or
+  invented: <symmetric difference>"); ast.dump of both trees visited by
+  _Skeleton must be equal (else ValueError "non-import code changed").
+  _Skeleton(ast.NodeTransformer) removes Import/ImportFrom/Pass
+  statements from every body/orelse/finalbody and drops if-statements
+  emptied down to a TYPE_CHECKING test.
+- transform(data, filename, local, force=False) -> (new bytes, hoisted
+  names list, blocked dict, forced names list): analyze; no approved
+  keys or nothing found by the Hoister -> input unchanged; otherwise
+  hoist, prune type-checking duplicates, add top-level imports, verify,
+  and re-parse the result as a final sanity check.
+- @dataclass Result(path, changed=False, names=(), blocked=(), forced=(),
+  diff="", error="").
+- write_atomic(path, data): mkstemp in the parent dir (suffix ".tmp"),
+  write, shutil.copymode, replace, unlink-missing_ok cleanup.
+- make_backup(path): first free "<name>.bak" or "<name>.bakN" via
+  shutil.copy2.
+- process(job): accepts a 5-tuple (path, want_diff, apply, backup,
+  force) or a legacy 4-tuple (force False); computes local = frozenset
+  of stems of sibling *.py files and sibling package directories
+  (directories containing __init__.py); runs transform; on change,
+  optionally computes a unified diff (difflib, keepends, fromfile
+  "a/<path>" tofile "b/<path>", every line newline-terminated) and
+  optionally backs up and writes atomically; any exception returns a
+  Result carrying traceback.format_exc() (file left untouched).
+
+DISCOVERY & OUTPUT
+- is_excluded(path, root, patterns): fnmatch against the full path
+  string and, when possible, the path relative to root.
+- collect(paths, excludes=()) -> sorted list: files pass through;
+  directories are walked for *.py (os.scandir glob helper) with SKIP_DIRS
+  pruned from intermediate components; symlinks, the script itself
+  (resolved __file__) and excluded files are skipped; missing paths log
+  an error via loguru ("no such path: {}"); dedupe by resolved path.
+- colorize(diff, tty=None): per-line ANSI codes - +++/--- bold (1), @@
+  cyan (36), + green (32), - red (31), context default (0) - joined with
+  newlines plus a trailing newline; tty defaults to stdout isatty and
+  NO_COLOR unset.
+- should_color(mode, is_terminal): always True / never False / auto =
+  terminal and NO_COLOR unset.
+- class Reporter: context manager that configures loguru on enter
+  (logger.remove(); a file sink at args.log with level ERROR,
+  delay=True, rotation "1 MB"; a stderr sink at level INFO with
+  LOG_FORMAT and a filter that, in --quiet mode, passes only records at
+  level number >= 30 or bound with extra final). start(total) swaps the
+  stderr sink for a rich Progress (Spinner, description, Bar, M/N,
+  percent, elapsed, remaining, dim status columns; task "imports") on a
+  stderr Console honoring --color, only when --progress was requested,
+  rich is importable (else logger.warning "--progress ignored: the rich
+  package is not available") and stderr is a terminal (else logger.info
+  "--progress disabled: stderr is not a terminal"); loguru is then
+  routed through a rich sink styled by LEVEL_STYLES. result(r) updates
+  the bar status ("error|changed|ok <name>", truncated to 48 chars with
+  "..."), counts errors/forced/changed, logs: errors as
+  logger.error("<path> (left untouched)\n<traceback>"); blocked names
+  as logger.warning("<path>: kept '<name>' lazy: <reason>"); forced
+  names as logger.warning("<path>: force-hoisted <names> (verify on
+  every target platform)"); changes as logger.info("<fixed|would fix>
+  <path>: <sorted names>") followed by the (colored) diff on stdout or
+  the rich console; unchanged files logged only with --verbose.
+  summary() logs "interrupted after <n> of <m> files" when interrupted,
+  then a final record (bound final=True) "<n> files, <c> <changed|to
+  change>, <e> errors" plus ", <k> file(s) with force-hoisted imports"
+  when any were forced.
+- run(jobs, workers, reporter): workers == 1 processes serially via
+  map; otherwise multiprocessing.Pool(workers, initializer=_ignore_sigint)
+  (children ignore SIGINT so the parent coordinates shutdown), results
+  consumed via imap (with --ordered) or imap_unordered, chunksize 4,
+  each result reported as it arrives; KeyboardInterrupt marks the
+  reporter interrupted and terminates the pool.
+- main() -> int: parse; validate; with Reporter: collect files, build
+  5-tuple jobs, clamp workers to max(1, min(jobs, len(jobs))), run,
+  summary; return 130 when interrupted, 2 when any error, 1 when
+  --check and any change, else 0.
+
+EDGE CASES & ERROR HANDLING
+- Relative imports, star imports, __future__ imports, KEEP_LAZY modules,
+  builtin-shadowing names, class-attribute-style imports, names rebound
+  in enclosing scopes and duplicate-module-level definitions are never
+  hoisted without --force (and some never).
+- Any per-file failure (parse error, verification failure, IO error)
+  becomes an error Result; the file is left untouched; exit code 2.
+- Diffs and writes only happen for files whose transformation passed
+  verification; --backup writes .bak/.bakN copies before writing.
+- Ctrl-C: workers ignore it, the parent terminates the pool and exits
+  130 with a partial summary.
+
+NON-FUNCTIONAL
+- LibCST preserves all formatting/comments; only the necessary lines
+  change. Comments attached to hoisted imports are preserved.
+- Parallelism via process pool (default cpu_count); deterministic file
+  order; --ordered makes reporting deterministic too.
+- Atomic writes preserve file mode; the error log rotates at 1 MB."""
+
 from __future__ import annotations
 import argparse
 import ast

@@ -1,33 +1,177 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-logfold - collapse repeated log lines into templates (streaming +
-batch)
+r"""PROMPT: log-fold.py (CLI "logfold") folds log lines into Drain templates.
 
-Single-file implementation of the pivot described in the design doc.
-Python 3.11+ python logfold.py app.log
+PURPOSE & SCOPE
+- Implement a single-file, zero-dependency Python 3.11+ CLI that mines log templates: tokenize
+  and mask log records, cluster them with a compact Drain (length-group prefix tree plus
+  similarity merge), and print a per-template summary (count, pattern, first/last timestamp,
+  example raw line).
+- Targets Linux and Termux/Android; shebang "#!/data/data/com.termux/files/usr/bin/env python".
+- Stdlib only: argparse, collections.OrderedDict, dataclasses, datetime, json, os, pathlib.Path,
+  re, sys, time, typing (Any, Iterator, Optional); "from __future__ import annotations".
 
-# Streaming + alert on truly new templates kubectl logs -f deploy/api
-| python logfold.py --stream --alert-on new-template --diff
-baseline.fold.json
+FUNCTIONAL REQUIREMENTS
+- Input selection (collect_log_files): positional "files" (nargs="*"). Empty list means a
+  recursive os.walk of "." collecting files whose lowercased name ends with .log/.out/.err,
+  pruning directories that start with ".", iterating dirs and names in sorted order. The exact
+  raw list ["-"] short-circuits to ["-"]. A path that is "-" denotes stdin. Non-dir non-file
+  paths print "warning: path not found: {item}" to stderr and are skipped. Deduplicate by
+  os.path.realpath preserving first-seen order.
+- Reading: no sources -> iterate sys.stdin; each file opened encoding="utf-8",
+  errors="replace"; "-" maps to stdin. All stages are lazy generators.
+- Multi-line joining (on unless --no-join): buffer lines; skip blank lines while the buffer is
+  empty; a line is a continuation iff it does not match TIMESTAMP_OR_LEVEL_START and the buffer
+  holds fewer than max_join (40) lines; records are "\n"-joined buffers. A line starts a new
+  record when it begins with: YYYY-MM-DD; optional "[" then HH:MM:SS; an English month
+  abbreviation (Jan..Dec) at a word boundary; one of DEBUG/INFO/WARN/WARNING/ERROR/FATAL/
+  CRITICAL/TRACE at a word boundary; or "{".
+- Per record (process_line): if longer than truncate (4096 chars), cut to truncate chars and
+  append chr(0x2026). Format detection: if the stripped record starts with "{" and ends with
+  "}" and json.loads succeeds -> JSON extraction; elif regex r"\b\w+=\S+" finds a match AND "="
+  occurs in the record -> logfmt extraction; else raw content.
+  - JSON: message = first string value among keys ("message","msg","log","text","event"), else
+    json.dumps(obj, sort_keys=True). meta = {k: str(obj[k])} for k in
+    ("level","lvl","severity","service","app","logger","name") present in obj.
+  - logfmt: pairs via regex r'(\w+)=("(?:\\.|[^"])*"|[^\s]+)' (raw string, single-quoted);
+    strip surrounding double quotes from values; msg = d.pop("msg", d.pop("message", line));
+    meta from keys ("level","lvl","severity","service") present in d.
+- Tokenize+mask the content: raw tokens from re.findall on a pattern that matches (a) runs of
+  characters excluding whitespace, both quote chars, "=", ":", ",", "[", "]", (b) quoted
+  segments of either quote char around non-quote content, (c) single separator characters
+  "=", ":", ",", "[", "]". Drop blank tokens, then mask each: unchanged if token or
+  token.upper() is in the keep set; else "<*>" if the token fully matches, in order, a UUID
+  (8-4-4-4-12 hex), a hex literal (0x-prefixed, or a bare run of >=8 hex chars), an IPv4
+  address, an absolute path matching (?:/[\w.\-]+)+/? , a quoted string, a bare integer or
+  decimal number, or a common timestamp (ISO "YYYY-MM-DD[T ]HH:MM:SS(.frac)?(Z|offset)?",
+  "Mon dd HH:MM:SS", or "HH:MM:SS(.frac)?"); else "<*>" if len >= 16 and the token contains
+  both a digit and an ASCII letter; else unchanged. Empty masked token list -> record dropped
+  (process_line returns None).
+- If meta yields a level (key "level", else "lvl", else "severity"), prepend level.upper() to
+  the token list so severity participates in clustering.
+- ts = extract_ts(record) (first regex search of the timestamp pattern in the record) or
+  meta.get("ts") or meta.get("timestamp"); may be None. Feed tokens to Drain.add.
+- New-template alerts (only with --alert-on new-template): when a returned template id is not
+  in the seen set and id != -1, add it; if no baseline is loaded or the pattern is not in the
+  baseline, print to stderr "NEW TEMPLATE:" (or "NEW TEMPLATE (not in baseline):" with a
+  baseline), then "  {count}x {pattern}" where x is chr(0x00D7), then, unless --no-examples,
+  "    e.g. {first_raw[:200]}".
+- Output: templates sorted by (-count, id), excluding the overflow dummy id -1. Human line:
+  "{count:>8,}x  {pattern:<60}  first {first}  last {last}" where x is chr(0x00D7) and
+  first/last are "?" when None; then, unless --no-examples, an example line of 9 spaces plus
+  "e.g. {first_raw[:120]}". JSON: json.dumps(list, indent=2) of template dicts. On Drain
+  overflow, print to stderr a blank line then "[warn] template table hit max
+  ({max_templates}); some lines dropped".
+- Baselines: --diff BASELINE loads JSON that is either a list (items are dicts with key
+  "template" or plain strings) or an object with key "templates" (list of dicts); anything
+  else raises ValueError("Unrecognised baseline format: {path}"). --save-baseline OUT writes
+  {"generated_at": datetime.utcnow().isoformat()+"Z", "templates": [to_dict()...]} via
+  json.dumps(..., indent=2) and write_text with encoding utf-8 (plain write, not atomic).
+- Timing: with --exit-after SECS, stop consuming records once time.monotonic() minus the start
+  (captured just before iteration) exceeds the limit; the summary is still produced.
+  KeyboardInterrupt during iteration is swallowed; the summary still prints.
+- Exit code 0 from main(); entry guard "raise SystemExit(main())".
 
-# Produce a baseline from a good run python logfold.py --save-baseline
-baseline.fold.json canary.log
+PUBLIC INTERFACE (exact)
+- Constants: DEFAULT_DEPTH: int = 4; DEFAULT_SIM_TH: float = 0.5; DEFAULT_MAX_CHILDREN:
+  int = 100; DEFAULT_MAX_TEMPLATES: int = 10_000; DEFAULT_TRUNCATE: int = 4096; KEEP_TOKENS:
+  set[str] = {"ERROR","WARN","WARNING","FATAL","CRITICAL","INFO","DEBUG","TRACE"}; compiled
+  regexes UUID_RE, HEX_RE, IP_RE, PATH_RE, QUOTED_RE, NUM_RE, TS_RE,
+  TIMESTAMP_OR_LEVEL_START (semantics above); LOG_EXTENSIONS = ('.log','.out','.err').
+- def mask_token(token: str, keep: set[str]) -> str: single-token masking rules.
+- def tokenize_and_mask(line: str, keep: set[str]) -> list[str]: split, mask, drop blanks.
+- def try_parse_json(line: str) -> Optional[dict]: parsed dict or None.
+- def extract_message_from_json(obj: dict) -> tuple[str, dict]: (message, meta).
+- def is_logfmt_line(line: str) -> bool.
+- def extract_from_logfmt(line: str) -> tuple[str, dict].
+- def join_multiline(lines: Iterator[str], max_join: int = 40) -> Iterator[str].
+- def extract_ts(line: str) -> Optional[str].
+- def process_line(line: str, drain: Drain, cfg: Config, seen_templates: set[int],
+  baseline: Optional[set[str]] = None) -> Optional[Template]: per-record pipeline; may print
+  alerts to stderr; returns matched/created Template or None.
+- def load_baseline(path: Path) -> set[str].
+- def save_baseline(path: Path, templates: list[Template]) -> None.
+- def render_human(templates: list[Template], keep_examples: bool = True) -> str.
+- def render_json(templates: list[Template]) -> str.
+- def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace: prog="logfold",
+  description="Collapse repeated log lines into templates (streaming capable)"; positional
+  "files" nargs="*"; options: -s/--stream (store_true; stored in Config.stream; the pipeline
+  is already lazy so this flag does not alter processing); -a/--alert-on
+  choices=["new-template"]; -d/--diff type=Path metavar="BASELINE"; -S/--save-baseline
+  type=Path metavar="OUT"; -e/--exit-after type=float metavar="SECS"; -j/--json store_true;
+  -n/--no-join store_true; -m/--max-templates type=int default DEFAULT_MAX_TEMPLATES;
+  -D/--depth type=int default DEFAULT_DEPTH; -i/--sim type=float default DEFAULT_SIM_TH
+  dest="sim_th"; -k/--keep-tokens default ",".join(sorted(KEEP_TOKENS)) with help
+  "Comma-separated tokens that must never be masked"; -t/--truncate type=int
+  default DEFAULT_TRUNCATE help "Max line length"; -N/--no-examples store_true.
+- def collect_log_files(raw) -> list[str]: input expansion rules above.
+- def main(argv: Optional[list[str]] = None) -> int: build keep set (split on ",", strip,
+  upper), Config, optional baseline, Drain, sources, lazy record generator, timed loop,
+  render outputs, overflow warning; return 0.
+- @dataclass Template: tokens: list[str]; count: int = 0; first_ts: Optional[str] = None;
+  last_ts: Optional[str] = None; first_raw: Optional[str] = None; last_raw: Optional[str]
+  = None; id: int = 0. pattern() -> " ".join(self.tokens). to_dict() -> dict keys: id,
+  template, count, first, last, first_raw, last_raw.
+- class Node with __slots__ ("children","depth","digit","templates"); def __init__(self,
+  depth: int = 0, digit: Optional[int] = None) -> None; self.children: dict[Any, Node] = {};
+  self.templates: list[Template] = [].
+- class Drain: def __init__(self, depth: int = DEFAULT_DEPTH, sim_th: float =
+  DEFAULT_SIM_TH, max_children: int = DEFAULT_MAX_CHILDREN, max_templates: int =
+  DEFAULT_MAX_TEMPLATES, keep_tokens: Optional[set[str]] = None) -> None. Attributes: keep
+  (keep_tokens or KEEP_TOKENS), root Node, templates: OrderedDict[int, Template],
+  _next_id = 1, overflow = False. Methods _sim, _has_numbers, add, _search, _update,
+  all_templates.
+- @dataclass Config defaults: depth, sim_th, max_children, max_templates as above;
+  keep_tokens: set[str] = field(default_factory=lambda: set(KEEP_TOKENS)); truncate =
+  DEFAULT_TRUNCATE; join_multiline: bool = True; max_join: int = 40; stream: bool = False;
+  alert_on_new: bool = False; json_out: bool = False; keep_first_last: bool = True;
+  exit_after: Optional[float] = None; baseline_path: Optional[Path] = None;
+  save_baseline: Optional[Path] = None.
 
-# JSON output + time-boxed timeout 60 kubectl logs -f ... | python
-logfold.py --stream --json --exit-after 55 `
+ARCHITECTURE & ALGORITHMS
+- Drain.add(tokens, raw, ts): if len(self.templates) >= max_templates: set overflow=True; try
+  _search(tokens); on match _update and return it; else return a transient dummy
+  Template(tokens=["<*>"], count=0, id=-1) that is NOT registered anywhere. Otherwise: pick
+  length-group child key ln = len(tokens) at the root; if absent and the root already has
+  max_children keys, use ln = -1 as catch-all; create Node(depth=1, digit=ln); descend with
+  children.get(ln) falling back to children.get(-1) then the current node. Then for i in
+  range(min(depth - 1, len(tokens))): key = tokens[i] if it contains no digit else "<*>";
+  create the child if room remains, else collapse the key to "<*>" (creating that child only
+  if also absent). At the leaf, scan node.templates for the max _sim (ties keep the first);
+  if best_sim >= sim_th: set best.tokens = [a if a == b else "<*>" for a, b in
+  zip(best.tokens, tokens)] and _update(best, raw, ts); else create Template(tokens=
+  list(tokens), id=self._next_id), increment _next_id, _update it, append to
+  node.templates, register self.templates[tpl.id] = tpl and move_to_end.
+- _sim(t1, t2): 0.0 if lengths differ; 1.0 if both empty; else equal-position matches / len.
+- _has_numbers(token): any char isdigit.
+- _update(tpl, raw, ts): count += 1; if first_raw is None: first_raw = raw[:500], first_ts
+  = ts; always last_raw = raw[:500], last_ts = ts or last_ts; move_to_end the id in the
+  OrderedDict if present.
+- _search(tokens): walk without creating (children.get(key) or children.get("<*>"); None on
+  dead end; length group via children.get(ln) or children.get(-1)); return best template iff
+  its sim >= sim_th else None.
+- all_templates(): sorted(self.templates.values(), key=lambda t: (-t.count, t.id)).
+- Data flow: raw lines -> joined records -> format detection -> masked tokens (+level prefix)
+  -> Drain -> sorted Template list -> human or JSON render.
 
-### Notes / intentional simplifications for the single-file review
-version
+EDGE CASES & ERROR HANDLING
+- Undecodable bytes: errors="replace" on file reads.
+- Overlong records truncated with chr(0x2026) suffix.
+- Records whose masked token list is empty are silently dropped.
+- Invalid JSON falls through to logfmt/raw handling; never raises.
+- Missing input paths: stderr warning, continue. Empty stdin: empty summary, exit 0.
+- Template table overflow: no new templates past max_templates; existing matches still
+  count; unmatched overflow records vanish into the dummy; final stderr warning.
+- Unparseable baseline file: ValueError propagates.
+- Ctrl-C: KeyboardInterrupt caught around the read loop; summary still printed; exit 0.
 
-- Drain tree is a faithful but compact implementation (length groups +
-token path + similarity merge). - Multi-line joining uses a simple
-“doesn’t look like a new record” heuristic with a cap. - JSON / logfmt
-detection is heuristic but works for the common cases you listed. -
-LRU is approximated by `OrderedDict.move_to_end`; overflow just stops
-creating new templates. - No external deps.
-
-"""
+NON-FUNCTIONAL
+- Deterministic for identical input order: template ids increase in first-seen order; final
+  sort by count desc, id asc.
+- No files written except the explicit --save-baseline target.
+- No third-party imports. Python 3.11+.
+- Performance: O(tokens) tree walk per record; O(leaf_size * tokens) similarity scan; merge
+  O(tokens). Memory bounded by the template table, not input size (fully streaming)."""
 
 from __future__ import annotations
 import argparse

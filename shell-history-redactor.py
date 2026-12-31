@@ -1,11 +1,198 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-shell-history-redactor — scrub secrets out of bash/zsh history files.
+"""PROMPT: shell-history-redactor.py - scrub secrets from bash/zsh history.
 
-Python 3.11+ Optimized for bash & zsh (fish support removed).
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI named shell-history-redactor (VERSION = '0.2.0',
+  shebang '#!/data/data/com.termux/files/usr/bin/env python', 'from __future__ import
+  annotations') that detects and redacts secrets in bash and zsh history files with byte-exact
+  round-tripping. Fish support is deliberately absent.
+- Stdlib only: argparse, collections.Counter, contextlib, dataclasses, datetime as dt,
+  fnmatch.translate, json, math, os, pathlib.Path, re, shutil, stat, sys, typing
+  (TYPE_CHECKING, Optional, Sequence); collections.abc.Iterator imported only under
+  TYPE_CHECKING; tempfile imported lazily inside atomic_write.
 
-"""
+CLI SURFACE (build_parser(); prog='shell-history-redactor', description 'Scrub secrets out of
+bash/zsh history files.'; description is a literal, not the docstring)
+- --version: action='version', prints '%(prog)s 0.2.0'.
+- Subparsers dest='command', required=True: scan, redact, install-hook.
+- scan: files nargs='*' (history files; default auto-discover); --since (help: only entries
+  newer than e.g. 90d, 2w, 12h); --json store_true; --min-confidence choices ('high',
+  'medium', 'low'), default 'medium'.
+- redact: files nargs='*'; --in-place store_true; --backup store_true default True;
+  --no-backup store_false dest='backup'; --yes store_true; --force store_true;
+  --min-confidence choices ('high', 'medium'), default 'high'.
+- install-hook: no arguments.
+- main(argv: Optional[Sequence[str]] = None) -> int parses and returns args.func(args);
+  __main__ guard raises SystemExit(main()).
+
+DATA MODEL
+- @dataclasses.dataclass(frozen=True) Record: start_line: int; end_line: int; command_text:
+  str; raw_span: bytes; shell: str ('bash' or 'zsh'); meta: dict (epoch, elapsed,
+  cmd_byte_start, cmd_byte_end).
+- @dataclasses.dataclass(frozen=True) Finding: record: Record; start: int; end: int; label:
+  str; confidence: str; matched: str; context: str; start/end are character offsets into
+  record.command_text.
+- Codec: _decode/_encode convert bytes to str and back with UTF-8 errors='surrogateescape' so
+  arbitrary history bytes round-trip; _char_to_byte(data, char_offset) maps a character offset
+  to a byte offset under that codec (0 when <= 0, len(data) past the end, else the encoded
+  length of the prefix).
+
+SECRET DETECTION (detect_secrets(command: str, min_confidence: str = 'medium') ->
+list[tuple[int, int, str, str]])
+- KNOWN_PREFIX_PATTERNS (confidence 'high', priority 100), whole-word matches: AKIA/ASIA +
+  16 chars of [0-9A-Z] (aws-access-key, aws-temp-key); ghp_/ghs_/gho_ + 36 of [A-Za-z0-9_]
+  (github-pat, github-secret, github-oauth); github_pat_ + 20 (github-pat); sk_live_/sk_test_
+  + 20 (stripe-live, stripe-test); xox + one of [baprs] + '-' + 10+ (slack-token); glpat- +
+  20 of [A-Za-z0-9_-] (gitlab-pat); npm_ + 36 (npm-token); pypi- + 20 (pypi-token); AIza + 35
+  (google-api-key); 'SG.' + two 20+ runs of [A-Za-z0-9_-] joined by '.' (sendgrid); xoxe. +
+  80 (slack-enterprise).
+- CLI_FLAG_PATTERNS (high, 90; capture group = last matched group): '-p' immediately followed
+  by a non-space, non-quote value (mysql-password); a long flag from
+  password|passwd|token|api[_-]?key|secret|access[_-]?key|auth (case-insensitive) followed by
+  '=' or whitespace then a value (cli-secret-flag); '-H' or '--header' then a quoted
+  'Authorization|X-Api-Key|X-Auth-Token : (Bearer )?value' header (auth-header).
+- ASSIGNMENT_PATTERNS (high, 85; value is group 2): optional 'export ' then an identifier
+  containing SECRET, TOKEN, PASSWORD, PASSWD, API[_-]?KEY, ACCESS[_-]?KEY, AUTH or
+  CREDENTIALS, '=' then a run excluding whitespace/semicolon/quotes (env-secret,
+  case-insensitive); or DATABASE_URL, DB_URL, REDIS_URL, MONGO_URL, CONNECTION_STRING '='
+  then a non-space non-semicolon run (connection-string, case-insensitive).
+- URL_CRED_PATTERN (high, 80, 'url-credentials'): scheme://user:password@ with the match
+  spanning user through password. PEM_PATTERN (high, 95, 'private-key-pem'): a whole
+  '-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----' through matching END line,
+  case-insensitive, newlines allowed inside.
+- min_confidence 'medium' or 'low' additionally scans for 'high-entropy' (priority 40):
+  optionally quoted runs of 32+ characters from letters, digits, underscore, hyphen, plus,
+  slash, equals, dot that pass _is_probably_secret_token. min_confidence 'low' also adds
+  'long-blob' (priority 10): 40+ char runs of [A-Za-z0-9+/] with optional '=' padding, or 40+
+  hex chars, not placeholders.
+- _is_probably_secret_token(s): False under 32 chars or if it contains any of [<>{}] or the
+  substrings YOUR_, PLACEHOLDER, EXAMPLE, xxxx or '...' (case-insensitive); True when at
+  least 3 of the 4 classes (lowercase, uppercase, digit, other) appear and Shannon entropy
+  (negative sum of p*log2 p over character frequencies) exceeds 4.2.
+- A candidate is dropped when its matched text matches PLACEHOLDER_RE (any of [<>{}] or
+  YOUR_, PLACEHOLDER, EXAMPLEKEY, EXAMPLE, xxxx, '...', REDACTED, case-insensitive) or when
+  it is under 6 characters and not 'high' confidence.
+- Selection: sort candidates by (-priority, -length, start), greedily keep non-overlapping
+  matches via an occupied-character array, then sort kept matches by start.
+
+HISTORY PARSING
+- detect_shell(path, data): filename containing 'zsh' -> zsh; containing 'bash' or equal to
+  '.sh_history', 'sh_history' or '.history' -> bash; else if the first 8192 bytes contain a
+  newline-anchored ': <digits>:<digits>;' header -> zsh; else bash.
+- parse_bash(data): one record per physical line, command_text = line minus trailing CR/LF,
+  raw_span = the raw line, meta cmd_byte_start 0 and cmd_byte_end = content length. A line
+  fully matching '#<digits>' immediately followed by another line is a HISTTIMEFORMAT
+  preamble: both lines form one record with epoch in meta, cmd_byte_start = preamble line
+  length and cmd_byte_end = that plus the command line minus its trailing CR/LF. start_line
+  and end_line are 1-based and count the pair as two lines.
+- parse_zsh(data): scan bytes for EXTENDED_HISTORY headers (at data start or after a newline:
+  ': <epoch>:<elapsed>;'). With no headers, delegate to parse_bash and rewrite each record's
+  shell to 'zsh' via dataclasses.replace. With headers: each record spans its header to the
+  next header or EOF (raw_span is that exact slice; multi-line commands stay one record);
+  command bytes run from after the header to the span end, minus one trailing LF and then one
+  trailing CR for command_text; meta carries epoch, elapsed, cmd_byte_start = header length
+  within the span, cmd_byte_end = header length + command bytes length; start_line = 1 +
+  newline count before the span; end_line = start_line + newlines inside the span, minus one
+  when the span ends with a newline and covers more than one line.
+- parse_history(path, data) dispatches on detect_shell.
+
+REDACTION
+- redact_record(record, findings: Sequence[Finding], only_high: bool = True) -> bytes: keep
+  findings whose .record is this record (identity check), drop non-'high' when only_high;
+  return raw_span unchanged when empty or when meta lacks cmd_byte_start/cmd_byte_end. Map
+  each finding's character offsets to byte offsets inside the command region with
+  _char_to_byte, offset by cmd_byte_start, build marker '[REDACTED:{label}]' encoded UTF-8,
+  and splice into a bytearray from the highest offset down, skipping any replacement whose
+  bounds (0 <= start <= end <= len(raw)) fail.
+- redact_file(path, min_confidence: str = 'high', in_place: bool = False, do_backup: bool =
+  True, force: bool = False) -> tuple[bytes, list[Finding], Optional[Path]]: detection always
+  runs at 'medium'; to_redact is high-only when min_confidence is 'high' else high+medium;
+  no matches -> (original bytes, [], None). Otherwise rebuild the file by concatenating each
+  record's redacted span (or raw_span when untouched). In-place: raise SystemExit('refusing
+  to write {path}: symlink into a git repo. Use --force.') when is_symlink_into_git and not
+  force; make a backup when do_backup; atomic_write; re-scan at 'high' and print 'warning:
+  {n} high-confidence finding(s) remain in {path}' to stderr when residue remains.
+
+FILE DISCOVERY & I/O
+- default_history_paths(): $HISTFILE (expanduser) first, then ~/.zsh_history,
+  ~/.bash_history, ~/.history, ~/.sh_history, ~/.local/state/zsh/history,
+  ~/.local/state/bash/history, then rotated siblings of ~/.zsh_history and ~/.bash_history
+  with suffixes .1, .2, .old, .bak. Keep only existing regular files, dedup by resolved path.
+- expand_history_paths(paths) -> list[Path]: files pass through; directories are walked with
+  _scandir_glob(p, '*', recursive=True) keeping only files whose basename is in
+  HISTORY_BASENAMES {'.bash_history', '.zsh_history', '.sh_history', '.ksh_history',
+  '.history', 'bash_history', 'zsh_history', 'sh_history', 'ksh_history', '_history'};
+  missing paths print 'warning: path not found: {p}' to stderr; dedup by resolved path.
+- is_symlink_into_git(path): True when path is a symlink whose resolved target, or any parent
+  of it, contains a .git entry; all errors swallowed as False.
+- atomic_write(path, data, mode: Optional[int] = None): expanduser; mkdir parents; mkstemp
+  with prefix '.histredact-' in the parent dir; write/flush/fsync; chmod to the existing
+  file's stat.S_IMODE or 0o600 when absent; best-effort chown to the original uid/gid;
+  os.replace onto path; unlink the temp file if it still exists.
+- backup_file(path): shutil.copy2 to '{name}.bak-{ts}' with ts the UTC timestamp formatted
+  '%Y%m%dT%H%M%SZ'.
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in for Path.glob/rglob backed by os.scandir: fnmatch.translate per '/'-separated
+  component (dotfiles matched), '**' valid only as a whole component, does not descend into
+  symlinked directories, rejects absolute patterns (NotImplementedError), empty non-recursive
+  patterns (ValueError) and embedded '**'; recursive=True prepends '**' (rglob semantics).
+
+SCAN SEMANTICS
+- scan_file(path, min_confidence='medium', since: Optional[dt.datetime] = None): read errors
+  print 'warning: unreadable (permission denied): {path}' or 'warning: cannot read {path}:
+  {e}' to stderr and yield []. Per record: skip only when meta has an 'epoch' older than
+  since.timestamp() (records without epoch are always scanned); detect secrets; build context
+  as up to 20 characters on each side of the match with the matched region replaced by the
+  single character chr(0x2026).
+- parse_since(value): '<n><unit>' with unit d/h/w/m/y (case-insensitive; m = 30 days,
+  y = 365 days) subtracted from datetime.now(timezone.utc); otherwise
+  datetime.fromisoformat(value) with tzinfo forced to UTC; ValueError becomes
+  argparse.ArgumentTypeError('invalid --since: {value}').
+
+COMMAND BEHAVIOR
+- scan (cmd_scan) -> int: expand paths or use defaults; empty set prints 'No history files
+  found.' to stderr and returns 1. Per path print '# scanning {path}' to stderr, then prefix
+  each finding's context with '{path}: ' via object.__setattr__ on the frozen dataclass.
+  Report with print_findings: plain line '[{confidence:6}] {label:20}  lines {loc:8}
+  {context}' where confidence/label/loc are left-justified in 6/20/8 columns and loc is 'N'
+  or 'N-M'; 'No findings.' when empty; --json prints json.dumps(list of dicts with keys
+  shell, lines ('N-M'), label, confidence, context, matched omitted), indent=2. Exit 0 with
+  no findings, 2 with findings, 1 with no files.
+- redact (cmd_redact) -> int: same discovery and 'No history files found.' path (return 1).
+  In-place without --yes on non-TTY stdin: 'refusing in-place redact in non-TTY without
+  --yes' to stderr, return 1. In-place on TTY without --yes: print 'About to redact
+  in-place:' and each path, prompt input('Continue? [y/N] '); anything not y/yes
+  (case-insensitive, stripped) prints 'Aborted.' and returns 1. Per file call redact_file;
+  SystemExit and generic Exceptions are caught and printed to stderr ('error processing
+  {path}: {e}' for the generic case), returning 1. In-place success prints 'redacted {n}
+  finding(s) in {path}' to stderr plus ' (backup: {bak})' when a backup exists. Dry mode
+  with exactly one path writes the new bytes to sys.stdout.buffer; with several paths prints
+  'would redact {n} finding(s) in {path}' to stderr per file. Return 0 when all files done.
+- install-hook (cmd_install_hook) -> 0: print, verbatim and in order:
+  '# Prevent secrets from being written to history in the first place.',
+  '# Bash (~/.bashrc):',
+  'export HISTIGNORE="*AWS_SECRET_ACCESS_KEY=*:*SECRET=*:*TOKEN=*:*PASSWORD=*:*API_KEY=*"',
+  '# Zsh (~/.zshrc):',
+  'HISTORY_IGNORE="*AWS_SECRET_ACCESS_KEY=*|*SECRET=*|*TOKEN=*|*PASSWORD=*|*API_KEY=*"',
+  '# pre-commit (dotfiles repo):',
+  '#   shell-history-redactor scan --min-confidence high',
+  '#   exit non-zero if findings present'.
+
+EDGE CASES & ERROR HANDLING
+- Byte-exactness: only matched secret bytes change; timestamps, zsh headers, newlines, CRLF
+  and invalid UTF-8 (surrogateescape) are preserved through parse and redact.
+- Unreadable or missing files never abort the run; they warn on stderr.
+- Redact never writes without --in-place; it refuses git-repo symlinks without --force.
+- An invalid --since raises argparse.ArgumentTypeError from parse_since (called directly in
+  cmd_scan, so it surfaces as a traceback exit).
+
+NON-FUNCTIONAL
+- Safety-first defaults: scan is read-only; redact defaults to backups, prompts on TTY,
+  requires --yes non-interactively; atomic writes with fsync plus mode and best-effort
+  ownership preservation.
+- Detection uses compiled regex tables, linear per record; whole file held in memory (fine
+  for multi-MB histories)."""
 
 from __future__ import annotations
 import argparse

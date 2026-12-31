@@ -1,67 +1,289 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-xztool - one consolidated, recursive compression toolkit.
+r"""PROMPT: xztool.py - recursive xz/lzma/7z compression toolkit CLI.
 
-This script is the product of merging 13 sibling scripts that all
-performed "roughly the same job with small differences" (recursive
-LZMA/XZ/7Z style compression and decompression).
-Where the originals disagreed, the union of their behaviours is
-exposed through explicit, documented CLI flags so that any individual
-original workflow can be reproduced.
+PURPOSE & SCOPE
+- Implement xztool.py, a single-file Python 3.11+ CLI consolidating recursive
+  LZMA/XZ/7Z compression workflows into four subcommands: compress (files, optional
+  tar-subdirs-first mode), decompress (.xz/.tar.xz/.lzma/.7z/.tar.7z), archive (one
+  verified .tar.xz per top-level subdirectory) and pack (whole directory into
+  ../<name>.tar.xz with verification, then source removal).
+- __version__ = "1.0.0". Stdlib first; optional third-party packages used only when
+  importable: lzma_mt (multi-threaded XZ), pylzma (the 7z backend), rich (pretty
+  reports on TTYs). Hard external deps: loguru (module-level LOG = logger) and the
+  shared helper module dh (atomic_write(path, data: bytes) - atomic byte writes).
 
-Mapping of the original scripts onto this tool
-----------------------------------------------
-==============================
-==================================================== Original script
-Covered by ==============================
-====================================================
-compress_files.py compress / decompress (recursive,
-parallel, compress_files2.py skip archives + media,
---preset/--threads/ fast_xz.py --keep-original;
-fast_xz parity = --include-media because it skipped archives
-only) lzmamter.py compress (--extreme, skip-existing
-default, -t tar-subdirs-first, --dry-run, --verbose)
-xz_compressor.py compress (-e extension filter,
---exclude, --dry-run, --no-skip-compressed, rich report)
-xzer.py / uxz.py decompress (.tar.xz extraction into
-directories) pylzmaer.py compress --backend lzma --min-size 1024
---only-if-smaller (chunked raw-LZMA1 container, size guard,
-keep-only-if-smaller semantics) py7z.py compress --backend 7z
-(files -> .7z, compress_pylzma.py directories -> tar ->
-.tar.7z, --out DIR; requires optional pylzma package)
-csubdirxz.py archive (verified .tar.xz per top-level
-subdirectory, refuses overwrite, deletes source) ptrr.py pack
-(whole directory -> ../<name>.tar.xz, member verification, then
-source removal) xzer2.py --dry-run (the simulation script,
-generalised) ==============================
-====================================================
+FUNCTIONAL REQUIREMENTS - SUBCOMMANDS
+- Parser (build_parser()): argparse description "Recursive LZMA/XZ/7Z compression
+  toolkit merged from 13 sibling scripts."; --version prints "%(prog)s 1.0.0";
+  subparsers with dest="command" and per-subcommand handler defaults.
+- compress: roots nargs="*" default ["."] ("file(s) and/or director(y/ies) to
+  process (default: current directory, recursive)"); -f/--backend choices sorted
+  BACKEND_SUFFIX keys, default "xz"; -p/--preset type=int choices 0-9 default 9;
+  -t/--tar-subdirs (tar top-level subdirectories first, then compress them);
+  --threads type=int default 4 (lzma_mt threads per file); -w/--workers type=int
+  default 0 (auto); -k/--keep-original; --overwrite; --extreme (LZMA
+  PRESET_EXTREME); --only-if-smaller; --min-size type=int default 0; -e/--ext
+  action="append" default [] (only these extensions); --exclude action="append"
+  default [] (substring exclusion); --include-media; --no-skip-compressed (own
+  outputs still skipped); --out type=Path (archives into DIR, relative tree
+  preserved); --report choices ["plain","rich","auto"] default "auto"; --dry-run;
+  -v/--verbose.
+- decompress: roots; -k/--keep-original; --no-extract-tar (.tar.xz -> .tar instead
+  of extracting); --overwrite; -w/--workers; --exclude; --out; --report;
+  --dry-run; -v/--verbose.
+- archive: roots ("director(y/ies) containing subdirs (default: current
+  directory)"); -p/--preset choices 0-9 default 9; -w/--workers;
+  -k/--keep-original; --no-verify; -v/--verbose.
+- pack: roots; -p/--preset default 6 ("xz preset (default: 6, as in the original
+  ptrr.py)"); -v/--verbose.
+- Each handler loops over roots (Path(raw).expanduser().resolve()), accumulating a
+  non-zero status; main(argv: Sequence[str] | None = None) -> int parses,
+  configures logging, calls args.handler(args), and maps KeyboardInterrupt to
+  "\nInterrupted by user" on stderr + exit 130. Guard: if __name__ == "__main__":
+  raise SystemExit(main()).
+- compress flow per root: nonexistent path -> LOG.error("not a directory: %s") and
+  1; skip set = OWN_OUTPUT_EXTS with --no-skip-compressed, else ARCHIVE_EXTS plus
+  MEDIA_EXTS unless --include-media; --out directory created; "[dry-run mode - no
+  files will be modified]" printed first under --dry-run; -t on a directory runs
+  run_tar_subdirs_then_compress, on a file logs LOG.warning("--tar-subdirs ignored
+  for a file input: %s"); otherwise run_file_compression; always
+  report_file_results(mode="compress"); exit 1 iff any result has status "error".
+- decompress flow: same shape with run_file_decompression and mode="decompress".
+- archive flow: non-directory -> LOG.error + status 1; archive_subdirectories;
+  status 1 unless every SubdirResult succeeded.
+- pack flow: pack_directory per root inside try/except; failure -> LOG.error(
+  "pack failed: %s", exc) and status 1; success prints f"{OK-glyph} packed
+  {root.name}/ -> {archive} ({human_size(archive.stat().st_size)})" where the
+  leading glyph is U+2705.
 
-Design notes ------------ * Stdlib first: everything runs on the
-Python standard library (lzma, tarfile, argparse,
-concurrent.futures).
-Optional third-party packages are used only when installed: -
-lzma_mt -> real multi-threaded XZ streams for the xz backend;
-- pylzma -> enables the 7z backend; - rich -> prettier
-reports when stdout is a TTY (or --report rich). * The original
-scripts deleted originals by default; the --keep-original flag
-preserves them (mirrors every original's --keep-orig/-k flag).
-* A bug in csubdirxz.py (a failed run deleted a *pre-existing*
-archive it had refused to overwrite) is fixed here: only archives
-created by the failed attempt itself are removed. * The obfuscated
-single-letter identifiers of the input scripts have been replaced by
-descriptive names throughout.
+PUBLIC INTERFACE - CONSTANTS
+- ARCHIVE_EXTS frozenset (33): .7z .Z .br .bz .bz2 .bz3 .deb .deflate .egg .gz .ipa
+  .jar .lz .lz4 .lzma .lzo .rar .rpm .snappy .sz .tar .tbz .tbz2 .tgz .tlz .txz
+  .whl .xza .xz .zip .zlib .zst .apk
+- MEDIA_EXTS frozenset (55): .3gp .aac .alac .avi .bmp .class .dll .dmg .doc .docx
+  .dylib .flac .flv .gif .heic .heif .ico .img .iso .jpeg .jpg .m4a .m4v .mkv .mov
+  .mp3 .mp4 .mpeg .mpg .o .obj .odp .ods .odt .ogg .opus .pdf .png .ppt .pptx .pyc
+  .pyo .so .svg .tiff .wav .wavpack .wasm .webm .webp .wma .wmv .xls .xlsx .avif
+- OWN_OUTPUT_EXTS = {".xz", ".lzma", ".7z"}; DEFAULT_SKIP_EXTS = ARCHIVE_EXTS |
+  MEDIA_EXTS; EXCLUDED_DIRS = {".git", ".hg", ".svn", ".venv", "__pycache__",
+  ".env", "node_modules", "venv"}; DECOMPRESS_SUFFIXES = {".xz", ".lzma", ".7z"};
+  BACKEND_SUFFIX = {"xz": ".xz", "lzma": ".lzma", "7z": ".7z"}; MIN_SIZE_DEFAULT =
+  0; LZMA_CHUNK_THRESHOLD = 512 * 1024; LZMA_CHUNK_SIZE = 1024 * 1024; COPY_CHUNK =
+  1024 * 1024; _LZMA_MAX_CHUNKS = 10_000_000; SEVEN_Z_FILTERS = {"algorithm": 2,
+  "fastBytes": 273, "dictionary": 64 * 1024 * 1024}.
+- _LZMA_MT / _PYLZMA: modules loaded at import via _try_import(name) (importlib,
+  None on any exception); class BackendUnavailableError(RuntimeError).
 
-Typical usage::
+PUBLIC INTERFACE - TYPES AND FUNCTIONS
+- @dataclass(frozen=True) class Options: root: Path; backend: str = "xz"; preset:
+  int = 9; threads: int = 4; workers: int = 0 (0 -> auto); keep_original: bool =
+  False; dry_run: bool = False; verbose: bool = False; overwrite: bool = False;
+  extreme: bool = False; only_if_smaller: bool = False; min_size: int =
+  MIN_SIZE_DEFAULT; only_exts: frozenset[str] = frozenset(); skip_exts:
+  frozenset[str] = DEFAULT_SKIP_EXTS; exclude: tuple[str, ...] = (); extract_tar:
+  bool = True; verify: bool = True; out_dir: Path | None = None; report: str =
+  "auto"; top_level_only: bool = False; plus def effective_workers(self,
+  item_count: int) -> int = max(1, min(workers or default_workers(), max(1,
+  item_count))).
+- @dataclass(frozen=True) class FileResult: source: Path; target: Path | None;
+  status: str; message: str = ""; original_size: int = 0; result_size: int = 0;
+  elapsed: float = 0.0; deleted: bool = False; tarred: bool = False; @property ok
+  = status == "ok". Statuses: "ok" | "skipped" | "dryrun" | "error".
+- @dataclass(frozen=True) class SubdirResult: subdir: str; success: bool; message:
+  str; start: str; end: str; elapsed: float; original_size: int; compressed_size:
+  int; ratio: float.
+- def default_workers() -> int = min(8, os.cpu_count() or 1).
+- def human_size(num: float) -> str: two decimals over B/KB/MB/GB/TB (divide by
+  1024 per step), overflow "{size:.2f} PB".
+- def dir_size(path: Path) -> int: recursive sum of regular non-symlink file sizes.
+- def _now_stamp() -> str: datetime.now().strftime("%Y-%m-%d %H:%M:%S").
+- def _normalize_exts(exts) -> frozenset[str]: lowercase, leading dot added.
+- def _excluded(path: Path, root: Path, exclude: Sequence[str]) -> bool: any
+  parent component of the root-relative path in EXCLUDED_DIRS, or any exclude
+  substring in the relative posix path.
+- def _run_jobs(job: Callable[[_T], _R], items: Sequence[_T], workers: int) ->
+  list[_R]: empty -> []; workers <= 1 or a single item -> in-process map; else
+  ProcessPoolExecutor(max_workers=min(workers, len(items))) with pool.map.
+- def count_by_ext(paths) -> dict[str, int]: per lowercase suffix (or "[no
+  extension]"), sorted by count descending.
+- def find_compress_targets(root: Path, opts: Options) -> list[Path]: root file ->
+  [root]; top_level_only -> root.iterdir(); else recursive _scandir_glob(root,
+  "*"); keep regular non-symlink files not excluded, dropping suffixes in
+  skip_exts, keeping only only_exts when set, dropping files below min_size;
+  sorted.
+- def find_decompress_targets(root, opts, suffixes=DECOMPRESS_SUFFIXES) ->
+  list[Path]: same walk, keeping suffixes in the set; sorted.
+- def _xz_filters(preset, extreme) -> list[dict[str, int]]: [{"id":
+  lzma.FILTER_LZMA2, "preset": preset | lzma.PRESET_EXTREME if extreme}].
+- def _compress_xz_file(src, dst, preset, extreme, threads) -> int: when lzma_mt
+  is importable and threads > 1 and not extreme, one-shot _LZMA_MT.compress(
+  src.read_bytes(), preset=preset, threads=threads) written via atomic_write
+  (returns its length); otherwise stream lzma.LZMACompressor(format=
+  lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=_xz_filters(...)) over COPY_CHUNK
+  reads into dst, returning bytes written.
+- def compress_bytes_lzma(data: bytes, *, preset: int = 9, extreme: bool = True,
+  chunk_size: int = LZMA_CHUNK_SIZE, workers: int = 1) -> bytes: inputs below
+  LZMA_CHUNK_THRESHOLD become one plain .lzma stream (lzma.compress,
+  format=lzma.FORMAT_ALONE, FILTER_LZMA1 preset, extreme ORed in); larger inputs
+  split into chunk_size chunks compressed independently (ProcessPoolExecutor when
+  workers > 1 and more than one chunk) and packed big-endian as [4-byte chunk
+  count][8-byte length + chunk bytes]...
+- def decompress_bytes_lzma(data: bytes) -> bytes: probe data[:4] as chunk count
+  and data[4:12] as first length; only when 0 < count < 10_000_000 and 0 <
+  first_len <= len(data) try the container decoder (offset 4; per chunk 8-byte
+  length then lzma.decompress; trailing bytes -> ValueError "trailing bytes after
+  last chunk"), falling back to plain lzma.decompress on any failure or when the
+  probe is implausible.
+- def compress_bytes_7z(data) / decompress_bytes_7z(data): pylzma compress (with
+  **SEVEN_Z_FILTERS) / decompress; missing pylzma raises BackendUnavailableError
+  ("backend '7z' requires the optional 'pylzma' package (pip install pylzma)" /
+  "decompressing '.7z' requires the optional 'pylzma' package (pip install
+  pylzma)").
+- tar helpers: make_tar(src_dir, tar_path) -> int (tarfile "w", arcname =
+  src_dir.name, recursive); make_tar_xz(src_dir, target, *, preset) -> int
+  (lzma.open(target, "wb", preset=preset, check=lzma.CHECK_CRC64) wrapped by
+  tarfile mode "w"); verify_tar_xz(archive) -> list[str] (open "r:xz", iterate
+  members collecting names, fully reading every regular file; unreadable member ->
+  OSError f"cannot read member: {name}"); extract_tar_payload(payload, dest);
+  _extract_members(tar, dest) uses extractall(filter="data") with a TypeError
+  fallback for Python < 3.12; _extract_tar_dir(payload, stem, parent) -> Path
+  extracts into parent when every member's top segment equals stem, else into
+  parent/stem (avoiding stem/stem nesting).
+- def _output_parent(path, opts) -> Path: path.parent, or opts.out_dir with the
+  path's root-relative parent appended when --out is set.
+- def compress_file(path: Path, opts: Options) -> FileResult: target =
+  _output_parent(path, opts) / (path.name + BACKEND_SUFFIX[backend]); not a
+  regular file or a symlink -> error "not a regular file"; stat failure ->
+  "cannot stat: {exc}"; existing target without --overwrite -> skipped
+  f"{target.name} already exists"; --dry-run -> "would compress to {target.name}";
+  backends: xz -> _compress_xz_file; lzma -> compress_bytes_lzma(preset, extreme,
+  workers=opts.effective_workers(4)) + atomic_write; 7z -> compress_bytes_7z +
+  atomic_write; unknown -> ValueError. Per-file exceptions unlink the target and
+  return error f"{type(exc).__name__}: {exc}"; BackendUnavailableError becomes an
+  error result. --only-if-smaller with result_size >= original_size unlinks the
+  archive and returns ok "no space saved - original kept"; the source is deleted
+  unless --keep-original; success message f"compressed to {target.name}".
+- def decompress_file(path: Path, opts: Options) -> FileResult: classify by
+  lowercase name: .tar.xz / .tar.7z / .xz / .lzma / .7z (else error "unsupported
+  archive type"; empty stem -> "cannot derive output name"); tar kinds extract
+  into parent/stem when opts.extract_tar (via _extract_tar_dir) or produce
+  parent/stem.tar otherwise; plain kinds write parent/stem via atomic_write;
+  same skip/dry-run/error handling as compress_file; result_size is dir_size for
+  directories else file size; source archive deleted unless --keep-original;
+  success message f"decompressed to {target.name}".
+- Worker shims _compress_job/_decompress_job (tuple (Path, Options) -> FileResult)
+  and _archive_job (tuple -> SubdirResult): archive refuses to overwrite
+  (FileExistsError "refusing to overwrite existing archive: {name}"), tars with
+  make_tar_xz, errors on empty archives (OSError "created archive is empty"),
+  verifies via verify_tar_xz when opts.verify, removes the source directory with
+  shutil.rmtree unless keep_original, and on failure deletes only an archive this
+  attempt created; messages f"OK {subdir}" / f"FAIL {subdir}: {exc}".
+- def _progress_line(index, total, result, root) -> str: f"[{pct:5.1f}%]
+  {index}/{total} {glyph} {rel}: {result.message}" with glyphs ok U+2713, skipped
+  U+2013, dryrun U+00B7, other (error) U+2717, rel being the root-relative source
+  path.
+- def run_file_compression(root, opts) -> list[FileResult]: find targets; none ->
+  LOG.info("No files found to compress in %s", root) and []; verbose prints the
+  top ten count_by_ext entries as "  {U+2022} {ext}: {n} file(s)" and "  total
+  size: {human_size(sum sizes)}"; --dry-run returns synthetic dryrun results
+  ("would compress to {name}{suffix}"); otherwise _run_jobs over (target, opts)
+  pairs printing one _progress_line per result (1-based).
+- def run_file_decompression(root, opts): same shape ("No archives found to
+  decompress in %s", dry-run message "would decompress").
+- def run_tar_subdirs_then_compress(root, opts) -> list[FileResult]: for each
+  sorted non-hidden non-symlink top-level directory: dry-run prints f"{U+00B7}
+  {name}/ -> {target.name} (dry-run)"; else make_tar into <name>.tar (failure ->
+  unlink + error "tar failed: {type}: {exc}"), compress_file on the tar with
+  keep_original forced False (the intermediate tar is always consumed), removing
+  the source directory when the archive exists and --keep-original is unset;
+  results carry tarred=True and message f"{name}/ -> {target.name}: {msg}";
+  finally run_file_compression(root, replace(opts, top_level_only=True)).
+- def archive_subdirectories(root, opts) -> list[SubdirResult]: parallel
+  _archive_job per subdirectory; prints per result f"{U+2705} {message:<38}
+  start={start}  end={end}  took={elapsed:.1f}s  {human_size(original)} ->
+  {human_size(compressed)} ({ratio * 100:.1f}% of original)" for successes,
+  f"{U+274C} {message:<38} start={start}  end={end}  took={elapsed:.1f}s" for
+  failures, then f"\nFinished: {ok} successful, {failed} failed".
+- def pack_directory(root, opts) -> Path: resolve; non-directory -> NotADirectoryError
+  f"not a directory: {root}"; filesystem root -> ValueError "refusing to pack the
+  filesystem root"; existing archive -> FileExistsError f"archive already exists:
+  {archive}"; walk recursively collecting regular files (all symlinks skipped,
+  broken ones logged LOG.warning("Skipping broken symlink: %s")); no files ->
+  RuntimeError f"no files found to archive in: {root}"; write tarfile.open(
+  archive, mode="w:xz", preset=opts.preset, format=tarfile.PAX_FORMAT) adding
+  every sorted file as "{root.name}/{relative posix}" via gettarinfo + addfile;
+  then verify (non-empty size, all member names start with f"{root.name}/", count
+  matches), unlinking the archive and re-raising on any failure; finally
+  shutil.rmtree(root) and return the archive path.
+- def report_file_results(results, root, *, mode, elapsed, report="auto"): rich
+  renderer when report == "rich" or ("auto", stdout is a tty and rich imports);
+  plain renderer prints: "Failed items:" with up to ten "  {U+2717} {source}:
+  {message}" lines plus "  ... and {n} more failures", a 40-character U+2500
+  rule, then "Total processed : {n}", optional "Dry-run items   : {n}", f"Total
+  {verb:<11}: {ok}" (verb "compressed"/"decompressed"), "Total skipped   : {n}",
+  "Total failed    : {n}", and when any succeeded "Total input size : {...}",
+  "Total output size: {...}", "Disk space freed : {...} ({pct:.1f}%)" (compress)
+  or "Disk space used  : {...} ({-pct:.1f}% expansion)" (decompress), "Elapsed
+  {space:10}: {elapsed:.2f}s (avg {elapsed / ok:.3f}s per item)".
+- def _rich_report(results, root, *, mode, elapsed): rich Table titled
+  f"{U+1F5DC}{U+FE0F}  XZTOOL {mode.capitalize()} Results" (rounded box) listing
+  the top twenty successes by original size (columns Item/Original/Result/Time/
+  Status, status U+2705 prefixed with U+1F5D1 U+FE0F when the source was deleted),
+  then red error lines, then a summary Panel (U+1F4CA heading, U+1F4C1 directory,
+  counts, U+1F4BE input, U+1F4E6 output, "U+1F389 Freed"/"U+1F4BE Used" and
+  U+23F1 U+FE0F elapsed lines).
+- def _configure_logging(verbose: bool) -> None: logger.remove(); logger.add(
+  sys.stderr, level="DEBUG" if verbose else "INFO", format="<level>{level: <1.1}
+  </level> {message}") - one-letter level tags on stderr; results stay on stdout.
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob/rglob with identical
+  pattern semantics (*, ?, [...], whole-component **, dotfiles matched, no descent
+  into symlinked dirs); NotImplementedError for patterns starting with "/",
+  ValueError for an empty non-recursive pattern or "**" inside a component; yields
+  nothing when root is not a directory.
 
-xztool compress # compress cwd recursively (xz, max) xztool compress
-~/data -p 6 -w 8 -k # keep originals, 8 workers xztool compress -t #
-tar top-level subdirs first xztool compress --backend lzma --min-size
-1024 --only-if-smaller xztool decompress ~/data # .xz/.tar.xz/.lzma
-back to original xztool archive ~/buckets # one verified .tar.xz per
-subdir xztool pack ~/stuff # ../stuff.tar.xz + verify + delete
+ARCHITECTURE & ALGORITHMS
+- Imports: io, lzma, os, re, shutil, sys, tarfile, time, argparse, dataclasses
+  (dataclass, replace), datetime, fnmatch.translate, pathlib.Path, typing
+  (TYPE_CHECKING, Any, TypeVar; collections.abc and types.ModuleType only under
+  TYPE_CHECKING), dh.atomic_write, loguru.logger.
+- Parallelism: files are processed by _run_jobs with a ProcessPoolExecutor sized
+  min(workers, items); single-worker runs stay in-process; Options is a picklable
+  frozen dataclass so (Path, Options) tuples cross process boundaries.
+- The xz backend streams with the stdlib compressor unless lzma_mt is available
+  with threads > 1 and no --extreme; the lzma backend buffers whole files and
+  parallelizes per-chunk; the 7z backend is whole-buffer pylzma.
+- Deletion safety: archives are only removed when the failed run created them
+  (archive command); pack removes its archive on any verification failure before
+  re-raising; sources are removed only after success (or after target creation for
+  tar-subdirs mode).
 
-"""
+EDGE CASES & ERROR HANDLING
+- Unreadable/stat-failing paths are skipped or reported per item ("cannot stat");
+  every per-file error becomes a FileResult/SubdirResult with status "error" and
+  never aborts the run; the subcommand exits 1 when any error occurred.
+- Existing outputs are skipped ("skipped" status) unless --overwrite; the archive
+  command refuses instead of skipping.
+- --dry-run reports what would happen without touching anything (synthetic
+  dryrun results, "[dry-run mode - no files will be modified]" banner).
+- A missing pylzma only fails 7z operations with BackendUnavailableError.
+- Extraction uses the tar "data" filter when available (Python 3.12+), plain
+  extractall otherwise.
+- No subcommand given: the parsed namespace has no handler attribute, so main
+  fails with an uncaught AttributeError (replicate by reading args.handler
+  directly); reproduce this literally rather than adding a guard.
+- KeyboardInterrupt anywhere in a handler prints "\nInterrupted by user" to
+  stderr and exits 130.
+
+NON-FUNCTIONAL
+- Progress on stdout, diagnostics on stderr (loguru one-letter levels); rich only
+  on TTYs or explicit --report rich.
+- I/O is chunked at 1 MiB (COPY_CHUNK / LZMA_CHUNK_SIZE); dir sizes are computed
+  by walking with the scandir glob helper (no du subprocess).
+- Deterministic ordering everywhere: sorted target lists, sorted subdirectory
+  lists, sorted archive members.
+- Exit codes: 0 success, 1 any failed item / bad root, 130 interrupt."""
 
 from __future__ import annotations
 from dataclasses import dataclass, replace

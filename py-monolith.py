@@ -1,77 +1,171 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-monolith.py -- save a complete web page as a single self-contained
-HTML file.
+r"""PROMPT: py-monolith.py, a web page to single-file HTML inliner.
 
-A pure-stdlib Python 3.12+ port of the Rust monolith utility
-(https://github.com/Y2Z/monolith).
-All CSS, JavaScript, images, fonts, audio, video, favicons and
-(recursively) iframe contents are inlined as data: URIs or inline
-elements, producing one portable .html file with no external
-resource references.
+PURPOSE & SCOPE
+- Single-file CLI and library (pure-stdlib port of the Rust monolith utility, limited to what
+  the standard library supports) for Linux and Termux/Android; shebang
+  "#!/data/data/com.termux/files/usr/bin/env python".
+- Fetches a web page (or reads HTML from stdin / a string) and rewrites it into one
+  self-contained HTML document: CSS (link stylesheets, inline styles, CSS url() and recursive
+  @import), JavaScript, images, fonts, audio, video, favicons and (recursively) iframes are
+  inlined as data: URIs or inline elements, leaving no external resource references.
+- Dependencies: loguru ("from loguru import logger"; configured at import time) and
+  atomic_write imported from the external helper module dh (a small shared utility used across
+  this repo; contract: write bytes to a path atomically via a same-directory temp file and
+  os.replace). Everything else is stdlib; network access goes through urllib.request behind a
+  swappable fetcher callable so tests can inject fakes.
+- Not ported and out of scope: browser rendering, cookies, domain allow/deny lists, MHTML,
+  noscript extraction, selector-based removal, reader mode.
 
-Example usage ------------- CLI::
+FUNCTIONAL REQUIREMENTS
+- CLI: "py-monolith.py URL [-o OUTPUT] [flags]". URL may be "-" to read the document from
+  stdin. Without -o the result is written to stdout (bytes). Exit 0 on success, 1 when
+  processing fails (stderr "error: {exception}" prefixed by a red "error" when color is on;
+  suppressed by -q/--silent).
+- With -o OUTPUT the file is written atomically (dh.atomic_write); "-o -" means stdout; unless
+  --silent, stderr gets "saved {n} bytes -> {path}" with "saved" colored green.
+- Color on stderr is enabled when stderr is a tty and --no-color is absent; helper wraps text
+  as ESC[{code}m...ESC[0m (32 green, 31 red).
+- Exclusion flags drop the corresponding elements entirely: --no-audio, --no-css (stylesheets
+  and style blocks), --no-fonts (font URLs inside CSS), --no-frames (iframes), --no-images
+  (images and icons), --no-js (scripts), --no-links (anchor hrefs and non-stylesheet link
+  hrefs), --no-video, --no-metadata (no provenance comment).
+- --isolate injects a strict CSP meta tag; --encoding selects the output byte encoding
+  (default UTF-8); --base-url overrides relative-URL resolution; --timeout (seconds, default
+  30.0), --user-agent (default "monolith-py/2.0"), --insecure (accept invalid TLS certs),
+  --ignore-network-errors (asset fetch failures become empty strings instead of fatal
+  AssetFetchError; a failed main-document fetch is always fatal), --make-dirs (create missing
+  output parent directories), --version -> "monolith.py 2.0.0".
+- Flag letters deliberately diverge from upstream monolith where noted in help text: -s is
+  no-css, -q is silent, -E is encoding, -e is ignore-network-errors; -a/-F/-l/-v/--no-color
+  are Python extensions.
 
-python monolith.py https://example.com -o example.html python
-monolith.py https://example.com # -> stdout cat page.html | python
-monolith.py - -o out.html # read from stdin python -m monolith
-https://example.com -o out.html --no-js --no-css
+PUBLIC INTERFACE
+- __all__ = ["AssetFetchError", "FetchResult", "Monolith", "default_fetcher"].
+- Import-time side effects (required): register MIME types via mimetypes.add_type (font/woff
+  for .woff, font/woff2 for .woff2, font/ttf for .ttf, font/otf for .otf,
+  application/javascript for .mjs, image/svg+xml for .svg); reconfigure loguru by
+  logger.remove() then logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"),
+  format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}
+  </level>").
+- Constants: DEPTH_LIMIT: int = 5 (iframe recursion); CSS_DEPTH_LIMIT: int = 5 (@import
+  recursion); DEFAULT_USER_AGENT: str = "monolith-py/2.0"; DEFAULT_TIMEOUT: float = 30.0;
+  Fetcher = Callable[..., FetchResult].
+- @dataclass FetchResult: url: str, status: int, content: bytes, content_type: str = "",
+  charset: str = "utf-8", headers: dict[str, str] = field(default_factory=dict).
+- class AssetFetchError(Exception): raised for a failed asset fetch when
+  ignore_network_errors is off.
+- def default_fetcher(url: str, *, timeout: float, user_agent: str, insecure: bool, ctx:
+  Monolith) -> FetchResult: urllib.request-based; URLs not starting with http://, https://,
+  file:// or ftp:// are mapped to an existing local path's file:// URI or prefixed "http://";
+  sends the User-Agent header; insecure uses ssl._create_unverified_context(); returns the
+  final URL, status (default 200), content, Content-Type header, charset parsed from it, and
+  all headers.
+- Module helpers (exact signatures): _guess_mime(url: str) -> str (extension-based, query and
+  fragment stripped, _EXT_MIME fallback, else application/octet-stream); _is_font(mime: str)
+  -> bool (font/ prefix, "font" substring, or application/vnd.ms-fontobject /
+  application/x-font-ttf); _is_image(mime: str) -> bool (image/ prefix); _data_uri(content:
+  bytes, mime: str) -> str ("data:{mime};base64,{b64}"); _attr_escape(value: str) -> str (&
+  then double-quote); _text_escape(text: str) -> str (&, <, >); _escape_js(text: str) -> str
+  (rewrites "</script" case-insensitively to "<\/script" so it cannot terminate an inline
+  script); _find_base(html: str) -> str (regex on <base ... href=...>); _charset_from_ct(
+  content_type: str) -> str.
+- Regexes: _CSS_IMPORT_RE matching @import url("x") / @import "x" forms (IGNORECASE, trailing
+  media/semicolon consumed); _CSS_URL_RE matching url("x") / url('x') / url(x)
+  (IGNORECASE); _BASE_RE matching <base ... href="..."> (IGNORECASE).
+- class Monolith: construct Monolith(url: str, *, fetcher: Fetcher | None = None) (lazy, no
+  I/O); chainable option setters returning self: no_css(), no_images(), no_js(), no_frames(),
+  no_links(), no_metadata(), no_audio(), no_video(), no_fonts(), timeout(seconds: float),
+  user_agent(ua: str), base_url(url: str), isolate(value: bool = True), encoding(enc: str),
+  ignore_network_errors(value: bool = True), insecure(value: bool = True), make_dirs(value:
+  bool = True). Accessors: ok() -> bool (processes once, catches every exception into
+  self._error, never raises), html property -> str (UTF-8-ish decode of the result), data
+  property -> bytes (self._encoding or utf-8, errors="replace"), error property ->
+  Exception | None. save(path: str | Path) -> None ("-" writes to sys.stdout.buffer; creates
+  parent dirs when make_dirs; otherwise dh.atomic_write). Classmethod from_string(html: str,
+  base_url: str = "", *, fetcher: Fetcher | None = None) -> Monolith (no network for the
+  body; base_url defaults to "about:blank" as the URL).
+- def build_parser() -> argparse.ArgumentParser; def _ansi(code: str, text: str, enabled:
+  bool) -> str; def main(argv: list[str] | None = None) -> int; guard
+  "if __name__ == '__main__': raise SystemExit(main())".
+- argparse (description "Save a web page as a single self-contained HTML file (pure-stdlib
+  port of Y2Z/monolith)."): positional url; -o/--output default None; store-true flags -a/
+  --no-audio, -s/--no-css, -f/--no-fonts, -F/--no-frames, -i/--no-images, -j/--no-js, -l/
+  --no-links, -M/--no-metadata, -v/--no-video, -q/--silent, -I/--isolate, -n/--no-color,
+  -D/--make-dirs, -e/--ignore-network-errors, -k/--insecure; -t/--timeout float default
+  DEFAULT_TIMEOUT; -u/--user-agent default DEFAULT_USER_AGENT; -b/--base-url default None;
+  -E/--encoding default None; -V/--version -> "monolith.py 2.0.0".
 
-Library::
+ARCHITECTURE & ALGORITHMS
+- Parsing uses html.parser.HTMLParser with convert_charrefs=True via an internal _Rewriter
+  (constructed as _Rewriter(ctx, base, depth)) that emits reconstructed HTML into a list and
+  joins it; the void-element set {area, base, br, col, embed, hr, img, input, link, meta,
+  param, source, track, wbr} gets no end tags; declarations, comments and processing
+  instructions are re-emitted verbatim.
+- The rewriter tracks a "skip until end tag" mode used after emitting a replacement element
+  (inlined script or iframe) or dropping an element (no-js script, no-css style) so the
+  original body and end tag are discarded; text data inside <style> is CSS-processed against
+  the style base, inside <script> it is _escape_js'd, elsewhere _text_escape'd.
+- Element handling: <base> tags are dropped (the href was consumed in a pre-pass via
+  _find_base and joined onto the document base with urljoin); <link rel=stylesheet> becomes
+  an inline <style> block holding the fetched, recursively processed CSS (newlines around
+  the CSS); <link rel=icon> href becomes a data: URI (dropped under --no-images); any other
+  <link> with an href is dropped under --no-links; external <script src> bodies are fetched
+  and inlined; <img>/<source> inline src and srcset (kind images), <video> src/poster/srcset,
+  <audio> src/srcset; srcset entries are comma-split, each URL inlined, descriptors kept,
+  re-joined with ", "; <iframe src> is replaced by the fully processed sub-document;
+  <a> hrefs are stripped under --no-links; every element's style="" attribute value is
+  CSS-processed (url(...) inlined).
+- URL classification: references starting with data:, javascript:, about:, #, mailto:, tel:
+  or blob: (case-insensitive) are left untouched; everything else is resolved against the
+  current base with urljoin and fetched.
+- Fetch layer: _fetch_bytes caches per-URL bytes in a dict (_visited_assets) and raises
+  AssetFetchError (chained from the original exception) unless ignore_network_errors, in
+  which case callers substitute empty values; _fetch_data_uri wraps bytes as a data: URI
+  using _guess_mime of the URL; _fetch_text decodes via _decode (utf-8, then latin-1, then
+  utf-8 with errors="replace").
+- Recursion guards: a single visited-URL set shared by iframe inlining and CSS @import
+  prevents cycles; depth counters cap iframes at DEPTH_LIMIT and @import chains at
+  CSS_DEPTH_LIMIT (over-limit imports are dropped).
+- CSS processing (_process_css(css, base, depth)): first @import replacement (fetch the
+  imported sheet, recursively process it, depth-limited and cycle-guarded), then url(...)
+  replacement (skip data:/#/javascript: refs; resolve; under --no-fonts font-mimed URLs and
+  under --no-images image-mimed URLs become "url()"; failed fetches also become "url()";
+  otherwise url(data:...)).
+- Document assembly (_process): source is either the injected string, stdin (url "-"), or a
+  fetched main document (base = final fetched URL, overridden by an explicit base_url; a
+  <base> tag inside the document is joined on top); the HTML is processed at depth 0 and the
+  result passes through meta injection; any exception is stored and ok() becomes False.
+- Meta injection (depth 0 only): unless --no-metadata, insert the comment
+  "<!-- Saved by monolith.py from {source} at {timestamp} -->" right after a leading DOCTYPE
+  (or at the very start), timestamp formatted "%Y-%m-%dT%H:%M:%SZ" in UTC, source being the
+  original URL or "(stdin)"; then, when no <meta ... charset=...> exists, insert
+  '<meta charset="{encoding or utf-8, lowercased}">' right after <head...> (or at the start);
+  when isolated, additionally insert the CSP meta '<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; img-src data:; media-src data:; font-src data:; style-src
+  'unsafe-inline'; script-src 'unsafe-inline';">' at the same position.
+- main() wiring: apply only the store_true/string options that are set, always apply timeout,
+  user_agent, ignore_network_errors, insecure and make_dirs; success writes via save() or
+  stdout.buffer; failures exit 1.
 
-from monolith import Monolith
+EDGE CASES & ERROR HANDLING
+- A failed main-document fetch always fails the run; asset failures are fatal by default and
+  degrade to empty strings with --ignore-network-errors.
+- Relative and scheme-less URLs: existing local paths become file:// URIs, other bare hosts
+  are assumed http://.
+- Inline scripts containing "</script" are escaped so the document stays parseable.
+- Void elements never receive end tags; self-closing syntax is preserved with " /".
+- Character data is HTML-escaped on re-emit; attribute values are ampersand/quote-escaped.
+- stdin mode reads sys.stdin as text; "-" as output writes bytes to stdout.
+- All processing exceptions are captured on the instance (never raised from ok()/html).
 
-m =
-Monolith("https://example.com").no_js().no_css().timeout(30).user_agent("monolith-py/2.0")
-if m.ok(): m.save("example.html") else: print("failed:", m.error)
-
-# local HTML, no network: m2 =
-Monolith.from_string("<html>...</html>", base_url="https://x/")
-m2.ok() print(m2.html)
-
-Upstream flag -> argparse flag mapping
--------------------------------------- -o/--output -> -o/--output -i
-remove images -> -i/--no-images -s exclude styles -> -s/--no-css
-(DESIGN NOTE: long renamed) -j exclude JS -> -j/--no-js -f exclude
-fonts -> -f/--no-fonts -I isolate -> -I/--isolate -M no timestamp ->
--M/--no-metadata -q quiet -> -q/--silent (DESIGN NOTE: -s taken by
-styles) -t timeout -> -t/--timeout -u user-agent -> -u/--user-agent -b
-base URL -> -b/--base-url -E encoding -> -E/--encoding (DESIGN NOTE:
--e is ignore-errors) -e ignore errors -> -e/--ignore-network-errors -k
-insecure TLS -> -k/--insecure -D make dirs -> -D/--make-dirs -V
-version -> -V/--version (extension) -> -a/--no-audio (Python
-extension; -a free upstream) (extension) -> -F/--no-frames (Python
-extension; -F free upstream) (extension) -> -l/--no-links (Python
-extension; -l free upstream) (extension) -> -v/--no-video (Python
-extension; -v free upstream) (extension) -> --no-color (long-only;
-upstream -C is cookies)
-
-Not yet ported (require extra deps / a CSS-selector engine / a
-browser): -B browser render, -C cookies, -d/-W domain allow/deny, -m
-MHTML, -n noscript extraction, -r/-w selector remove/wipe, -R reader
-mode.
-
-Design notes ------------ * .html returns str (UTF-8 decoded).
-.data returns bytes (encoded with --encoding or UTF-8 by
-default). * Asset fetch failures are fatal by default (mirrors
-upstream).
-Pass --ignore-network-errors / .ignore_network_errors(True) to
-skip bad assets and still produce a document.
-Main-document fetch failure is always fatal. * Iframes are recursively
-inlined up to DEPTH_LIMIT (5) levels; the iframe element is
-replaced by the processed content of its document. * CSS @import
-is inlined recursively (media queries on @import are dropped --
-documented limitation).
-url(...) in CSS and inline style="" attributes is rewritten to
-data: URIs. * Output is deterministic for a fixed input: attribute
-order is preserved from the source, data URIs are base64 (no
-whitespace), and the metadata timestamp can be disabled with
---no-metadata. * Only the Python standard library is used.
-The fetcher is a swappable callable (fetcher=) so tests can inject
-fakes with no network.
-
-"""
+NON-FUNCTIONAL
+- Deterministic output for fixed inputs: attribute order preserved from the source, base64
+  data URIs without whitespace, optional metadata comment disabled by --no-metadata.
+- Per-URL asset caching avoids refetching shared resources; depth caps bound recursion.
+- Output writes are atomic (temp file + replace); stdout paths bypass the filesystem.
+- Only stdlib + loguru + the dh helper; no CSS-selector engine or browser dependency."""
 
 from __future__ import annotations
 import argparse

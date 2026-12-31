@@ -1,10 +1,175 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Unified archive scanner and uncompressed-size reporter (merges
-xreport.py, xreport2.py, zreport.py).
+r"""PROMPT: xreport.py -- "xreport", a unified archive scanner and
+uncompressed-size reporter CLI with two subcommands (scan: detect archives, check
+integrity, report sizes, optionally auto-extract; sizes: accurately measure
+uncompressed sizes and disk headroom); single-file tool for Linux/Termux (shebang
+'#!/data/data/com.termux/files/usr/bin/env python'), Python 3.11+.
 
-"""
+PURPOSE & SCOPE
+- scan walks files, detects known archive extensions (longest-suffix match), analyzes
+  each archive (extracted size, file count, integrity), prints a colorized report and
+  can auto-extract everything into an "extracted_archives" directory.
+- sizes walks files, dispatches per-extension handlers that decompress and count bytes
+  exactly, prints a table plus totals and free-disk-space warnings.
+- Hard imports: from dh import SKIP_DIRS, atomic_write (shared utility module;
+  atomic_write(path, data_bytes) writes bytes atomically; SKIP_DIRS is a set of
+  directory names to prune) and from loguru import logger.
+- Optional third-party modules, each imported in try/except and set to None when
+  missing: py7zr, pylzma (via importlib), zstandard as zstd, lz4.frame as lz4_frame,
+  snappy, brotli. Every use site must handle the None case.
+
+FUNCTIONAL REQUIREMENTS
+- Logging setup at import time: logger.remove(); logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format "<green>{time:HH:mm:ss}</green>
+  | <level>{level: <8}</level> | <level>{message}</level>").
+- Exact argparse surface (build_parser, prog "xreport", description "Unified archive
+  scanner and uncompressed-size reporter.", subparsers dest "command", not required):
+  scan -- paths (nargs="*", default current directory recursive), -a/--auto-extract-all
+  (store_true, extract into <dir>/extracted_archives), -t/--test-integrity (store_true,
+  actually prints the ASCII banner), -v/--verbose (detail line per archive), -j/--json
+  (JSON output); sizes -- paths (nargs="*").
+- main(argv: Iterable[str] | None = None) -> int: default argv is sys.argv[1:]; when
+  the first argument is not one of "scan", "sizes", "--help" (or there are no args),
+  prepend "scan"; after parsing, a namespace without func prints help and returns 2,
+  else calls args.func(args) (subcommand dispatch via set_defaults lambdas that map
+  empty paths lists to ["."]).
+- scan behaviour (_scan_one): resolve the path; a file scans just itself, a directory
+  scans every file below it (via _scandir_glob recursive). --json prints
+  json.dumps(results, indent=2) of analyze_archive dicts for detected archives only
+  and returns 0. Text mode prints "\x1b[38;5;39mScanning directory recursively:
+  \x1b[0m {root}", the optional ASCII-art banner (green, containing "[ INTEGRITY
+  VALIDATION & EXTRACTED SIZE SCANNER v1.4.2 ]"), optional verbose per-archive lines
+  "->Found:{filename}|Type:{archive_type}|Comp:{fsz(comp)}->Ext:{fsz(ext)}|" plus
+  green [PASS] or red [FAIL], a 40-dash rule, a bold-white header row with columns
+  FILENAME(<32) ARCHIVE TYPE(<26) COMPRESSED(<12) EXTRACTED(<12) INTEGRITY(<10),
+  one row per archive (filename truncated to 31 chars, type to 25, fsz sizes,
+  PASSED in green / FAILED in red / SKIP in gray when integrity is None), a 40-equals
+  rule, "SUMMARY: Found {n} archive files." (bold cyan), "Total Compressed Size :
+  {fsz}", "Total Extracted Size  : {fsz}" (bold green), and when total_comp > 0
+  "Overall Expansion      : {ratio:.2f}x ({fsz(diff)} saved)". With -a and results,
+  extract every archive into (root if directory else root.parent)/"extracted_archives",
+  printing "[-a] Auto-extracting {n} archives into: {dest}" (orange 38;5;214) and per
+  archive either "  [check-mark] Extracted {filename} -> {out}" (green, check mark is
+  chr(0x2713)) or "  [cross-mark] Failed {filename}: {out}" (red, chr(0x2717)). Always
+  returns 0.
+- sizes behaviour (_sizes_one): resolve; file scans itself; directory scans sorted
+  files; neither prints "Error: {root} is not a directory" and returns 1. Prints
+  "Scanning {root}..." plus a blank line, a header via the format
+  "{:<30} {:<10} {:>15} {:>15} {:>8}" with labels File, Format, Compressed,
+  Uncompressed, Ratio, a 40-dash rule, then one row per matching file: skip paths with
+  any component in SKIP_DIRS; match handlers by suffix in SIZE_HANDLERS order; compute
+  the exact uncompressed size (or "Error"/"Error" when the handler fails); truncate
+  displayed names longer than 30 chars to 27 plus "..."; ratio printed "{r:.2f}x".
+  Totals: "Total files: {n}", "Total compressed: {fsz}", "Total uncompressed: {fsz}";
+  then shutil.disk_usage(root) (OSError ignored): "Free disk space: {fsz}" and when
+  total uncompressed exceeds free space a warning line containing chr(0x26A0) +
+  chr(0xFE0F), "WARNING: Not enough space to extract all files! (Shortfall: {fsz})".
+  Returns 0.
+
+PUBLIC INTERFACE
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]
+  (Iterator, Callable, Iterable from collections.abc): os.scandir-based drop-in for
+  Path.glob/Path.rglob with identical pattern semantics -- *, ?, [...] and
+  whole-component ** wildcards; dotfiles matched; ** does not descend into symlinked
+  directories; component names matched with re.compile(fnmatch.translate(part)).match;
+  non-relative patterns raise NotImplementedError("Non-relative patterns are
+  unsupported"); empty pattern without recursive raises ValueError
+  f"Unacceptable pattern: {pattern!r}"; "**" only as a whole component; recursive
+  prepends "**"; trailing "/" matches directories only; listing errors are skipped.
+- fsz(n: float) -> str: human-readable size over units B, KB, MB, GB, TB, PB, dividing
+  by 1024.0; bytes render as "{int} B", everything else "{value:.2f} {unit}".
+- ARCHIVE_TYPES: dict[str, str] mapping every supported extension to a display name:
+  .tar "TAR Archive (.tar)"; .tar.gz/.tgz "GZip Tarball"; .tar.xz/.txz "XZ Tarball";
+  .tar.bz2/.tbz2 "BZip2 Tarball"; .tar.lz4 "LZ4 Tarball"; .tar.zst/.tzst "Zstandard
+  Tarball"; .tar.br "Brotli Tarball"; .tar.7z "7-Zip Tarball"; .tar.bz3 "BZip3
+  Tarball"; .tar.snappy "Snappy Tarball"; .zip "ZIP Archive"; .whl "Python Wheel";
+  .7z "7-Zip Archive"; .snappy "Snappy Stream"; .zst "Zstandard Stream"; .gz "GZip
+  Stream"; .bz3 "BZip3 Stream"; .bz2 "BZip2 Stream"; .xz "XZ Compressed"; .br
+  "Brotli Stream"; .lz4 "LZ4 Frame" (each with the extension in the name).
+  _SORTED_EXTS: tuple of the keys sorted by length descending.
+- detect_archive(path: Path) -> tuple[str | None, str | None]: lowercase name matched
+  against _SORTED_EXTS via endswith; (None, None) when no match.
+- _gzip_stream_size(path: Path) -> int: read the last 4 bytes and interpret
+  little-endian (gzip ISIZE trailer); any failure falls back to int(size * 2.8).
+- _zstd_frame_size(path: Path) -> int: read a 1024-byte head, read frame parameters
+  via zstd.get_frame_parameters when available else
+  zstd.ZstdDecompressor().frame_parameters, return content_size (or
+  uncompressed_size) when positive; otherwise int(size * 3.2).
+- analyze_archive(path: Path) -> dict[str, Any] with keys path, filename, ext
+  ("unknown" when undetected), archive_type ("Unknown Archive"), compressed_size,
+  extracted_size, file_count, ratio (extracted/size, or 1.0 when size is 0),
+  integrity (True/False/None), error: .zip/.whl -- zipfile infolist sum of file_size,
+  count, integrity = testzip() is None; tar family (extension starting ".tar" or
+  .tgz/.txz/.tbz2/.tzst) -- tarfile mode r:* (r:gz/r:bz2/r:xz for the specific
+  double extensions), sum member sizes for regular files, count all members,
+  integrity True; on tar failure with zstd available and a .tar.zst/.tzst file,
+  retry via zstd stream_reader wrapped in tarfile mode "r|*"; otherwise extracted =
+  int(size * 3.5), integrity False, error recorded; .7z -- py7zr
+  archive_info().uncompressed plus len(getnames()) when available, else pylzma whole-
+  file decompress (count 1), else extracted = int(size * 4.1) with error "7z
+  extraction modules failed"; .gz -- _gzip_stream_size, count 1; .zst --
+  _zstd_frame_size, count 1; .bz2/.xz/.lz4/.br/.snappy/.bz3/.tar.bz3/.tar.snappy --
+  estimate via ratios {".bz2": 2.9, ".xz": 3.8, ".lz4": 2.4, ".br": 3.1} default 3.0,
+  count 1; anything else int(size * 2.5); an outer exception sets integrity False,
+  error text, extracted = size.
+- extract_archive(path: Path, dest_root: Path) -> tuple[bool, str]: destination
+  dest_root / f"{path.name}_extracted" (mkdir parents, exist_ok). .zip/.whl --
+  extractall; tar family -- tarfile r:* with extractall(filter="data") falling back to
+  plain extractall on TypeError; .7z -- py7zr extractall(path=dest), else pylzma
+  decompress written via atomic_write(dest / path.stem, data); .gz -- gzip-open
+  copyfileobj to dest / path.stem; any other detected type -- plain copy to
+  dest / f"{name}.decompressed"; exceptions return (False, str(exc)). Success returns
+  (True, str(dest)) (or the error string from the pylzma failure path).
+- cmd_scan(paths: list[str], auto_extract: bool, banner: bool, verbose: bool,
+  as_json: bool) -> int and cmd_sizes(paths: list[str]) -> int: loop over paths
+  running _scan_one/_sizes_one, OR-ing the statuses together.
+- _count_stream(reader: Any) -> int: sum of 1 MiB (1 << 20) reads until EOF.
+- _SizeHandler = Callable[[Path], tuple[int | None, str | None]].
+- SIZE_HANDLERS: dict[str, tuple[str, _SizeHandler]] in this order: .zst ("zstd",
+  _h_zstd), .xz ("xz", _h_xz), .gz ("gzip", _h_gzip), .bz2 ("bzip2", _h_bz2), .7z
+  ("7zip", _h_7z), .zip ("zip", _h_zip), .whl ("wheel", _h_zip), .tar ("tar",
+  _h_tar). Handlers: _h_tar sums regular-file member sizes (tarfile r:*); _h_zstd
+  returns (None, "zstandard not installed") without the module, else frame-parameter
+  content size or a streamed count via ZstdDecompressor().stream_reader over a
+  32-byte head probe; _h_xz/_h_gzip/_h_bz2 count lzma.open/gzip.open/bz2.open
+  streams; _h_7z sums py7zr list() uncompressed sizes, falls back to pylzma
+  decompress length, else (None, "py7zr and pylzma not installed or failed"); _h_zip
+  sums infolist file sizes. Every handler returns (None, str(exc)) on exceptions.
+- build_parser() -> argparse.ArgumentParser and main(argv: Iterable[str] | None =
+  None) -> int as described above.
+- Guard "if __name__ == '__main__': raise SystemExit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Extension dispatch everywhere: scan matches ARCHIVE_TYPES suffixes longest-first;
+  sizes matches SIZE_HANDLERS suffixes in dict order (so .tar.gz hits ".gz" but a
+  plain .tar hits ".tar").
+- Exact measurement (sizes) decompresses fully in 1 MiB chunks; scan uses cheap
+  metadata when available and documented ratio estimates (2.4x-4.1x) otherwise.
+- The gzip ISIZE trailer (last 4 bytes, little-endian) is the fast path for .gz.
+- stdlib: argparse, bz2, gzip, importlib, json, lzma, os, pathlib, re, shutil, sys,
+  tarfile (imported lazily inside analyze_archive/extract_archive/_h_tar), zipfile;
+  fnmatch.translate for glob matching.
+- Subcommand dispatch via parser set_defaults(func=lambda args: ...) so main stays a
+  thin shim.
+
+EDGE CASES & ERROR HANDLING
+- Missing optional decompressors never crash: each handler/analyze branch degrades to
+  an estimate (scan) or an "Error" table cell (sizes).
+- Corrupt archives: scan records integrity False with the error text; sizes shows
+  "Error"; extraction failures are reported per archive without aborting the loop.
+- tarfile extractall uses filter="data" when the Python version supports it.
+- Paths under SKIP_DIRS are skipped only by the sizes scan.
+- A scan path that is neither file nor directory prints an error and returns 1
+  (sizes); scan always returns 0.
+
+NON-FUNCTIONAL
+- Deterministic output ordering: directory scans are sorted for sizes; scan uses the
+  _scandir_glob walk order.
+- Streaming decompression bounded to 1 MiB chunks -- no whole-file buffering except
+  the pylzma fallbacks.
+- ANSI colors are emitted unconditionally (no tty detection); LOGURU_LEVEL env var
+  controls the stderr log level."""
 
 from __future__ import annotations
 import argparse

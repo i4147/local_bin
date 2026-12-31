@@ -1,10 +1,172 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Find, age, and budget TODO-style debt in a Git repository (Python
-3.11+).
+r"""PROMPT: todo-age.py, a git-powered CLI that finds TODO/FIXME-style
+comment debt in a repository, attributes age and authorship via git blame, and enforces
+per-path budgets and ticket allowances configured in TOML.
 
-"""
+PURPOSE & SCOPE
+- Implement "todo-age": scan tracked files for configurable debt tags inside comments, attach
+  blame metadata (commit, author, email, date, age in days) with a content-hash cache, print
+  summaries (totals, median/oldest age, directory hotspots, owner leaderboards, item lists),
+  check path-glob budgets and ticket allowances, and produce PR-style reports of added/removed
+  debt versus a base branch.
+- Stdlib only (argparse, ast, collections.Counter/defaultdict, dataclasses, datetime, fnmatch,
+  json, pathlib, re, subprocess, sys, tokenize, tomllib and statistics imported lazily).
+  Python 3.11+. Requires git on PATH. Entry: main() -> int under a __main__ guard.
+
+CONSTANTS AND DATA MODEL
+- DEFAULT_TAGS: list[str] = ["TODO", "FIXME", "HACK", "XXX", "BUG"]; DEFAULT_EXCLUDES =
+  ("*.min.js", "*_pb2.py", "migrations/*", "*/migrations/*"); REGEX_METHODS: set[str] =
+  {"compile", "search", "match", "fullmatch", "findall", "finditer", "sub", "subn", "split"}.
+- @dataclass Item: path: str; line: int; tag: str; text: str; author: str = "unknown";
+  author_email: str = ""; date: str = ""; commit: str = ""; age_days: int | None = None;
+  owner: str = "".
+
+PUBLIC INTERFACE (exact signatures)
+- run_git(root: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]
+  (git with cwd=root, text, utf-8, errors="replace", piped stdout/stderr; check=True raises
+  RuntimeError with stderr or "git {args} failed").
+- git_root() -> Path (git rev-parse --show-toplevel; failure -> RuntimeError "Not inside a
+  Git repository."; resolved).
+- read_tags(raw: str | None) -> list[str] (comma-split, stripped, non-empty; default
+  DEFAULT_TAGS; empty result -> ValueError "At least one tag is required."; order-preserving
+  dedupe).
+- tag_pattern(tags: list[str]) -> re.Pattern[str] - regex
+  \b(?P<tag>ALT)(?P<owner>\([^)\r\n]*\)|\[[^\]\r\n]*\])? where ALT is the escaped tags
+  sorted by length descending; the owner group captures TODO(name) / TODO[PROJ-1] suffixes.
+- is_excluded(path: str) -> bool (fnmatchcase against DEFAULT_EXCLUDES on the backslash-
+  normalized path or its basename); generated_header(path: Path) -> bool (first 3 lines,
+  lowercased, contain "generated"; OSError -> False).
+- python_regex_ranges(source: str) -> list[tuple[int, int, int, int]] - AST positions of
+  string constants passed directly as arguments to re.<method>(...) calls for methods in
+  REGEX_METHODS; unparseable source yields [].
+- in_ranges(line, column, ranges) -> bool; python_comment_or_string(path, source,
+  line_number, column, regex_ranges) -> bool (tokenize-based: a COMMENT or STRING token
+  covering the position counts, except STRING tokens that are re-method pattern arguments
+  which still count; tokenization failures -> False).
+- heuristic_comment(line: str, column: int, suffixes: tuple[str, ...]) -> bool - lightweight
+  scanner honoring ', ", and backtick quoting with backslash escapes before the column.
+- comment_check(path: Path, source: str, line: str, line_number: int, column: int,
+  regex_ranges: list[tuple[int, int, int, int]]) -> bool - .py uses the tokenize path; other
+  suffixes use marker tuples: .js/.jsx/.ts/.tsx/.php -> ("//", "/*", "*", "#"); .go/.rs/
+  .java/.kt/.c/.h/.cpp/.cc/.cs/.swift -> ("//", "/*", "*"); .sh/.bash/.yml/.yaml/.toml/.rb
+  -> ("#",); .html -> ("<!--",); .css -> ("/*", "*"); .sql -> ("--", "/*", "*"); unknown
+  suffix -> ("//", "#", "/*", "*").
+- scan_matches(root: Path, tags: list[str]) -> list[Item]; load_cache(cache_path: Path)
+  -> dict[str, Any]; blame_file(root: Path, relative_path: str, ignore_revs_file: str |
+  None, cache: dict[str, Any]) -> dict[int, dict[str, str]]; attach_blame(root: Path,
+  items: list[Item], ignore_revs_file: str | None, cache: dict[str, Any]) -> None;
+  save_cache(root: Path, cache: dict[str, Any]) -> None.
+- parse_duration(value: str) -> int (regex \s*(\d+(?:\.\d+)?)\s*(d|w|mo|y)\s*; scales d=1,
+  w=7, mo=30.4375, y=365.25; invalid -> ValueError "Invalid duration {value!r}; use values
+  like 14d, 6mo, or 2y.").
+- load_config(path: Path) -> dict[str, Any]; allowance_map(config) -> dict[str,
+  dict[str, str]]; item_key(item: Item) -> str; allowance_status(item: Item, allowances,
+  today: dt.date) -> tuple[bool, bool, str]; budget_results(items, config) ->
+  tuple[list[tuple[str, int, int, Item]], list[tuple[Item, str]]]; age_string(days: int |
+  None) -> str; print_budget_failures(failures, expired) -> None; apply_config_tags(args:
+  argparse.Namespace, config: dict[str, Any]) -> list[str].
+- command_scan(args: argparse.Namespace, root: Path) -> int; parse_diff(root: Path, base:
+  str, tags: list[str]) -> dict[str, dict[str, Any]]; print_pr_report(args, root, items,
+  config, tags) -> int; command_budget / command_owners / command_list (each
+  (args, root) -> int); make_parser() -> argparse.ArgumentParser; main() -> int.
+
+SCANNING AND BLAME SEMANTICS
+- scan_matches: run "git grep -n -I -E <pattern> --" from the root (returncodes 0 and 1 are
+  both fine; anything else raises). Each stdout line is split on the first two colons into
+  path, line number, text (colons inside matched text stay intact); excluded paths and files
+  whose 3-line header contains "generated" are dropped; the file is read as utf-8 with
+  errors="replace" (unreadable -> skipped) and the actual source line replaces the grep text
+  when the line number is in range. Every pattern match that passes comment_check at the
+  match column becomes an Item with the full stripped line as text and the owner suffix
+  (parens/brackets stripped) as owner.
+- blame_file: cache key "{relative_path}:{blob-sha}" using git hash-object of the file; hit
+  returns the cached line map. Otherwise run git blame --line-porcelain (plus
+  --ignore-revs-file when given); any failure returns {} (shallow clones, untracked files,
+  submodules simply have unknown age/author). Parse porcelain records: header
+  ^([0-9a-f]{7,40}) \d+ (\d+)(?: \d+)?$ starts a record (commit hash and final line number),
+  "author ", "author-mail " (angle brackets stripped), "author-time " (UTC date ISO string),
+  and a tab-prefixed content line commits the record at the final line number. Results are
+  cached back.
+- attach_blame: for each unique item path, apply the blame map to every item; age_days =
+  max(0, (today UTC - blame date).days). save_cache writes root/.todo-age-cache.json through
+  a sibling temp file (suffix .tmp) then replace; OSError ignored.
+- Cache files load as JSON with errors mapping to {}.
+
+CONFIGURATION (TOML, default .todo-age.toml in the repo root)
+- Missing file -> {}. Decode/OS errors -> RuntimeError "Could not read config {path}: {exc}".
+  The config table is [tool.todo-age], falling back to a top-level [todo-age] table (must be
+  a dict, else RuntimeError "Expected [tool.todo-age] to be a TOML table."); a top-level
+  [allow] table is merged in when the tool table lacks one.
+- [allow] maps "path:line" keys to tables with both "ticket" and "until" (else RuntimeError
+  "Allowance {key!r} must include both ticket and until."). Status: no entry -> not allowed,
+  not expired; invalid ISO date -> expired with "invalid expiry date {until!r}"; date before
+  today -> expired with "allowance expired {until} (ticket {ticket})"; otherwise allowed
+  with note "{ticket} until {until}".
+- [budget] maps path globs to integer limits (non-integer -> RuntimeError "Budget for
+  {pattern!r} must be an integer."). Eligible items are those without an active allowance;
+  a glob (fnmatchcase on the item path) whose eligible count exceeds its limit fails with
+  the first matching item attached.
+- "tags" may be a list of tag strings overriding the defaults.
+
+CLI (make_parser, prog "todo-age", description "Measure TODO-style debt, attribute it with
+git blame, and enforce budgets."; subparsers dest "command", required)
+- Common options on every subcommand: roots (nargs="*", metavar "ROOT", "repository root(s)
+  (default: the enclosing git repository)"); --tags ("Comma-separated tag override (for
+  example TODO,FIXME)."); --ignore-revs-file ("Pass this file to git blame's ignore-revs
+  option.").
+- scan: --pr (flag, "Report changes against a base branch."); --base (default "origin/main",
+  "PR diff base (default: origin/main)."); --config ("TOML config path (default:
+  .todo-age.toml).").
+- budget: --config. owners: --top (int, default 10, "Number of authors to show.") (note:
+  owners always reads root/.todo-age.toml, no --config). list: --older-than ("Minimum age,
+  such as 2y or 18mo."); --tag ("Show only this tag."); --format (choices text|json, default
+  text).
+- main: roots default to [git_root()]; run args.func per root, OR-ing the return codes;
+  RuntimeError/ValueError print "todo-age: error: {exc}" to stderr and return 2.
+
+COMMAND OUTPUTS
+- scan (no --pr): header "TODO DEBT  {n} items ({TAG count, ...} or 'no tagged items')";
+  when ages exist: "  median age {age} {mid} oldest {age}  {path}:{line}  (author: {author},
+  {date[:7] or 'date unknown'})" where {mid} is a middle dot character chr(0xB7); otherwise
+  "  age unknown (blame unavailable)". Then "  hotspots: " plus up to 5 directory counts
+  (sorted by count desc, path asc) as "{path} ({count} items)". Then budget failures
+  ("BUDGET FAILED  {pattern}: {count} > {limit} allowed ({path}:{line}, author: {author})"
+  and expired allowances ("ALLOWANCE FAILED  {path}:{line} ({author}): {message}"); when a
+  budget is configured and everything passed, "  budgets passed". Exit 1 on any failure or
+  expired allowance, else 0.
+- scan --pr: parse "git diff --unified=0 {base}...HEAD --" (failure -> RuntimeError);
+  header "TODO DEBT PR  base {base}"; per changed path (sorted): "  {path}: +{added}
+  -{removed} (author: {author})" with the author from "git log -1 --format=%an -- path"
+  (fallback "unknown"); only budget failures whose glob matches a path with additions block.
+  Exit 1 on blocking failures or expired allowances, else 0.
+- budget: "No budgets configured." when no budget table; otherwise failures/expired lines
+  and "Budgets passed." when clean. Exit 1 on failures or expired, else 0.
+- owners: "No TODO debt found." (exit 0) when empty; else up to --top authors as
+  f"{count:>5}  {author}" in most_common order. Exit 0.
+- list: filter by --older-than (age >= minimum; unknown ages excluded) and --tag; sort by
+  (age unknown last, age desc, path, line). JSON format prints json.dumps of dataclass dicts
+  (indent=2); text format prints "{path}:{line}  {tag}  age {age_string}  author: {author}
+  {text}". Exit 0.
+- age_string: None -> "unknown"; >= 1 year -> "{y}y {m}m"; >= 1 month -> "{m} months"; 1 ->
+  "1 day"; else "{n} days".
+
+EDGE CASES & ERROR HANDLING
+- git grep returncode 1 (no matches) is not an error; blame failures degrade to unknown
+  ages/authors, never crash.
+- Unparseable Python files lose the regex-argument exemption and tokenize fallbacks rather
+  than failing.
+- Tags inside code (non-comment) positions are filtered by the comment check per language;
+  TODO inside a regex pattern string in Python still counts.
+- Multiple repository roots run sequentially; the worst exit code wins; usage/config errors
+  exit 2.
+
+NON-FUNCTIONAL
+- Blame results cached per file content hash (git hash-object), persisted atomically in
+  .todo-age-cache.json at the repo root; cache writes never fail the run.
+- Read-only besides the cache file; deterministic ordering (items sorted by age desc then
+  path/line in list; hotspots sorted; PR paths sorted).
+- Works on Linux and Termux/Android."""
 
 from __future__ import annotations
 import argparse

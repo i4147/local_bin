@@ -1,15 +1,166 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Safely move module-level imports into the functions/classes that use
-them.
+r"""PROMPT: import_localizer.py, a conservative LibCST-based CLI that
+moves module-level imports into the functions and classes that use them, with atomic safety
+checks, parallel processing, diff/check/dry-run modes, and Termux-aware worker limits.
 
-Requires: libcst Install: python -m pip install libcst
+PURPOSE & SCOPE
+- Implement "import-localizer": for each Python file, determine which top-level import
+  bindings are used ONLY inside specific function/class scopes and are safe to localize, then
+  rewrite the file so those imports are removed from module level and inserted at the top of
+  each owning scope (after its docstring). The tool is deliberately conservative: imports used
+  by module-level code, annotations (including string annotations), __all__ exports,
+  conditional/duplicate/star imports, global-declared names, shadowed scopes, or statements
+  carrying comments are left untouched.
+- Dependencies: libcst (cst, MetadataWrapper, ScopeProvider, and the internal
+  libcst.metadata.scope_provider classes GlobalScope, FunctionScope, ClassScope,
+  AnnotationScope, BuiltinAssignment, ImportAssignment imported lazily inside the helpers
+  that need them); the sibling utility module "dh" providing MAX_WORKERS (the default --jobs
+  value string) and SKIP_DIRS (baseline directory names excluded from discovery). Stdlib:
+  argparse, ast, collections.defaultdict, dataclasses, difflib, hashlib, io, logging, os,
+  pathlib, re, stat, sys, tokenize, typing, concurrent.futures (lazy), tempfile (lazy).
+- Constants: LOG = logging.getLogger("import-localizer"); EXIT_OK = 0; EXIT_CHANGES = 1;
+  EXIT_ERROR = 2; PY_EXTENSIONS = frozenset({".py", ".pyw"}).
 
-The tool is deliberately conservative: imports used by module-level
-code, annotations, exports, conditional imports, star imports, or
-ambiguous scopes are left where they are.
+PUBLIC INTERFACE (exact signatures)
+- @dataclass(frozen=True, slots=True) Binding: name: str; statement:
+  cst.BaseSmallStatement; alias: cst.ImportAlias; is_from: bool; module:
+  cst.BaseExpression | None; relative: tuple[cst.Dot, ...]; imported_name: cst.BaseExpression;
+  asname: cst.AsName | None.
+- @dataclass(slots=True) FileResult: path: Path; changed: bool = False; diff: str = "";
+  moved: int = 0; error: str | None = None.
+- class GlobalDeclarations(cst.CSTVisitor): __init__(self, scopes: dict[Any, Any]);
+  visit_Global(self, node: cst.Global) -> None - records names declared global per scope.
+- class ImportTransformer(cst.CSTTransformer): __init__(self, removals:
+  dict[cst.BaseSmallStatement, set[str]], insertions: dict[cst.CSTNode, list[Binding]]);
+  _insert(self, suite: cst.BaseSuite, bindings: list[Binding]) -> cst.BaseSuite;
+  leave_FunctionDef / leave_ClassDef / leave_SimpleStatementLine.
+- _root_name(node: cst.CSTNode) -> str | None; _binding_name(alias: cst.ImportAlias)
+  -> str | None; _is_future(stmt: cst.BaseSmallStatement) -> bool;
+  _has_future_annotations(module: cst.Module) -> bool; _static_all(module: cst.Module)
+  -> set[str] | None; _owner_for_access(scope: Any) -> cst.FunctionDef | cst.ClassDef | None;
+  _is_shadowed(name: str, scope: Any) -> bool; _has_global(module: cst.Module, scopes:
+  dict[Any, Any], name: str) -> bool; _inside_annotation(node: cst.CSTNode, parents:
+  dict[Any, Any]) -> bool; _has_string_annotation_reference(module: cst.Module, name: str)
+  -> bool; _has_comment(node: cst.CSTNode) -> bool; _import_bindings(module: cst.Module)
+  -> list[Binding]; _analyze(module: cst.Module, wrapper: MetadataWrapper, third_party_only:
+  bool) -> tuple[dict[cst.BaseSmallStatement, set[str]], dict[cst.CSTNode, list[Binding]]];
+  _docstring_line(line: cst.BaseStatement) -> bool; _make_import_line(bindings: list[Binding])
+  -> list[cst.SimpleStatementLine]; _read_source(path: Path) -> tuple[str, str, bool,
+  os.stat_result, str]; _encode_source(source: str, encoding: str, had_bom: bool) -> bytes;
+  _atomic_write(path: Path, payload: bytes, original_stat: os.stat_result, original_hash:
+  str) -> None; _make_diff(path: Path, before: str, after: str) -> str; process_file(path:
+  Path, *, dry_run: bool, want_diff: bool, third_party_only: bool) -> FileResult;
+  discover_files(targets: list[Path], excluded: set[str]) -> tuple[list[Path], list[str]];
+  _is_termux() -> bool; _worker_count(value: str) -> int; _color_enabled(mode: str) -> bool;
+  _color_diff(diff: str, enabled: bool) -> str; build_parser() -> argparse.ArgumentParser;
+  main(argv: list[str] | None = None) -> int.
 
-"""
+ANALYSIS RULES (_analyze)
+- Only top-level SimpleStatementLine import statements are candidates; star imports and
+  __future__ imports are never bindings. A binding name is the asname if present, else the
+  imported Name, else the root Name of a dotted name.
+- Skip a binding when: its name is bound more than once at module level; __all__ is dynamic
+  (None); the name appears in the static __all__ (a literal-only list/tuple/set of strings;
+  any non-literal element or augmented assignment makes it dynamic); any global statement
+  declares the name; the name appears inside any string within an Annotation node (regex
+  \bname\b over SimpleString values); or, with --third-party-only, the import is relative or
+  its root module is in sys.stdlib_module_names (root = module of a from-import, else root of
+  the imported dotted name).
+- The name must have exactly one non-builtin assignment in the global scope, that assignment
+  must be an ImportAssignment whose node is the binding's alias or statement, and it must have
+  at least one reference.
+- Every reference must be safe: not in the global scope, not an annotation reference, not
+  inside an Annotation node when "from __future__ import annotations" is active, owned by a
+  FunctionDef or ClassDef scope (class scopes only count for direct or annotation-scope
+  access), the owner's scope must not declare the name global, and the name must not be
+  shadowed by any assignment in the reference's scope chain up to (excluding) the global
+  scope. Any unsafe reference (or none at all) leaves the import alone.
+- Statements carrying comments are never split. Safe bindings are recorded as removals
+  (statement -> set of names) and insertions (owner node -> list of bindings), one entry per
+  distinct owner.
+
+TRANSFORM (ImportTransformer + _make_import_line)
+- Removed aliases are stripped from their import statement (star imports untouched); a
+  statement left with no aliases is removed entirely; trailing commas/semicolons are fixed.
+- Inserted imports are built by grouping from-imports sharing the same (dot-count, module)
+  key into one statement with ", "-joined aliases; plain imports get one statement each;
+  original relative dots, imported names, and asnames are preserved; insertion order follows
+  first appearance.
+- Insertion point: for an IndentedBlock suite, after the docstring line when the first body
+  statement is a single string expression, else at the top; leading comments attached to the
+  original first statement move onto the first inserted import. A SimpleStatementSuite
+  (single-line body) becomes an IndentedBlock with the imports followed by the original
+  statements.
+
+FILE PROCESSING (process_file)
+- Read with stat(follow_symlinks=False) (non-regular -> error), hash the raw bytes with
+  sha256, detect the encoding via tokenize, remember a UTF-8 BOM. Files whose text is blank or
+  lacks the substring "import" short-circuit unchanged.
+- The original source must ast.parse; build cst module + MetadataWrapper; run _analyze; no
+  removals -> unchanged; apply ImportTransformer; identical output -> unchanged; the result
+  must ast.parse and compile(updated, str(path), "exec", dont_inherit=True) or the file is
+  reported as an error and left untouched.
+- With want_diff, produce a unified diff (fromfile f"a/{path}", tofile f"b/{path}"). Unless
+  dry_run, write via _atomic_write. moved = total removed names. Any exception becomes
+  FileResult(path, error=f"{type(exc).__name__}: {exc}").
+- _atomic_write: refuse when st_nlink > 1 (hard-linked file) or when dev/ino/size/mtime_ns
+  or the sha256 of the current bytes differ from the originals ("file changed while
+  processing; refusing to overwrite"); otherwise write a mkstemp temp file in the same
+  directory, flush + fsync, chmod to the original mode, os.replace over the target, best-effort
+  fsync of the parent directory, and unlink the temp in a finally. _encode_source re-adds the
+  BOM via utf-8-sig when the original had one and the encoding was utf-8/utf-8-sig.
+
+DISCOVERY AND CLI
+- discover_files(targets, excluded): only non-symlinked regular files with suffix .py/.pyw,
+  deduplicated by (st_dev, st_ino); directories are walked with os.walk(followlinks=False)
+  pruning excluded basenames, dot-directories, and symlinked directories, visiting names
+  sorted; non-dot files not in the exclusion set are added; errors are collected as
+  "{path}: {exc}" (and "{target}: not a file or directory"); returns (sorted paths, errors).
+- _is_termux: TERMUX_VERSION set, or "com.termux" in PREFIX, or /data/data/com.termux
+  exists. _worker_count: "auto" -> max(1, min(cpus, 2 on Termux else 4)) using
+  os.sched_getaffinity with cpu_count fallback; a positive integer (capped at 4 on Termux);
+  anything else raises argparse.ArgumentTypeError "--jobs must be 'auto' or a positive
+  integer".
+- build_parser (prog "import-localizer", description "Safely move module-level imports into
+  the scopes that use them."): paths (nargs="*", type=Path, default [Path()], "Python
+  files/directories (default: current directory)"); -n/--dry-run; -c/--check ("exit 1 if
+  changes would be made; never write"); -d/--diff ("print unified diff; never write");
+  -t/--third-party-only; -j/--jobs (default MAX_WORKERS, "worker processes: auto or positive
+  integer"); -e/--exclude (append, metavar "NAME", "extra directory/file basename to
+  exclude"); --color (choices auto|always|never, default "auto", "diff color mode");
+  -v/--verbose; -q/--quiet.
+- main: resolve workers (bad value -> log error, EXIT_ERROR); dry_run is any of dry-run /
+  check / diff; discovery over args.paths or [Path()] with excluded = set(SKIP_DIRS) |
+  set(args.exclude); discovery errors are logged; with no files print "No Python files
+  found." (unless errors or quiet) and return EXIT_ERROR on discovery errors else EXIT_OK.
+- Execution: sequential when workers == 1 or a single file, else
+  ProcessPoolExecutor(max_workers=min(workers, len(files))) with as_completed; worker
+  exceptions become FileResult(path, error="worker failure: {exc}"). Results sorted by path.
+- Output: per-file errors logged ("{path}: {error}"); unchanged files print
+  "unchanged: {path}" only with --verbose and not --quiet; changed files print their colored
+  diff under --diff (---/+++ bold, @@ cyan, + green, - red via \033[...m when color is
+  enabled; NO_COLOR or non-tty disables it) or "{would update|updated}: {path} ({n} import
+  binding(s))" otherwise. Summary line (unless quiet, or when errors exist):
+  "{changed} file(s) {would change|changed}, {moved} import binding(s) localized, {errors}
+  error(s)".
+- Exit codes: EXIT_ERROR (2) when any errors; EXIT_CHANGES (1) when --check and files would
+  change; EXIT_OK (0) otherwise.
+- __main__ guard: logging.basicConfig(level=DEBUG when "-v" or "--verbose" appears in
+  sys.argv else WARNING, format="%(levelname)s: %(message)s") then SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- All per-file failures are captured as FileResult errors; a run never aborts on one bad
+  file. Worker crashes are attributed to their file.
+- Encoding and BOM preserved; permissions preserved; hard links and concurrent modifications
+  detected and refused.
+- Files whose new text would not compile are never written.
+- Hidden files/directories and symlinks are skipped during discovery.
+
+NON-FUNCTIONAL
+- Deterministic output (results sorted by path; sorted directory iteration).
+- Parallelism capped for Termux/Android (2 workers auto, 4 max explicit); process pool only
+  when more than one file and workers > 1.
+- Atomic, fsync'd, permission-preserving writes with same-directory temp files."""
 
 from __future__ import annotations
 import argparse

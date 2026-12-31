@@ -1,34 +1,200 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Apply patch files to the corresponding source files and write the
-results to an output directory.
+r"""PROMPT: apply_patch.py - apply git-style .patch files, no git needed.
 
-The examples in this repository are ordinary git-style unified diffs:
-each *.patch contains many diff --git sections, and a section
-can add a new file, delete a file, or change an existing file.
-This script parses those patches itself (no git repository, git
-apply, or patch binary is needed) and applies them to the plain
-files that live next to the patches.
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI (shebang '#!/data/data/com.termux/files/usr/bin/env
+  python', 'from __future__ import annotations') that parses git-style unified-diff patch
+  files itself (no git repo, git apply, or patch binary) and applies them to plain source
+  files, writing results into an output directory.
+- Defaults: patch files and sources live in the current directory; results go to ./output
+  (mirroring the paths used inside the patches); sections whose source file does not exist
+  are skipped, not created.
+- Third-party imports: 'from loguru import logger' (at import time call logger.remove() then
+  logger.add(sys.stderr, level=os.environ.get('LOGURU_LEVEL', 'INFO'), format '<green>
+  {time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>'); all
+  run-time messages actually go through print, the logger is only configured. Also 'from dh
+  import atomic_write' where dh is a sibling helper module (not part of this file) exposing
+  atomic_write(path: Path, data: bytes) -> None that writes bytes durably via a temp file and
+  os.replace.
+- Stdlib: argparse, dataclasses (dataclass, field), fnmatch.translate, os, pathlib (Path,
+  PurePosixPath), re, shutil, stat, sys; collections.abc Iterable/Iterator/Sequence only
+  under TYPE_CHECKING. Constants ENCODING = 'utf-8', ERRORS = 'surrogateescape'.
 
-Default assumptions, as described in prompt.md:
+CLI SURFACE (build_parser(); description 'Apply .patch files to the corresponding source
+files, writing the patched results into an output directory.', formatter_class
+argparse.RawDescriptionHelpFormatter, epilog 'By default: patches and sources are in the
+current directory, results go to ./output, and sections for missing files are skipped.')
+- patch_files: positional, nargs='*', metavar PATCH - optional explicit patch file(s); by
+  default all *.patch/*.diff in the patch directory are used.
+- -p/--patches: action='append', metavar GLOB - glob(s) for patch files (default: *.patch and
+  *.diff); repeatable.
+- -P/--patch-dir default '.' (metavar DIR); -s/--source-dir default '.'; -o/--output-dir
+  default 'output'.
+- -l/--layout: choices ('auto', 'flat', 'by-patch'), default 'auto' - flat: output/<path>;
+  by-patch: output/<patch>/<path>; auto: flat plus per-patch copies for paths appearing in
+  more than one patch.
+- -n/--new-files: choices ('skip', 'create'), default 'skip' - what to do with
+  '--- /dev/null' sections.
+- -m/--max-offset: type=int, default 0, metavar N - max line offset when locating a hunk
+  (0 = search whole file).
+- -i/--ignore-whitespace: store_true - match hunk context ignoring surrounding whitespace.
+- -c/--clean: store_true - empty the output directory before writing.
+- -d/--dry-run: store_true - check patches without writing anything.
+- -S/--strict: store_true - exit 1 if any section could not be applied.
+- -v/--verbose: store_true - print every file section. -q/--quiet: suppress the summary.
+- main(argv: Sequence[str] | None = None) -> int: expand directory-valued positional
+  patch_files via a recursive scan keeping files with suffix .patch/.diff (lowercase); set
+  args.explicit_patches to the positional names (including expanded ones) whose suffix is
+  .patch or .diff (others are dropped silently); default args.patches to ['*.patch',
+  '*.diff'] when unset; delegate to run(args). __main__ guard: raise SystemExit(main()).
 
-* patch files and the .py source files are in the current working
-directory; * results go to ./output (mirroring the paths used
-inside the patches); * patch sections whose source file does not exist
-are skipped, not created.
+DATA MODEL
+- @dataclass Line: text: str; eol: str = '\n' - one physical line with its own ending.
+- @dataclass HunkLine: tag: str (' ' context, '-' removal, '+' addition); text: str;
+  no_newline: bool = False.
+- @dataclass Hunk: old_start: int; old_count: int; new_start: int; new_count: int; lines:
+  list[HunkLine] = field(default_factory=list); heading: str = ''. Property anchor: 0-based
+  expected index in the old file, old_start - 1 when old_count > 0 else old_start (a pure
+  insertion goes after the named line). Property old_lines: lines with tag in ' -'.
+- @dataclass FileDiff: old_path: str | None = None; new_path: str | None = None; hunks:
+  list[Hunk] = field(default_factory=list); binary: bool = False; header: list[str] =
+  field(default_factory=list); paths_set: bool = False. Properties: is_new (old_path None and
+  new_path set), is_deleted (new_path None and old_path set), target (new_path else
+  old_path).
+- PatchError(Exception): a hunk did not match the source file (also raised for unsupported
+  hunk headers).
+- @dataclass Stats: patches, applied, missing, skipped, failed, written, per_patch_copies -
+  all int, default 0.
+- read_text(path) decodes bytes with UTF-8/surrogateescape; write_text(path, text) creates
+  parent dirs then atomic_write(path, text.encode(ENCODING, ERRORS)).
 
-Typical use::
+LINE & EOL HANDLING
+- split_lines(text): split on '\n'; the final empty part (trailing newline) is dropped;
+  every line gets eol '\n' except a last line without newline which gets ''; a part ending
+  '\r' before its '\n' is stored with text minus '\r' and eol '\r\n'. Empty text -> [].
+- render(lines): ''.join(text + eol).
+- dominant_eol(lines, fallback='\n'): the most frequent non-empty eol, else fallback.
+- split_patch_lines(text): logical lines plus the patch's own EOL; CRLF is detected when
+  more than half the lines end '\r', in which case every '\r' suffix is stripped and the
+  EOL is '\r\n', else '\n'.
 
-python apply_patches.py python apply_patches.py *.patch --verbose
-python apply_patches.py --new-files create --layout by-patch
+PATH HANDLING
+- unquote_path(value): git C-style quoted paths; without surrounding double quotes return
+  as-is; inside quotes decode backslash escapes via a table (n, t, r, b, f, v, a, backslash,
+  double quote), octal escapes of up to 3 digits masked to one byte, any other escaped char
+  emitted verbatim; bytes assembled then decoded UTF-8/surrogateescape.
+- clean_path(path): '/dev/null', 'dev/null' and '' -> None, else unchanged.
+- normalise_paths(old, new): take the tab-free, stripped, unquoted operands; strip the
+  conventional 'a/' and 'b/' prefixes when both carry them, when only old has 'a/' and new
+  is '/dev/null', or when old is '/dev/null' and new has 'b/'; otherwise return unchanged.
+- safe_relative(path): reject empty, paths starting '/' or backslash; convert backslashes to
+  '/'; reject when any PurePosixPath component is '..' or the first component looks like a
+  Windows drive letter (letter + colon); else return the normalised path.
 
-Exit status is 0 for a completed run (missing source files and hunks
-that cannot be matched are reported but are not fatal), 1 with
---strict when a section could not be applied, and 2 for usage/IO
-errors.
+PATCH PARSING (parse_patch(text) -> tuple[list[FileDiff], str])
+- Line-driven state machine over split_patch_lines output. 'diff --git ' starts a new
+  FileDiff (the line recorded in header); when the line also matches the diff --git regex
+  (literal 'diff --git', then two operands each a double-quoted string or a non-space run,
+  optional trailing whitespace) set old_path/new_path via normalise_paths + clean_path.
+- '--- ' immediately followed by '+++ ' starts (or restarts when the current section already
+  has paths or hunks) a FileDiff and sets its paths, marking paths_set. Lines starting
+  '@@ ' (or '@@@ ') parse a hunk via read_hunk. Lines starting with any HEADER_MARKERS
+  prefix ('index ', 'old mode ', 'new mode ', 'new file mode ', 'deleted file mode ',
+  'similarity index ', 'dissimilarity index ', 'rename from ', 'rename to ', 'copy from ',
+  'copy to ', 'Binary files ', 'GIT binary patch', 'literal ', 'delta ') are appended to the
+  current header; 'Binary files ' and 'GIT binary patch' also set binary=True. All other
+  lines are ignored. Sections whose target is None are dropped; return (diffs, patch EOL).
+- read_hunk(lines, index) -> (Hunk, next_index): the header must match '@@ -N[,M] +K[,L] @@'
+  plus optional heading (missing counts default to 1); consume body lines until old_seen and
+  new_seen reach the declared counts; a body line starting backslash sets no_newline on the
+  last collected HunkLine and is consumed (also trailing ones); 'diff --git ' stops the hunk;
+  an empty body line counts as context ' ' with empty text; otherwise the first char is the
+  tag when it is one of space/'+'/'-', else the whole line is context; stop early when a
+  count is exceeded. Unsupported headers raise PatchError('unsupported hunk header: {line!r}').
 
-"""
+HUNK MATCHING & APPLICATION
+- comparison_text(text, ignore_whitespace): drop a trailing '\r'; strip() when
+  ignore_whitespace, else unchanged.
+- find_match(source, hunk, hint, min_pos, ignore_whitespace, max_offset) -> int | None: with
+  no old lines return the hint clamped into [min_pos, len(source)]; candidate positions run
+  up to len(source) - len(old_lines); test the clamped hint first, then scan outward one
+  line at a time (low then high) up to max_offset lines, or the whole file when max_offset
+  is 0; a candidate matches when every old hunk line equals the corresponding source line
+  under comparison_text; None when nothing matches.
+- apply_hunks(source, hunks, *, default_eol='\n', ignore_whitespace=False, max_offset=0) ->
+  list[Line]: walk the source once, hunks in order; hint is hunk.anchor adjusted by the
+  accumulated offset; on no match raise PatchError('hunk #{n} (@@ -{old_start},{old_count}
+  +{new_start},{new_count} @@) does not match the source file'); copy untouched source up to
+  the match; context lines are copied from the source (verbatim EOLs), '-' lines skip one
+  source line, '+' lines append Line(text, eol) where eol is default_eol, '\r\n' when the
+  text ends '\r' (stripped), or '' when no_newline is set; running past the end of the
+  source raises PatchError('hunk #{n} runs past the end of the source file'); the offset
+  updates to match - anchor each hunk; the tail of the source is appended at the end.
+
+DISCOVERY & OUTPUT LAYOUT
+- _scandir_glob(root, pattern, *, recursive=False): drop-in for Path.glob/rglob backed by
+  os.scandir: fnmatch.translate per '/'-separated component (dotfiles matched), '**' only as
+  a whole component, symlinked directories never descended, absolute patterns raise
+  NotImplementedError, empty non-recursive patterns raise ValueError.
+- discover_patches(patch_dir, patterns): bare patterns (no '/' or backslash) are matched
+  recursively, path-like patterns non-recursively; only files kept; result sorted by name.
+- output_paths(output_dir, patch, target, layout, collision) -> list[Path]: 'flat'/'auto'
+  add output_dir/target; 'by-patch' or ('auto' and collision) add
+  output_dir/patch.stem/target; deduplicated in order.
+- Collision detection: a target touched (non-deleted sections) by more than one patch.
+
+RUN PIPELINE (run(args) -> int)
+- Resolve patch/source dirs; a missing dir prints 'error: patch directory does not exist:
+  {dir}' or 'error: source directory does not exist: {dir}' to stderr and returns 2.
+- Explicit patches (positional args, saved by main as args.explicit_patches): absolute paths
+  pass through, relative existing files stay relative to the CWD, anything else resolves
+  under patch_dir; only existing files survive, sorted by name; otherwise discover via the
+  -p globs. No patches: 'error: patch file(s) not found: {names}' (explicit case) or 'error:
+  no patch files matching {globs} in {dir}' to stderr, return 2.
+- Parse each patch (read errors or PatchError -> 'error: cannot parse {name}: {exc}',
+  return 2). --clean with an existing output dir (and not --dry-run) removes it (rmtree or
+  unlink); the output dir is created unless --dry-run.
+- Per patch (verbose header '[{patch.name}] {n} file section(s)') and per section:
+  - unsafe/None target: skipped++, verbose '  skip  {target!r}: unsafe or missing path'.
+  - deleted section: skipped++; unless dry-run unlink every output path (missing_ok);
+    verbose '  drop  {target}: deleted by patch'.
+  - binary section: skipped++; verbose '  skip  {target}: binary patches are not supported'.
+  - new-file section with --new-files skip: missing++; verbose '  skip  {target}: source
+    file does not exist (new file)'; with create: start from empty source, mode 0o644.
+  - modified file: source is source_dir/(old_path or target); missing -> missing++ with
+    verbose '  skip  {target}: source file does not exist'; read failure -> failed++ and
+    '  FAIL  {target}: cannot read source ({exc})' on stderr; mode is the source's
+    stat.S_IMODE.
+  - zero hunks: result is a copy of the source lines; otherwise apply_hunks with
+    default_eol = dominant_eol(source_lines, patch_eol), ignore_whitespace and max_offset
+    from the args; PatchError -> failed++ and '  FAIL  [{patch.name}] {target}: {exc}' on
+    stderr, continue.
+  - applied++ (verbose '  ok    {target} ({n} hunk(s))'); dry-run stops here. Write every
+    output path with write_text + os.chmod(mode), counting written; write failures -> failed++
+    and '  FAIL  {out}: cannot write ({exc})' on stderr. When a per-patch copy was written,
+    per_patch_copies++.
+- Summary (unless --quiet): 'Patches: {p} | applied: {a} file(s) ({w} written to {outdir}) |
+  skipped missing: {m} | skipped other: {s} | failed: {f}'; when per-patch copies exist also
+  'Note: {n} result(s) also saved per patch under {outdir}/<patch-name>/ (several patches
+  touch the same path); the flat copy holds the last successfully applied patch.'
+- Exit: 1 when stats.failed and --strict, else 0. (Exit 2 is reserved for the usage/IO
+  errors above.)
+
+EDGE CASES & ERROR HANDLING
+- Unreadable/malformed patches abort the whole run (exit 2); a hunk that fails to match
+  fails only its section (exit 1 only with --strict).
+- Text is decoded UTF-8 with surrogateescape throughout; per-line EOLs (\n, \r\n, missing
+  final newline) are preserved; patch files themselves may be CRLF.
+- Quoted paths with spaces/escapes, '/dev/null' new/deleted sections, mode-only and binary
+  headers, mail-style junk lines and multi-file plain unified diffs are all handled.
+- Output never overwrites the source tree; the output dir can be wiped with --clean.
+
+NON-FUNCTIONAL
+- Atomic result writes via dh.atomic_write; source permissions are replicated with chmod.
+- Matching cost is O(lines) per candidate position with an outward-from-hint search so
+  well-formed patches apply in near-linear time; --max-offset bounds the fuzz window.
+- Whole files are held in memory (fine for source-sized files); no concurrency."""
 
 from __future__ import annotations
 import argparse

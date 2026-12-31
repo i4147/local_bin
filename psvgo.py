@@ -1,4 +1,386 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: psvgo.py: a stdlib-only Python port of SVGO v4 (SVG optimizer).
+
+PURPOSE & SCOPE
+
+- One self-contained Python 3.11+ file, psvgo.py: a faithful port of SVGO 4.1.0, the Node.js
+  SVG optimizer. It parses SVG text into a custom DOM, runs an ordered plugin pipeline over
+  the tree, re-serializes it, and exposes a library API plus an svgo-compatible CLI.
+- No third-party dependencies (never argparse/lxml). Stdlib only: base64,
+  concurrent.futures.ProcessPoolExecutor, dataclasses, decimal (Decimal, ROUND_HALF_UP), errno,
+  functools, html.entities.html5 (as _HTML5_ENTITIES), json, math, os, pathlib.Path, re (also
+  as _re), sys, time, typing, xml.parsers.expat; urllib.parse imported lazily where used.
+- First line: Termux shebang #!/data/data/com.termux/files/usr/bin/env python. Constants:
+  __version__: str = "4.1.0"; VERSION = __version__; EXIT_SUCCESS = 0; EXIT_FAILURE = 1;
+  VERSION_TEXT = "4.1.0\n".
+
+FUNCTIONAL REQUIREMENTS - LIBRARY API
+
+- optimize(input_svg: str, config: Mapping[str, Any] | None = None) -> dict[str, Any] returns
+  {"data": output}; non-Mapping config raises SvgoError("Config should be an object"). Config
+  keys: plugins (names or {name, params, fn} mappings; default ["preset-default"]; non-list ->
+  SvgoConfigError "malformed config, `plugins` property must be an array." + svgo config URL);
+  js2svg (eol defaults "lf"); multipass (<= 10 passes while output strictly shrinks, re-parsing
+  each pass); path (plugins see info["path"]); floatPrecision (merged into every plugin's
+  params); datauri (wraps the result).
+- Plugin resolution: str -> builtin; Mapping needs "name", optional "fn" (custom callable) and
+  "params" (non-Mapping -> {}); unknown -> SvgoConfigError('Unknown builtin plugin "<name>"
+  specified.'); no name -> SvgoConfigError("Plugin name must be specified"); None-resolving
+  entries dropped with stderr warning "Warning: plugins list includes null or undefined
+  elements, these will be ignored.".
+- parse_svg(data: str, from_file: str | None = None) -> Document; stringify_svg(root:
+  Document, user_options: Mapping[str, Any] | None = None) -> str (keys finalNewline/
+  useShortTags map to final_newline/use_short_tags).
+- load_config(config_file: str | None = None, cwd: str | None = None) -> dict | None:
+  explicit file resolved against cwd (missing -> SvgoConfigError("Cannot find module
+  '<resolved>'"); bad JSON or non-dict -> SvgoConfigError('Invalid config file "<path>"'));
+  else walk cwd upward for svgo.config.json, warning on stderr per legacy
+  svgo.config.js/.mjs/.cjs found; None at the filesystem root.
+
+FUNCTIONAL REQUIREMENTS - CLI
+
+- No argparse. parse_cli_args(argv: Sequence[str]) -> _CliOptions (dataclass: inputs, string,
+  folder, outputs, precision, config, datauri, multipass, pretty, indent, eol, final_newline,
+  recursive, exclude, quiet, show_plugins, color=True, positionals, plus a finalnewline
+  property); main(argv: Sequence[str] | None = None) -> int; guard: if __name__ == "__main__":
+  raise SystemExit(main()).
+- Exact options: -v/--version; -h/--help; -i/--input <INPUT...>; -s/--string <STRING>;
+  -f/--folder <FOLDER>; -o/--output <OUTPUT...>; -p/--precision <INTEGER>; -r/--recursive;
+  -q/--quiet; --config <CONFIG>; --datauri <FORMAT>; --multipass; --pretty; --indent
+  <INTEGER>; --eol <EOL>; --final-newline; --exclude <PATTERN...>; --show-plugins;
+  --no-color. HELP_TEXT reproduces the svgo v4 usage screen ("Usage: svgo [options]
+  [INPUT...]") verbatim, including its ".js, .mjs, and .cjs" config wording.
+- Parsing: positionals act as inputs when --input is absent; "--" makes the rest positional;
+  "--name=value" accepted; bundling works while only boolean shorts (-r, -q) repeat; a value
+  short takes its token remainder (leading "=" stripped) or the next argv; -h/-v fire even
+  mid-bundle; boolean longs and --no-color reject "=value" as unknown. Variadic options
+  (input, output, exclude) consume argv until a token starting with "-" that is not exactly
+  "-" ("-" is a value: stdin/stdout).
+- Errors (stderr, exit 1): unknown option -> "error: unknown option '<token>'" plus "\n(Did
+  you mean --x?)" or "\n(Did you mean one of --a, --b?)" via edit distance < 3 and similarity
+  > 0.4 over long flags; missing value -> "error: option '<display>' argument missing" (like
+  "-s, --string <STRING>", no short prefix when none); --datauri outside base64/enc/unenc;
+  --eol outside lf/crlf; non-integer --indent/--precision ("error: option '--indent' argument
+  must be an integer number"; the precision variant names '-p, --precision'); --precision
+  clamps to [0, 20] as config floatPrecision.
+- --show-plugins prints "Currently available plugins:" then " [ name ] description" per
+  builtin (green names when color; " (preset-default)" appended for preset members), exit 0
+  before config loading. Config: --config or the upward svgo.config.json search from process
+  cwd; flags set config quiet, recursive, exclude (compiled regexes matched on base names),
+  floatPrecision, multipass, datauri, js2svg {pretty, indent, eol, finalNewline}.
+- Inputs: directory arguments expand to their *.svg files (recursive, excludes applied); "-"
+  reads sys.stdin to EOF; --string passes through decode_svg_datauri first (data: URIs
+  accepted); nothing specified at all -> optimize the current directory recursively in place.
+  Outputs: default = input path; "-" = stdout; a single output that is an existing directory
+  maps each input to join(dir, basename(input)) (directory inputs unchanged); fewer outputs
+  than inputs pads with the remaining inputs; folder output defaults to outputs[0] or the
+  input folder.
+- Folder mode: unless quiet print "Processing directory '<folder>':" + blank line; collect via
+  os.scandir where name[-4:].lower() == ".svg", honoring excludes and recursive descent (no
+  symlink follow); none -> stderr "Error: No SVG files have been found in '<folder>'
+  directory." exit 1.
+- Concurrency: batches of up to 32; a one-file batch runs inline in-process; larger batches go
+  to a lazily created ProcessPoolExecutor(max_workers=4); workers get (input, output,
+  config_json) with quiet/recursive/exclude stripped; the pool shuts down (wait=True) when
+  main returns. Worker tuple (input, output, in_size, out_size, error, elapsed_ms,
+  stdout_data): "EISDIR" re-dispatches as folder optimization; "PARSE:"-prefixed parse errors
+  print the rendered SvgoParserError then exit 1; other errors print then exit 1;
+  stdout_data (the "-" case) is written to stdout.
+- Reporting (unless quiet, output != "-"): blank line, "<basename>:", "Done in <ms> ms!",
+  profit "<inKiB> KiB <sign> <pct>% = <outKiB> KiB"; sign "-" with green pct when smaller, "+"
+  with red pct when larger; pct one decimal, KiB three (JS helpers); zero-byte input prints no
+  profit line. Writes: mkdir parents; IsADirectoryError retries as dir/basename(input);
+  NotADirectoryError -> "Error: output '<path>' is not a directory."; other OSError ->
+  "Error: <ERRNAME>: <strerror>, open '<path>'" (ENOENT: "Error: Error: no such file or
+  directory '<path>'."); UnicodeDecodeError -> "Error: <exc>"; all exit 1.
+- Color: on unless --no-color, NO_COLOR in environ, or stdout not a tty; red/green via
+  \033[31m / \033[32m ... \033[0m; errors to stderr as utf-8/surrogateescape bytes. main():
+  _HelpRequested -> HELP_TEXT stdout exit 0; _VersionRequested -> VERSION_TEXT exit 0;
+  _CliUsageError -> stderr exit 1; BrokenPipeError -> point the stdout fd at os.devnull and
+  return EXIT_FAILURE; finally shut down the pool; flush stdout swallowing all but
+  BrokenPipeError.
+
+PUBLIC INTERFACE
+
+- Exceptions: SvgoError(Exception); SvgoConfigError(SvgoError); SvgoParserError(SvgoError),
+  __init__(self, message: str, line: int, column: int, source: str, from_file: str | None =
+  None) -> None (stores reason/line/column/source; message "<from_file or '<input>'>:<line>:
+  <column>: <msg>"); __str__ renders a source excerpt with a caret under the error position,
+  header "SvgoParserError: <message>".
+- Nodes: Node ("node"); Document ("root", children); Element(name: str, attributes:
+  dict[str, str] | None = None) ("element"; .name/.attributes/.children); TextNode(value)
+  "text"; CdataNode(value) "cdata"; CommentNode(value) "comment"; DoctypeNode(data: str)
+  "doctype" (stores {"doctype": data}); InstructionNode(name, value) "instruction";
+  Document/Element define __repr__; path code caches on node._path_js.
+- Dataclasses (exact fields/defaults): PathDataItem(command: str, args: list[float] = [],
+  base=[0.0, 0.0], coords=[0.0, 0.0]); TransformItem(name: str, data: list[float]);
+  StringifyOptions(pretty=False, indent: int | str = 4, eol="lf", final_newline=False,
+  use_short_tags=True); CssDeclaration(name, value, important=False); CssRule(selector,
+  specificity: tuple[int, int, int, int], dynamic, declarations, media=""); SelectorPart(kind,
+  value, operator="", attr_value=""); CompoundSelector(combinator, parts) with property
+  unmatchable (any pseudo part); Stylesheet(rules, parents); PluginConfig(name, params, fn);
+  BuiltinPlugin(name, description, fn, is_preset=False, plugins=()).
+- Tree walking: VISIT_SKIP = object(); EnterCallback/ExitCallback = Callable[[Node, Node],
+  Any]; Visitor = Mapping[str, Any]; visit(node: Node, visitor: Visitor, parent_node: Node |
+  None = None) -> None dispatches visitor[node.type]["enter"/"exit"] (enter returning
+  VISIT_SKIP skips the subtree, exit still runs; children iterated over a copy);
+  detach_node_from_parent(node, parent) removes by identity; map_nodes_to_parents(root) ->
+  dict[Node, Document | Element].
+- JS numerics (exact semantics): _js_round(value: float) -> float = floor(v + 0.5);
+  js_to_fixed_str(value: float, precision: int) -> str (Decimal quantize ROUND_HALF_UP, -0
+  normalized); js_to_fixed/tools_to_fixed(value, precision) -> float (Decimal / 10**p with
+  _js_round); js_number_string(value: float) -> str (JS Number-to-string: integrals without
+  ".0" inside (-1e21, 1e21), exponent expansion when -7 < e < 21, else mantissa e+/-N with
+  zeros stripped; NaN/Infinity/-Infinity/-0); remove_leading_zero(value) -> str ("0.5" ->
+  ".5", "-0.5" -> "-.5"); js_parse_float(text) -> float | None; js_parse_int(text) -> float
+  (NaN on no match; JS leading-prefix semantics).
+- Path API: parse_path_data(string: str) -> list[PathDataItem]; stringify_path_data(
+  path_data, precision: int | None = None, disable_space_after_flags: bool = False) -> str
+  (merges same-command repeats and M->L / m->l pairs); cleanup_out_data(data,
+  no_space_after_flags=False, leading_zero=True, negative_extra_space=True, command=None) ->
+  str (space-joined numbers; no space before negatives or ".x" continuations; arc flags 4/5
+  mod 7 unspaced when requested); path2js(node) (cached; leading m -> M); js2path(node, data,
+  float_precision: int | None = 3, no_space_after_flags=False) (drops a preceding M/m before
+  another M/m; writes attributes["d"]); a2c(x1, y1, rx, ry, angle, large_arc_flag, sweep_flag,
+  x2, y2, recursive=None) -> list[float]; paths_intersect(path1, path2) -> bool (bbox
+  separation, convex hulls, GJK capped at 10000 iterations, cap = intersection).
+- Transforms: transform2js(transform_string: str) -> list[TransformItem]; transform_to_matrix(
+  transform) (unknown name -> SvgoError("Unknown transform <name>")); transforms_multiply(
+  transforms) -> TransformItem "matrix"; transform_arc(cursor, arc, transform_matrix) (scales
+  radii to the endpoint, recomputes rotation, flips sweep on orientation flip);
+  round_transform(transform, params); matrix_to_transform(orig_matrix, params) (QRab/QRcd
+  decompositions, shortest output wins, else original); js2transform(transform_js, params) ->
+  str ("name(args)" concatenated); apply_matrix_to_path_data(path_data, matrix) -> None (in
+  place; H/V -> L/l; arcs via transform_arc; |rotation| > 80 swaps rx/ry, angle -90/+90).
+- CSS: parse_declarations(css); parse_selector(selector) -> list[CompoundSelector] | None;
+  compare_specificity(a, b); matches(node, selector, parents); query_selector_all(node,
+  selector) (comma lists; " ", >, +, ~ combinators); query_selector(node, selector);
+  includes_attr_selector(selector, name, value=None, traversed=False); parse_stylesheet(css,
+  dynamic=False); collect_stylesheet(root) (rules sorted by specificity ascending);
+  compute_own_style(stylesheet, node, parents) / compute_style(stylesheet, node) -> dict
+  (entries {"type": "static"|"dynamic", "inherited": bool, "value": str}); minify_css(css,
+  usage=None); minify_css_block(css).
+- URIs/references: encode_svg_datauri(data, kind) ("data:image/svg+xml" + ";base64," b64 when
+  kind None/"base64", "," + percent-encoding safe "~()*!.'" when "enc", else "," raw);
+  decode_svg_datauri(data) (regex data:image/svg+xml(;charset=...)?(;base64)?,(.*) DOTALL;
+  b64-decode; percent-decode when payload starts "%"; pass through when "<"; else unchanged);
+  find_references(attribute, value) (url(#x) on REFERENCES_PROPS; "#x" on href/*:href; "id."
+  on begin; percent-decoded); includes_url_reference(body); includes_css_var_reference(body)
+  (var(--...)); is_executable_url(value) (javascript:/vbscript: or data: with media type
+  application/xhtml+xml, image/svg+xml, text/html); has_scripts(node) (script with children,
+  executable <a> href, or any event attribute).
+- Engine: PluginFn = Callable[[Document, dict[str, Any], dict[str, Any]], Any];
+  _invoke_plugins(ast, info, plugins, overrides, global_overrides) applies each PluginConfig
+  (overrides[name] False disables; Mapping overrides/global_overrides merge into params) via
+  fn(ast, params, info), visiting with the returned visitor unless None; BUILTIN_PLUGINS:
+  tuple[BuiltinPlugin, ...] (preset-default first, then standalone plugins case-insensitively
+  alphabetical) plus a name map; "removeScriptElement" aliases removeScripts with a stderr
+  rename warning.
+
+SVG DATA TABLES
+
+- Port SVGO v4's collections verbatim, same names and types: ELEMS_GROUPS (keys animation,
+  descriptive, shape, structural, paintServer, nonRendering, container, textContent,
+  textContentChild, lightSource, filterPrimitive; e.g. shape = circle, ellipse, line, path,
+  polygon, polyline, rect); TEXT_ELEMS = textContent | {"pre", "title"}; PATH_ELEMS =
+  {"glyph", "missing-glyph", "path"}.
+- ATTRS_GROUPS (keys animationAddition, animationAttributeTarget, animationEvent,
+  animationTiming, animationValue, conditionalProcessing, core, graphicalEvent, presentation,
+  xlink, documentEvent, documentElementEvent, globalEvent, filterPrimitive, transferFunction);
+  ATTRS_GROUPS_DEFAULTS (per-group defaults; presentation holds the full SVG
+  presentation-attribute default table, e.g. fill "#000", stroke "none", stroke-width "1");
+  ATTRS_GROUPS_DEPRECATED (per-group safe/unsafe sets).
+- ELEMS: dict[str, dict[str, Any]] covering every SVG 1.1 element (a..vkern, all fe* filter
+  primitives, font-face*, hatch*, mesh*, etc.), each entry with attrsGroups, attrs, defaults,
+  contentGroups, content, deprecated as in SVGO.
+- EDITOR_NAMESPACES (frozenset of SVGO's editor namespace URIs: inkscape, sodipodi, Adobe,
+  figma, sketch, krita, creativecommons, rdf, visio, ...); REFERENCES_PROPS = {clip-path,
+  color-profile, fill, filter, marker-end, marker-mid, marker-start, mask, stroke, style};
+  INHERITABLE_ATTRS; PRESENTATION_NON_INHERITABLE_GROUP_ATTRS.
+- COLORS_NAMES (full CSS extended keyword table, aliceblue..yellowgreen, -> shortest hex,
+  #0ff style); COLORS_SHORT_NAMES (reverse map kept only where the keyword is shorter, e.g.
+  "#f00" -> "red"); COLORS_PROPS = {color, fill, flood-color, lighting-color, stop-color,
+  stroke}; PSEUDO_CLASSES grouped by displayState, input, linguistic, location,
+  resourceState, timeDimensional, treeStructural, userAction, functional.
+- ARGS_COUNT_PER_COMMAND: M/m 2, Z/z 0, L/l 2, H/h 1, V/v 1, C/c 6, S/s 4, Q/q 4, T/t 2, A/a
+  7. At import time _build_element_tables() derives _ALLOWED_CHILDREN_PER_ELEMENT,
+  _ALLOWED_ATTRIBUTES_PER_ELEMENT and _ATTRIBUTES_DEFAULTS_PER_ELEMENT from ELEMS
+  (content/contentGroups and attrs/attrsGroups expanded, group defaults merged).
+
+ARCHITECTURE & ALGORITHMS
+
+- Parser (parse_svg): expat-driven (buffer_text on, param-entity parsing off, external entity
+  refs satisfied with 1) with start/end/text/comment/PI/CDATA/doctype handlers; the XML
+  declaration and DOCTYPE are pre-extracted by regex (doctype search limited to the first
+  65536 chars after the xml declaration) into InstructionNode("xml", ...) / DoctypeNode,
+  since expat would otherwise consume them. Undefined entities resolve via html5 entities
+  (name with and without trailing ";") else raise SvgoParserError("Invalid character
+  entity"); an xmlns: prefix stack flags unbound element/attribute prefixes ("xml" exempt)
+  as 'Unbound namespace prefix: "<prefix>"'. Expat errors map to: mismatched tag ->
+  "Unexpected close tag"; duplicate attribute; junk before the first tag -> "Non-whitespace
+  before first tag."; exhausted input with an open element stack -> "Unclosed root tag"
+  (position at EOF); an element-less document returns the bare Document. Text inside
+  TEXT_ELEMS is kept verbatim; other text is stripped and dropped when empty; comments are
+  edge-stripped; PI targets lowercased.
+- Stringifier: indent from options (non-negative int -> that many spaces; negative int -> tab;
+  str -> verbatim; else 4 spaces); eol "\n" or "\r\n"; pretty adds a newline plus indent *
+  (level - 1) at node boundaries, suppressed inside text elements; childless elements
+  serialize as "<name/>" when use_short_tags else "<name></name>"; attribute values escape
+  & " > <; text also escapes '; final_newline appends eol when missing.
+- convertPathData: a character-level path tokenizer (implicit command repeats; M -> L and m ->
+  l promotion after the first pair; arc flags read as single 0/1 chars; arc radii forced
+  absolute; malformed input yields the commands parsed so far). Per path element: optional
+  applyTransforms (the transform attribute's matrix applied to the data; stroke-width/
+  dashoffset/dasharray scaled when a stroke exists and the matrix is a similarity; skipped
+  for elements with an id, a style attribute, url references or a differing computed
+  transform style); conversion to relative with base/coords tracking; then _filters: arc
+  reconstruction from convex c/s segments fitting a circle within min(threshold * error,
+  tolerance * radius / 100), merging consecutive arcs, large-arc flag past pi, splitting
+  full circles; strong rounding (relaxes one digit when within the error, tracked against a
+  running relative subpoint); smartArcRounding (radii precision shrunk while the sagitta
+  stays within error); straightCurves (straight c/s/q segments and t-after-non-q/t -> l;
+  zero-radius or too-flat arcs -> l); convertToQ (c -> q when the control polygon is flat
+  and the output is shorter); lineShorthands (l -> h/v); collapseRepeated (merge consecutive
+  m/h/v, same-sign h/v, unless marker-mid); curveSmoothShorthands (c -> s, q -> t on
+  reflected-control match); removeUseless (drop zero-length draws, stroke-aware); convertToZ
+  (close l/h/v returning to the subpath base, stroke-aware); then _convert_to_mixed picks
+  absolute vs relative per command by serialized length (a continuity exception under
+  negativeExtraSpace; forceAbsolutePath forces absolute); js2path finishes.
+- convertTransform: for each of transform/gradientTransform/patternTransform: parse, optionally
+  collapse to one matrix, decompose matrices into the shortest primitive chains, round per type
+  (deg precision for rotate/skew angles, float precision for translate, transform precision
+  for scale/matrix), shorten (translate with ty 0 -> one arg; uniform scale -> one arg; a
+  translate/rotate/translate triple with negated offsets -> one centered rotate; rotate(180)
+  with a following scale folds into a negated scale), drop useless/identity transforms (an
+  empty result removes the attribute), re-serialize; deg precision defaults to max(0,
+  min(float_precision, matrix_digit_count - 2)); transform precision is capped by the
+  matrices' fractional digit counts.
+- CSS engine: quote-aware comment stripping; top-level splitting on , or ; (paren and quote
+  aware); compound selectors with parts type, #id, .class, [attr op value] (ops = ~= ^= $= *=
+  |= and bare =), universal, :pseudo / ::pseudo, and combinators " ", >, +, ~; specificity
+  (0, ids, classes+attrs+pseudos, types); matching walks the parent map (ancestors for " ",
+  parent for >, preceding siblings for +/~); pseudo parts make a compound unmatchable; @media
+  recursion records the query and marks rules dynamic; keyframes skipped; other at-rules
+  recursed; style computation layers presentation attributes -> matched rules -> inline style
+  (!important-aware) -> ancestor inheritance.
+- minify_css: drop rules that cannot match the usage sets (tags/ids/classes); minify values
+  (rgb() with percentages scaled by 2.55 -> hex; 6-digit hex -> 3-digit; keyword substitution
+  both ways when shorter; bare numbers shortened; whitespace collapsed); render
+  "selector{a:b;c:d}" with unspaced "!important".
+- Geometry: a2c implements the SVG endpoint-to-center arc conversion; monotone-chain convex
+  hulls; GJK with 2/3-point simplex processing and hull-extreme support points; circle fitting
+  from bezier midpoints and bisectors; sagitta straightness checks.
+- preset-default (is_preset=True) bundles, in order: removeDoctype, removeXMLProcInst,
+  removeComments, removeDeprecatedAttrs, removeMetadata, removeEditorsNSData, cleanupAttrs,
+  mergeStyles, inlineStyles, minifyStyles, cleanupIds, removeUselessDefs,
+  cleanupNumericValues, convertColors, removeUnknownsAndDefaults,
+  removeNonInheritableGroupAttrs, removeUselessStrokeAndFill, cleanupEnableBackground,
+  removeHiddenElems, removeEmptyText, convertShapeToPath, convertEllipseToCircle,
+  moveElemsAttrsToGroup, moveGroupAttrsToElems, collapseGroups, convertPathData,
+  convertTransform, removeEmptyAttrs, removeEmptyContainers, mergePaths, removeUnusedNS,
+  sortAttrs, sortDefsChildren, removeDesc. Preset params: floatPrecision (applied to all
+  members) and overrides (per-plugin; unknown names warn on stderr "You are trying to
+  configure <plugin> which is not part of preset-default.").
+- Remover plugins: removeDoctype, removeMetadata, removeTitle, removeStyleElement and
+  removeUnusedNS are unconditional drops; removeXMLProcInst drops xml instructions;
+  removeComments keeps comments matching preservePatterns (default [re.compile("^!")]; a
+  non-list raises SvgoError); removeDesc drops empty and "Created with/using" descriptions
+  (removeAny removes all); removeXMLNS drops xmlns on svg; removeDimensions converts
+  width/height to a viewBox; removeViewBox drops viewBox equal to "0 0 w h" == width/height
+  (px tolerated, svg at document root only); removeEditorsNSData strips EDITOR_NAMESPACES
+  declarations plus additionalNamespaces and their prefixed attrs/elements; removeRasterImages
+  drops images whose xlink:href matches (\.|image/)(jpe?g|png|gif); removeElementsByAttr drops
+  by params id/class; removeScripts drops script elements (namespace-aware), event
+  attributes, on*/srcdoc/executable URLs inside foreignObject, and unwraps <a> with an
+  executable href; removeHiddenElems removes zero-sized/hidden elements (params displayNone,
+  opacity0, circleR0, ellipseRX0, ellipseRY0, rectWidth0, rectHeight0, patternWidth0,
+  patternHeight0, imageWidth0, imageHeight0, pathEmptyD, polylineEmptyPoints,
+  polygonEmptyPoints, isHidden - all default True) plus unreferenced nonRendering elements
+  and empty defs; removeEmptyText drops empty text/tspan and tref without xlink:href;
+  removeEmptyAttrs drops empty attributes except conditionalProcessing; removeEmptyContainers
+  drops empty containers (keeps svg, pattern with attributes, mask with id, switch children,
+  g with filter; removes use elements referencing dropped ids); removeUselessDefs drops defs
+  content without ids or style; removeOffCanvasPaths drops paths with no moveto inside the
+  viewBox that do not intersect the viewBox rect (skips transformed subtrees);
+  removeDeprecatedAttrs removes safe deprecations always and unsafe with removeUnsafe,
+  skipping attributes named in stylesheet selectors and xml:lang when lang is present;
+  removeXlink rewrites prefixed show/title/href to target/<title>/href (show maps new ->
+  _blank, replace -> _self unless the element default), skipping the legacy elements cursor/
+  filter/font-face-uri/glyphRef/tref unless includeLegacy.
+- Mutator plugins: cleanupAttrs normalizes newlines/trim/spaces (all default True);
+  cleanupIds (remove/minify True, preserve/preservePrefixes [], force False; skips
+  script/style documents and all-defs svg elements unless force) minifies referenced ids to
+  sequential a-zA-Z ids, rewriting url(#..), "#.." hrefs and begin "id." references;
+  cleanupEnableBackground drops the attribute unless a filter exists ("new 0 0 w h" ->
+  "new"); cleanupListOfValues rounds points, enable-background, viewBox, stroke-dasharray,
+  dx, dy, x, y; cleanupNumericValues rounds numeric attributes (floatPrecision 3,
+  leadingZero/defaultPx/convertToPx True); convertColors (currentColor False, names2hex/
+  rgb2hex/shorthex/shortname True, convertCase "lower") converts COLORS_PROPS values,
+  skipping currentColor inside masks; convertOneStopGradients replaces single-stop gradients
+  with their stop-color on referencing attributes and styles (removing the gradient,
+  emptied defs and unused xmlns:xlink); convertShapeToPath (convertArcs False,
+  floatPrecision) converts rect (no rx/ry), line, polyline, polygon, and circles/ellipses
+  only with convertArcs; convertEllipseToCircle rewrites rx == ry (or auto) to r;
+  convertStyleToAttrs hoists presentation properties out of style (keepImportant False);
+  inlineStyles inlines matched rules into style attributes (onlyMatchedOnce True,
+  removeMatchedSelectors True, useMqs ["", "screen"], usePseudos [""]); mergeStyles folds
+  css style elements into the first (media -> @media); minifyStyles (usage bool or {tags,
+  ids, classes, force}; usage filtering off when scripts are present unless force; CDATA
+  when output contains < or >); moveElemsAttrsToGroup lifts common inheritable attributes
+  of >1 children to the g (transform only without filter/clip-path/mask and not when all
+  children are paths; disabled when a style element exists); moveGroupAttrsToElems moves
+  transform to id-less path/g/text children when free of url references; prefixIds (delim
+  "__", prefix default True = escaped basename of info["path"], prefixIds/prefixClassNames
+  True) rewrites ids, classes, url() refs, hrefs, begin/end "id." tokens and style text;
+  mergePaths (force False, floatPrecision 3, noSpaceAfterFlags False) merges sibling paths
+  with equal non-d attributes and no marker/clip/mask/url styles, only when the paths do
+  not intersect unless force; reusePaths deduplicates paths by key d;stroke;fill into a
+  defs entry (id reuse-<n>, or the freed original id) and rewrites duplicates to <use
+  xlink:href>, ensuring xmlns:xlink; sortAttrs orders attributes (order default [id, width,
+  height, x, x1, x2, y, y1, y2, cx, cy, r, fill, stroke, marker, d, points]; xmlnsOrder
+  "front"); sortDefsChildren sorts defs children by frequency descending, then name length,
+  then reverse-lexicographic; addAttributesToSVGElement and addClassesToSVGElement
+  (attributes/attribute, classNames/className; missing parameters print a config-example
+  usage block to stderr and no-op); removeAttributesBySelector removes attributes from
+  elements matching selectors (list) or selector + attributes; removeAttrs removes
+  attributes matching "elem:attr:value" patterns (elemSeparator ":", case-insensitive
+  regexes, preserveCurrentColor False).
+
+EDGE CASES & ERROR HANDLING
+
+- Empty or whitespace-only SVG parses to a Document with no element children; the pipeline
+  and serializer still run (the result may be an empty string). Malformed path data never
+  raises: the prefix parsed so far is returned.
+- NaN guards: shape conversion bails on unparseable coordinates; circle fitting and line
+  intersection return None on degenerate geometry; no profit line for zero-byte input.
+- Safety deoptimization: cleanupIds, minifyStyles usage filtering, removeUselessStrokeAndFill
+  and moveElemsAttrsToGroup skip documents containing scripts or styles unless forced;
+  foreignObject subtrees are skipped by removeUnknownsAndDefaults, mergeStyles and
+  inlineStyles so embedded HTML survives.
+- Id minification skips preserved candidates and names that are referenced but undefined.
+  Loop caps: GJK at 10000 iterations (treated as intersection), multipass at 10, arc merging
+  at 2*pi with 1e-3 slack.
+- File I/O is UTF-8; stdout writes go through sys.stdout.buffer with explicit flushes; stderr
+  output is encoded with surrogateescape. No signal handlers; BrokenPipeError is handled only
+  in main via the devnull swap.
+- Portability: only os/pathlib/re primitives; _check_is_dir uses lstat (no symlink follow)
+  with a trailing-separator fallback when lstat fails; runs on Linux, Termux and any Python
+  3.11+ without compiled extensions.
+
+NON-FUNCTIONAL
+
+- Determinism: no randomness; sequential ids; fixed plugin order; identical inputs and
+  configs must produce byte-identical outputs.
+- All rounding must go through the JS-compatible helpers (never round()) so numeric output
+  matches SVGO byte for byte.
+- Performance model: whole documents in memory (no streaming); per-file optimization is
+  single-threaded; folder mode fans out across 4 worker processes in batches of 32;
+  single-input CLI runs stay in-process; the pool is created lazily and shut down on exit.
+- Output writes create parent directories but use plain write_text (no atomic rename),
+  matching upstream SVGO.
+- Importing the module must have no side effects beyond building the element tables; CLI
+  behavior lives behind main() and the __main__ guard."""
+
 from __future__ import annotations
 import base64
 from concurrent.futures import ProcessPoolExecutor

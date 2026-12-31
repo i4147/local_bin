@@ -1,15 +1,360 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-git-changelog — release notes for the people who use the software.
+r"""PROMPT: git_changelog.py - "git-changelog", a Typer-based CLI that
+generates Markdown/JSON release notes from Conventional Commits in a git repository, detects
+breaking changes and migration guidance, diffs the public Python API between two refs, checks
+that breaking changes carry migration notes, and inserts rendered entries into CHANGELOG.md
+below a marker line.
 
-Generates Markdown/JSON release notes from Conventional Commits,
-detects breaking changes and migration guidance, diffs the public
-Python API, and can insert a rendered entry into CHANGELOG.md under a
-marker line.
+PURPOSE & SCOPE
+- Implement a standalone Python 3.11+ module (Termux shebang
+  #!/data/data/com.termux/files/usr/bin/env python) exposing both a library API and the CLI.
+- Third-party requirements: typer (CLI framework), loguru (logging, disabled for this module
+  until configure_logging enables it), rich (tables/console/markdown, imported lazily inside
+  functions). Everything else is stdlib (ast, re, json, subprocess, dataclasses, enum, etc.).
+- Module constants: __version__ "2.0.0"; APP_NAME "git-changelog"; EXIT_OK 0,
+  EXIT_CHECK_FAILED 1, EXIT_ERROR 2; CHANGELOG_MARKER "<!-- changelog:next -->";
+  UNRELEASED_TITLE "Unreleased"; UNRELEASED_ID "unreleased"; DEFAULT_MIGRATION_FILES
+  ("MIGRATION.md", "UPGRADING.md"); DEFAULT_USER_BUDGET 25; DEFAULT_PR_LOOKUPS 30;
+  SECTION_FLOOR 3; API_SECTION_LIMIT 25; CHECK_ADVICE (multi-line guidance string shown by
+  --check when notes are missing).
+- Enums (StrEnum): Audience {USERS="users", MAINTAINERS="maintainers"}; OutputFormat
+  {MD="md", JSON="json", TERM="term"}; Category {BREAKING, SECURITY, FEATURE, FIX,
+  PERFORMANCE, OTHER, DEPENDENCY, INTERNAL} with those exact values.
+- __all__ must export: ApiChange, ApiSnapshot, Audience, Category, Change, Commit, GitError,
+  PullRequest, PullRequestFetcher, ReleaseNotes, RevRange, Version, app,
+  build_release_notes, diff_api, extract_api, extract_migration_section, insert_into_changelog,
+  main, parse_commit, parse_version, render_json, render_markdown, resolve_range,
+  snapshot_api.
 
-Exit codes: 0 ok, 1 --check failed, 2 error.
+CLI SURFACE (typer app; app = typer.Typer(add_completion=False, help="Release notes for the
+people who use the software."); single @app.command() named changelog; main() -> app();
+__main__ guard raises SystemExit(main()))
+- --repo/-C PATH (default Path(), show_default "current directory"): repository to read.
+- --from/-f TEXT (default None, show_default "previous version tag"): range start (exclusive).
+- --to/-t TEXT (default None, show_default "HEAD"): range end (inclusive).
+- --unreleased/-u flag: everything after the latest release tag; combining with --from or
+  --to raises GitError("--unreleased cannot be combined with --from or --to").
+- --audience/-a {users,maintainers} case-insensitive, default users.
+- --format/-F {md,json,term} case-insensitive, default md.
+- --check/-c flag: exit 1 when a breaking change lacks a migration note (for CI).
+- --api-diff/-A OLD..NEW (metavar): skip release notes and only diff the public Python API.
+- --write FILE (metavar FILE): insert the notes into FILE below the marker instead of
+  printing; --replace flag allows regenerating an existing entry.
+- --max-items INT (min 0, default None, show_default "25 for users, unlimited for
+  maintainers"): noise budget, maximum number of bullets, 0 = unlimited.
+- --offline flag with envvar GIT_CHANGELOG_OFFLINE: never call gh for PR descriptions.
+- --pr-limit INT (min 0, default 30): read at most this many PR descriptions, most important
+  changes first.
+- --api/--no-api flag pair (default True): include the public API diff in the notes.
+- --api-path PATH (repeatable): limit the API diff to PATH relative to the repository root.
+- --migration-file NAME (repeatable, show_default "MIGRATION.md, UPGRADING.md"): files whose
+  additions count as migration notes.
+- --verbose/-v (count): -v info, -vv debug on stderr.
+- --version flag (eager callback): prints "git-changelog 2.0.0" and exits 0.
+- Command flow: configure_logging(verbose); resolve repository root; if --api-diff run only
+  the API diff and return; resolve the revision range; build release notes with
+  PullRequestFetcher(repo, enabled=not offline, limit=pr_limit); if --check exit with the
+  check result; if --write insert into the changelog and print "{FILE}: {action} the entry
+  for {title}"; otherwise print render_markdown (TERM renders via rich Markdown, MD echoes
+  text) or render_json. GitError is reported as "error: {message}" in bold red on a stderr
+  console and exits 2.
 
-"""
+FUNCTIONAL REQUIREMENTS - GIT PLUMBING
+- class GitError(RuntimeError).
+- run_git(repo, args, *, check=True) -> CompletedProcess[str]: subprocess ["git", *args]
+  with cwd=repo, stdin DEVNULL, capture_output, encoding utf-8 errors replace, env copy of
+  os.environ plus LC_ALL=C and LANGUAGE=C; OSError raises GitError("cannot run git in {repo}:
+  {exc}"); check=True with nonzero exit raises GitError("git {args joined} failed: {stderr or
+  stdout or 'no output'}").
+- repository_root(repo): error "{repo} is not a directory" when not a dir; git rev-parse
+  --show-toplevel, falling back to git rev-parse --absolute-git-dir (error "{repo} is not
+  inside a git repository" when both fail).
+- resolve_commit(repo, ref): rejects empty refs or refs starting with "-" ("invalid revision
+  {ref!r}"); git rev-parse --verify --quiet "{ref}^{commit}"; failure raises "unknown
+  revision {ref!r}".
+- detect_web_url(repo): parses git remote get-url origin with a regex accepting https, ssh
+  and scp-like forms; returns None unless the host contains "github" (case-insensitive);
+  otherwise "https://{host}/{path}".
+- Version handling: parse_version(tag, commit="") parses an optional prefix (package-ish
+  prefix ending in -, /, @ or _, optionally "@", then optional "v"), a dotted-numeric
+  release, an optional pre/post label (dev, alpha, beta, preview, post, pre, rc, a, b, c)
+  with optional number, and an optional +local suffix; phase mapping dev=0, a/alpha=1,
+  b/beta=2, c/rc/pre/preview=3, final=4, post=5; single-component releases require an empty
+  or "v" prefix; trailing zero components are dropped from multi-component releases; returns
+  a frozen Version(tag, prefix, release tuple, phase, number, commit) or None. Version
+  exposes is_final (phase >= 4) and sort_key (release, phase, number).
+- list_versions(repo, merged_into=None): git for-each-ref --sort=-v:refname over refs/tags
+  with a NUL-separated format (refname, objectname, *objectname), optional --merged=<resolved
+  ref>; tags that parse as versions are returned sorted by sort_key descending.
+- previous_version(repo, to_ref): newest tag older than to_ref; when to_ref is itself a
+  version tag, candidates must share its prefix, sort strictly lower, and point at a
+  different commit; final releases prefer final candidates; returns the tag name or None.
+- resolve_range(repo, from_ref=None, to_ref=None, *, unreleased=False) -> RevRange:
+  end = to_ref or "HEAD"; repository must have a HEAD ("the repository has no commits yet");
+  start = from_ref or previous_version(repo, end); if end is a tag and not unreleased, the
+  range is the release: title=end, date from git for-each-ref "%(creatordate:short)"; else
+  title="Unreleased". RevRange (frozen) fields from_ref/to_ref/title/date with properties
+  is_release (title != "Unreleased"), spec ("{from}..{to}" or "{to}"), since ("since {from}"
+  or "since the first commit").
+- read_commits(repo, rev_range): git log --no-merges with a record format joining %H %aI %aN
+  %aE %s %b with chr(31) and records separated by chr(30); returns Commit dataclasses
+  (frozen: sha, date, author, email, subject, body=""; property short = sha[:7]).
+
+FUNCTIONAL REQUIREMENTS - COMMIT PARSING
+- Conventional-commit header regex: type (letter then letters/digits/_/-), optional
+  "(scope)", optional "!", ":", whitespace, description. Known types: feat, fix, perf,
+  security, deps, docs, refactor, style, test, build, ci, chore, revert; TYPE_ALIASES maps
+  plural/synonym forms (feature(s)->feat, bug/bugfix/hotfix/fixes/fixed->fix,
+  performance->perf, sec->security, dep/dependencies->deps, doc/documentation->docs,
+  refactoring->refactor, styles->style, tests/testing->test, chores->chore, reverts->revert).
+- parse_commit(commit) -> Change: strips a trailing " (#N)" PR suffix from the subject
+  (capturing the PR number); matches the header only when the resolved type is known;
+  detects reverts either via type "revert" or a subject matching 'Revert "..."', extracting
+  the reverted sha from "This reverts commit <7-40 hex>" and the reverted PR from a
+  "Reverts ... #N" body line; autosquash subjects (fixup!/squash!/amend! ) become type
+  "chore"; breaking = "!" or any BREAKING CHANGE footer (footer lines "breaking:" /
+  "breaking change:" / "breaking changes:", case-insensitive, continued by indented
+  non-trailer lines); refs = PR number plus every "#N" in subject or body not preceded by a
+  word character, "&" or "/"; co_authors from "Co-authored-by: Name <email>" body lines;
+  dependency detection (below); category assignment (below).
+- detect_dependency(type_, scope, text): relevant when type is "deps" or the scope is one of
+  deps/dep/dependencies/dependency/deps-dev/dev-deps/requirements, or when the text matches a
+  bump pattern and the type is None/build/chore/ci; extracts "bump|update|upgrade NAME from X
+  to Y" (major when the leading integers differ) or "... NAME to Y" (major when Y is a bare
+  integer or the text mentions "major" not preceded by "non-"); returns a DependencyBump
+  (frozen: name, old, new, major; label property renders "name old-major -> new-major" using
+  chr(0x2192) for the arrow, falling back to "name -> new" or just name).
+- Security: type "security" or scope security/sec; advisory IDs (CVE-YYYY-NNNN+ or GHSA
+  triple-quad) in subject or body; for None/fix types the words "security" or
+  "vulnerability/vulnerabilities" in the subject. Docs/test/ci/style types are never
+  security.
+- Categorization precedence: breaking > security > dependency > type mapping (feat->FEATURE,
+  fix->FIX, perf->PERFORMANCE) > OTHER for None/revert > INTERNAL for everything else.
+- cancel_reverts(changes) -> int: walks changes newest-first; a revert cancels its target
+  (matched by reverted sha prefix, reverted PR among older commits, or the quoted subject);
+  chains of reverts toggle cancellation; marks change.cancelled and target.reverted_by;
+  returns the count of cancelled changes.
+- Change (mutable dataclass): commit, type, scope, description, category, breaking,
+  breaking_notes, pr, refs, dependency, reverts, reverts_pr, reverted_by, cancelled,
+  migration, migration_source, detail, co_authors; to_dict() emits sha/date/author/subject/
+  type/scope/description/category/breaking/breaking_notes/pr/refs/migration/
+  migration_source/detail.
+
+FUNCTIONAL REQUIREMENTS - MIGRATION NOTES AND PR ENRICHMENT
+- extract_migration_section(text): strips HTML comments, then finds blocks introduced by a
+  markdown heading or bold/labelled line matching migration words (migration, migrating,
+  migrate, upgrade, upgrading, "how to upgrade/migrate", optionally followed by
+  notes/guide/instructions/path/steps) with a ":" or as a heading; block body runs until the
+  next heading, bold heading, or trailer line; code fences are masked out; returns the first
+  non-empty block whose normalized text is not in the no-note set ("", none, n/a, na, no,
+  nothing, tbd, todo, "no response", "not applicable") else None.
+- _note_from_text(change, text, source): migration section first, else a BREAKING CHANGE
+  footer containing an instruction cue (INSTRUCTION_CUES: use, instead, replace(d), rename(d),
+  switch to, migrate, upgrade to, update your, moved to, in favor of, in favour of, pass,
+  set, run, call, install, import, convert, must, should, need to, needs to, have to,
+  require(s/d), "->", and the arrow glyph chr(0x2192)); records change.migration and
+  change.migration_source ("commit message", "PR #N", or "BREAKING CHANGE footer (...)").
+- Migration guide files: git log --no-merges --full-history --format=%H over pathspecs
+  ":(top,icase,glob)**/{NAME}" for each configured file (default MIGRATION.md and
+  UPGRADING.md); a breaking change takes its note from its own guide additions (git show
+  --unified=0, "+" lines minus file headers and markdown headings) or from a follow-up
+  non-breaking commit that touches a guide and documents the change (matching by PR number in
+  refs or by sha tokens in the message); migration_source then is "migration guide" or
+  "migration guide ({short sha})".
+- PullRequestFetcher(repo, *, enabled=True, limit=30, timeout=15.0, workers=4): shells out to
+  "gh pr view N --json number,title,body,url" with GH_PROMPT_DISABLED=1 and NO_COLOR=1;
+  status strings: "disabled (--offline)", "unavailable (gh is not installed)", or
+  "unavailable ({first stderr line})"; available property = no status and lookups < limit;
+  fetch_many(numbers) dedupes, caps remaining lookups at limit - lookups, does the first
+  lookup synchronously and the rest through a ThreadPoolExecutor(max_workers=workers),
+  caches PullRequest (frozen: number, title, body, url) results, and returns only found PRs;
+  gh errors mentioning "could not resolve to a pullrequest" / "no pull requests found/match"
+  are silent misses; timeouts (message "gh did not answer within {timeout:g}s") and OS errors
+  disable further lookups with a warning.
+- enrich_changes: after guide-derived notes, when a fetcher is available, PR descriptions are
+  fetched for changes carrying PR numbers, sorted by category rank, excluding dependency and
+  internal categories; a PR body with BREAKING CHANGE footers upgrades the change to breaking
+  (category BREAKING, logged), merges unseen notes, and supplies migration notes and a
+  detail summary; summarize_description(body, limit=280) builds the first plain paragraph
+  (skipping fenced code, migration blocks, headings, markdown structure lines, trailers, and
+  indented lines unless a paragraph has started), truncating to limit-1 characters plus the
+  ellipsis character chr(0x2026); detail is kept only when it differs from the description
+  modulo case and trailing period.
+
+FUNCTIONAL REQUIREMENTS - PUBLIC PYTHON API DIFF
+- snapshot_api(repo, ref, paths=()) reads all "*.py" at ref via a streaming "git archive
+  --format=tar" pipe parsed with tarfile (never materializing a checkout); module_name(path)
+  maps file paths to dotted module names: strips a leading "src" component, strips a
+  trailing "__init__", requires all parts to be identifiers, rejects docs/doc/examples/
+  example/scripts/benchmarks/tools/build/dist top dirs, tests/test components, and
+  setup/conftest/noxfile/fabfile or test_*/*_test module names; each file is ast-parsed
+  (SyntaxError/ValueError/RecursionError are logged and recorded in snapshot.skipped);
+  --api-path prefixes restrict the scan and are walked up past __init__.py directories to
+  find the import root.
+- _scan_module builds a module scan: top-level functions and classes (with params and a
+  fingerprint), import/import-from bindings (targets resolved, star imports recorded,
+  re-exports detected for packages importing from their own top-level package), and
+  non-underscore constant assignments; _declared_all honors literal __all__ assignments,
+  annotations, and += updates. Public names = __all__ when declared, else non-underscore
+  names excluding plain imports unless re-exported.
+- Classes: _scan_class collects method symbols (drop the first parameter unless staticmethod;
+  underscore names and setter/deleter/getter decorators skipped; property/cached_property
+  become attributes), public attributes, __init__ params, and dataclass-synthesized __init__
+  params (respecting ClassVar, KW_ONLY sentinel, init=False, field(default/default_factory/
+  init/kw_only)). _class_api walks base classes (resolved through imports) to include
+  inherited members.
+- Star imports are expanded recursively (cycle-safe); import chains are resolved to the
+  underlying symbol; _public_api keeps public modules only (no component starting with "_")
+  and flattens class members into qualified paths with origin tracking.
+- diff_api(old, new) -> list[ApiChange]: computes removed/added/changed symbols; whole
+  removed modules collapse into one ApiChange when their members all moved to one
+  destination or none survived; renames are matched by (kind, unique top-level name), by
+  (kind, parent, body fingerprint - sha1 of the joined ast.dump when >= 120 chars), and by
+  difflib name similarity >= 0.6 with identical kind/module/parent/params; compare_params
+  produces human strings for breaking changes (removed parameters, renamed parameter,
+  now-required, now keyword-only, now positional-only, reordered positional parameters,
+  dropped *args/**kwargs, new required parameter) and compatible ones (default value
+  changed, new optional parameter); kind flips between method and attribute are breaking;
+  identical entries merge with aliases; final sort key (not breaking, change order
+  removed/renamed/changed/added, name). ApiChange (frozen): change, kind, name, new_name,
+  old_signature, new_signature, detail, breaking=True, aliases; to_dict() with those keys.
+- format_signature(params) renders "(a, b=1, /, *, c, **kw)"-style signatures with positional
+  "/" and keyword-only "*" markers.
+
+FUNCTIONAL REQUIREMENTS - NOTES ASSEMBLY AND RENDERING
+- build_release_notes(repo, rev_range, *, audience=USERS, max_items=None, fetcher=None,
+  api=True, api_paths=(), migration_files=DEFAULT_MIGRATION_FILES) -> ReleaseNotes: reads
+  commits; subjects matching release patterns (chore/build/release (release|version), "...
+  (release|version)!: ... N.N", "release: vN", bump/cut-release phrasing with a version
+  number, or a bare version string) are counted in release_commits and excluded; the rest
+  become Change objects; cancel_reverts; enrich_changes; API diff only when api and the range
+  has a from_ref; max_items defaults to 25 for users and 0 (unlimited) for maintainers;
+  sections and a DependencySummary when dependency changes exist.
+- build_sections: user sections in fixed order - Breaking changes, Security, New features,
+  Bug fixes, Performance, Other changes; the item budget (max_items) protects breaking and
+  security sections and distributes the remainder over the other sections with a floor of 3
+  per section (allocate_budget: first pass min(size, floor, remaining), second pass spreads
+  leftovers); omitted counts are recorded; maintainers additionally get internal sections:
+  Documentation (docs), Refactoring and style (refactor, style), Tests (test), Build and CI
+  (build, ci), Chores (chore, plus any unclassified internal type).
+- render_markdown(notes): "## {title} ({date})" heading, an intro sentence summarizing
+  category counts ("{a}, {b} and {c} since {ref}."; "No changes since ..."; or the
+  not-user-facing variant "No user-facing changes since ...."), the "### How do I upgrade?"
+  API section (placed before the first non-breaking section or at the end; users see only
+  breaking API changes capped at 25 with an "...and N more API change(s)" pointer to
+  "{APP_NAME} --api-diff {from}..{to}", maintainers see all), per-section "### {title}" with
+  bullets, a "### Dependencies" section with the headline "N dependency updates, including M
+  major (name X -> Y)" (maintainers get per-change sub-bullets), a final italic
+  "_Not listed: ..._" line, and a maintainer-only footer (Reverted before release,
+  Contributors, .mailmap hints in a fenced block, and remarks about release commits left
+  out, unused PR descriptions, and API files that failed to parse).
+- Bullet rendering: "- {headline}{reference}" where the headline upper-cases the first plain
+  word, escapes markdown specials outside code spans, and prefixes a bold "**scope:**" for
+  non-dependency/non-security scopes; references are " ([#N]({web_url}/pull|issues/N))" or
+  " (#{N})"; maintainers append " - {short sha or commit link}, {author}"; breaking and
+  security and feature changes append an indented detail sub-bullet; breaking changes list
+  their notes (indented, markdown blocks re-indented by four spaces) and either a
+  "  - **Migration:** ..." note or the italic placeholder "  - **Migration:** _no migration
+  note was provided (see {#pr or commit sha}{; ask author for maintainers})._".
+- describe_api_change(change): "**Removed/Renamed/Changed/Added[ module]** `name(signature)`
+  [ -> `new`] - detail (also `alias1`, `alias2` and N more)".
+- render_json(notes): payload keys title, from, to, date, audience, summary, user_facing,
+  counts (every category), reverted_before_release, sections (key/title/omitted/items of
+  change dicts), dependencies (total/major/headline or null), api_changes,
+  missing_migration_notes, contributors; json.dumps(indent=2, ensure_ascii=False).
+- --api-diff OLD..NEW: resolves both refs; JSON output {"from", "to", "breaking",
+  "changes", "skipped"}; TERM renders a rich table (columns Change/Kind/Symbol/Now/Details,
+  colored red/yellow/yellow/green by change type when breaking, green otherwise); MD renders
+  "## Public API changes: {old}..{new}" plus bullets ("No public API changes detected."
+  when empty).
+- --check: JSON mode emits {"ok", "range", "breaking_changes", "missing_migration_notes",
+  "undeclared_api_breaks"} and exits 1 when notes are missing; otherwise prints a yellow
+  warning when the API diff found breaking changes that no commit declared, a green "OK:
+  ..." line when everything is fine, or a rich table of missing changes (Commit/Subject/PR/
+  Author columns), a note when PR descriptions went unread, and the CHECK_ADVICE text; exit
+  1 exactly when migration notes are missing.
+- insert_into_changelog(path, block_id, markdown, *, replace=False) -> "created" |
+  "replaced" | "inserted": wraps the markdown in "<!-- changelog:begin {block_id} -->" and
+  "<!-- changelog:end {block_id} -->" markers (any literal "<!-- changelog:" inside the body
+  is escaped to "&lt;!-- changelog:"); a missing file is created as "# Changelog\n\n" +
+  CHANGELOG_MARKER + "\n\n" + block; an existing begin/end pair is replaced only with
+  replace=True (else GitError "{path} already has an entry for {block_id}; pass --replace to
+  regenerate it"; a begin without end is an error); new entries are inserted on the line
+  after the CHANGELOG_MARKER, skipping past a pending unreleased block when inserting a
+  release entry; CRLF files keep CRLF; unreadable or non-UTF-8 files raise GitError with
+  "(nothing was written)".
+
+PUBLIC INTERFACE (library functions beyond those above; exact signatures)
+- _plural(count, noun) / _join(parts): "1 bug fix" / "2 bug fixes" style plurals and
+  "a, b and c" joining, used across renderers.
+- run_git, repository_root, resolve_commit, detect_web_url, parse_version, list_versions,
+  previous_version, resolve_range, read_commits, is_release_commit, detect_dependency,
+  has_instruction, parse_commit, cancel_reverts, extract_migration_section,
+  migration_guide_commits, migration_file_entry, summarize_description, enrich_changes,
+  format_signature, extract_api(module, source, *, is_package=False), module_name(path),
+  read_python_sources(repo, ref) (iterator of (path, bytes)), snapshot_api, compare_params,
+  diff_api, api_diff(repo, old_ref, new_ref, paths=()) -> (changes, skipped),
+  allocate_budget(sizes, budget, floor=SECTION_FLOOR), build_sections, build_release_notes,
+  mailmap_hints(changes), render_markdown, render_json,
+  render_api_markdown(changes, old_ref, new_ref), api_table(...), check_table(missing),
+  insert_into_changelog, configure_logging(verbosity), main().
+- Dataclasses: Commit, DependencyBump, Change, PullRequest, Param (frozen: name, kind,
+  required, default), Symbol (frozen: qualname, kind, module, parent, params, fingerprint,
+  origin, target; properties name, definition, signature), ApiSnapshot (symbols, modules,
+  skipped), ApiChange, Section (key, title, items, omitted), DependencySummary (changes;
+  properties major, headline), ReleaseNotes (range, audience, changes, sections,
+  dependencies, api_changes, api_skipped, release_commits, web_url, pr_status; properties
+  active, cancelled, internal, missing_migrations, breaking_api_changes, user_facing;
+  methods counts() -> Counter[Category], contributors() -> list[str] with "[bot]" authors
+  excluded and co-authors counted, ordered by (-count, name)); RevRange, Version, GitError.
+- PullRequestFetcher with __init__(repo, *, enabled=True, limit=DEFAULT_PR_LOOKUPS,
+  timeout=15.0, workers=4), property available, fetch_many(numbers) -> dict[int,
+  PullRequest], fetch(number) -> PullRequest | None.
+
+ARCHITECTURE & ALGORITHMS
+- Layered layout: constants and enums; git plumbing; version/range resolution; commit
+  parsing; migration extraction; PR enrichment; API scanning and diffing; notes model and
+  section budgeting; rendering (markdown, JSON, rich tables); changelog insertion; typer CLI.
+- All git access goes through run_git (or the single streaming git-archive Popen in
+  read_python_sources) so environment and error handling stay uniform; never clones or checks
+  out; everything is read-only except --write to the changelog file.
+- Commit log uses chr(31)/chr(30) field and record separators to survive any subject/body
+  content; reverts are cancelled before rendering; category rank orders PR enrichment
+  (breaking first).
+- API diff is purely syntactic (ast) with no imports executed; fingerprints are sha1
+  (usedforsecurity=False) of ast.dump text, empty when under 120 characters so trivial
+  bodies never match.
+- Determinism: every list rendered or returned is sorted by explicit keys; renames use
+  bounded heuristics (unique-name, fingerprint, similarity >= 0.6) before falling back to
+  removed/added reporting.
+
+EDGE CASES & ERROR HANDLING
+- Repositories without commits, unknown refs, refs starting with "-", non-directories, and
+  missing git all raise GitError, surfaced by the CLI as exit 2 with "error: {message}".
+- Empty ranges render "No changes since {ref}."; ranges with only internal/dependency
+  changes render the not-user-facing variant; an empty API diff renders "No public API
+  changes detected."
+- Unparseable Python files in the API scan are skipped with a warning and listed in the
+  maintainer remarks / --api-diff JSON "skipped" key.
+- gh unavailability, timeouts, and missing PRs degrade gracefully (status recorded, notes
+  still built); --offline and --pr-limit 0 disable lookups entirely.
+- insert_into_changelog never writes partially: read errors and marker mismatches raise
+  before any write; body text containing changelog markers is neutralized.
+- Exit codes: 0 ok, 1 --check failed (missing migration notes), 2 error (GitError, bad
+  --api-diff spec like "OLD..", "--write" failures).
+
+NON-FUNCTIONAL
+- Logging via loguru to stderr only, format "<level>{level: <7}</level> {message}",
+  colorized when stderr is a TTY; module-level logger disabled by default and enabled by
+  configure_logging (WARNING default, INFO at -v, DEBUG at -vv+).
+- stdout carries only the rendered notes/API output; all diagnostics go to stderr.
+- No network access except optional "gh pr view" subprocess calls, each with a 15 s timeout
+  and capped by --pr-limit.
+- Performance: git archive streams the tree once per ref; commit parsing is single-pass;
+  PR lookups are bounded and thread-parallel (4 workers); API diff is O(symbols) after the
+  scans with cheap fingerprint grouping.
+- Portability: pure subprocess-based git usage (no dulwich), UTF-8 with errors="replace"
+  everywhere git output is read, works on Termux/Linux."""
 
 from __future__ import annotations
 import ast

@@ -1,17 +1,199 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Convert archives and compressed files between formats with
-auto-detection.
+r"""PROMPT: archive_converter.py, an archive format converter CLI.
 
-This module exposes a Typer-based command line interface and reusable
-helpers for extracting, repacking, recompressing, and verifying
-archive/compressed files.
+PURPOSE & SCOPE
+- Single-file argparse CLI for Linux and Termux/Android; shebang
+  "#!/data/data/com.termux/files/usr/bin/env python".
+- Converts archives and compressed streams between formats (zip, whl, 7z, tar with gz/bz2/xz/
+  zst/br/lz4 codecs, and bare compressed files) with content-based auto-detection of the input,
+  streaming or staged (extract-then-repack) conversion, verification, dry-run, parallel jobs.
+- Hard dependency: loguru ("from loguru import logger"; module constant log = logger) used for
+  all progress/error logging to stderr. Optional deps resolved lazily: brotli, lz4 (lz4.frame),
+  py7zr, zstandard (only when the stdlib lacks compression.zstd, i.e. Python < 3.14; native
+  module compression.zstd is used on 3.14+, selected by ZSTD_NATIVE = sys.version_info >=
+  (3, 14)). Missing optional deps raise ToolError("missing dependency: pip install {pip}").
 
-Direct use of click has been removed.
-Typer remains the CLI framework.
+FUNCTIONAL REQUIREMENTS
+- CLI "archive_converter.py [inputs ...] -t TARGET [options]". Inputs are files or directories
+  (directories are scanned recursively for files whose names parse as a supported format;
+  default input is the current directory). Duplicate inputs (by resolved path) collapse.
+- Exit codes: 0 success (or --list-formats); 1 when any file failed; 2 on usage errors from
+  main ("Error: no input files given", "Error: --to is required" to stderr) or argparse
+  (including parser.error("-v and -q are mutually exclusive")).
+- Detection: file name (extension) plus magic bytes; disagreement is a warning by default
+  ("warn     {name}: extension says {a} but content is {b}; trusting content") and a hard error
+  with --strict; unknown formats raise ToolError("unrecognized format (unknown extension, no
+  matching magic bytes)") or, when the extension is known but content does not confirm it,
+  ToolError("extension says {fmt} but magic bytes do not confirm it").
+- Target format: --to accepts zip, whl, 7z, tar, tgz, tbz, tbz2, txz, tzst, tzstd, tlz4, tbr,
+  tar.<codec>, or a bare codec alias (gz, gzip, bz2, bzip2, xz, zst, zstd, br, brotli, lz4); a
+  bare codec keeps the source container kind (raw stays raw, tar stays tar); anything else is
+  ToolError("unsupported target format: {token!r}").
+- Output path: {output_dir or source dir}/{detected stem}{target suffix}; skipped with message
+  "already {label}" when it resolves to the source itself, or "{name} exists (use --force)"
+  when it exists and --force is absent.
+- Conversion strategy: stream-recompress when source and target share the container and it is
+  RAW or TAR (single pass, chunked, SHA-256 of decoded payload computed in flight); otherwise
+  staged: extract into a private temp dir (TemporaryDirectory prefix ".archconv-" under
+  --tmpdir or the output dir), then repack deterministically.
+- Output is written to a hidden part file ".{out name}.{pid}.{thread id}.part" then atomically
+  os.replace()d into place; on any failure the part file is removed.
+- --verify (also implied by --remove) re-reads the output: streaming conversions compare the
+  SHA-256 of the decompressed payload ("verification failed: decompressed content differs from
+  source" on mismatch); staged outputs are integrity-checked per container (zip/7z testzip,
+  tar streamed fully, raw nothing).
+- --dry-run prints the plan ("{src} [{srcfmt}] -> {out} [{dstfmt}] (stream|staged)") and writes
+  nothing. --remove deletes the source after a verified conversion and appends
+  "  [source removed]" to the result message.
+- --jobs N converts N files in parallel (ThreadPoolExecutor); 1 (default) is sequential;
+  job_count = max(1, min(jobs or os.cpu_count() or 1, len(sources))).
+- Logging via loguru, reconfigured in main(): default handler removed, new stderr handler with
+  format "{message}", level ERROR with -q, DEBUG with -v, else INFO. Per-file lines: "ok
+  {message}", "plan     {message}", "skip     {src}: {message}", "FAILED   {src}: {message}".
+  Multi-file runs end with log line "done: {n} converted, {n} skipped, {n} planned, {n} failed".
+- -L/--list-formats prints a table (fixed width 5 for the name, then "available"/"missing  ",
+  then "  ({module})" when a module backs the format) for zip, whl, tar, gz, bz2, xz, zst,
+  br, lz4, 7z, then the line "tar variants: tar.<codec>, tgz, tbz2, txz, tzst, tlz4, tbr".
 
-"""
+PUBLIC INTERFACE
+- Constants: CHUNK: int = 1 << 20 (1 MiB read/write chunk); ZSTD_NATIVE: bool; log = logger;
+  Status = Literal["ok", "skipped", "dry-run", "failed"].
+- class ToolError(Exception): user-facing conversion error.
+- class Codec(Enum): GZ "gz", BZ2 "bz2", XZ "xz", ZST "zst", BR "br", LZ4 "lz4"; property
+  suffix -> "." + value.
+- class Container(Enum): RAW "raw", TAR "tar", ZIP "zip", SEVENZ "7z".
+- @dataclass(frozen=True, slots=True) class Fmt: container: Container = Container.RAW,
+  codec: Codec | None = None, wheel: bool = False; property key -> (container, codec);
+  property suffix (".whl"/".zip", ".7z", ".tar" + codec suffix, codec suffix or "");
+  property label -> suffix without leading dot.
+- @dataclass(frozen=True, slots=True) class Options: to: str, remove: bool = False,
+  output_dir: Path | None = None, force: bool = False, level: int | None = None,
+  dry_run: bool = False, verify: bool = False, strict: bool = False, tmpdir: Path | None =
+  None.
+- @dataclass(slots=True) class Result: src: Path, status: Status, out: Path | None = None,
+  message: str = "".
+- Mapping constants: CODEC_ALIASES (gz/gzip, bz2/bzip2, xz, zst/zstd, br/brotli, lz4 ->
+  Codec); TAR_SHORT (tgz, tbz, tbz2, txz, tzst, tzstd, tlz4, tbr -> Codec); CODEC_LEVELS per
+  codec as (min, max, default): GZ (0, 9, 6), BZ2 (1, 9, 9), XZ (0, 9, 6), ZST (1, 22, 3),
+  BR (0, 11, 6), LZ4 (0, 16, 0); ZIP and 7z targets use (0, 9, 6); uncompressed targets None
+  (resolve to level 0).
+- Byte signatures: MAGIC = gzip b"\x1f\x8b", xz b"\xfd7zXZ\x00", zst b"\x28\xb5\x2f\xfd",
+  lz4 b"\x04\x22\x4d\x18"; ZIP_MAGICS = b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08";
+  SEVENZ_MAGIC = b"7z\xbc\xaf\x27\x1c". Bzip2 is detected as b"BZh" plus a digit 0x31..0x39;
+  skippable zstd frames as head[1:4] == b"\x2a\x4d\x18" with head[0] in 0x50..0x5F.
+- Functions (exact signatures):
+  - require(module: str, pip: str) -> ModuleType: import or ToolError("missing dependency:
+    pip install {pip}").
+  - zstd_backend() -> ModuleType: compression.zstd on 3.14+, else zstandard.
+  - human(size: float) -> str: binary units B/KiB/MiB/GiB with one decimal, TiB fallback.
+  - open_reader(path: Path, codec: Codec | None) -> IO[bytes] / open_writer(path: Path,
+    codec: Codec | None, level: int) -> IO[bytes]: codec-aware streams (below).
+  - read_full(stream: IO[bytes], size: int) -> bytes: short-read tolerant.
+  - peek(path: Path, codec: Codec | None, size: int = 512) -> bytes: first decompressed bytes.
+  - is_tar_block(block: bytes) -> bool: len >= 512, valid TarInfo.frombuf(block[:512],
+    tarfile.ENCODING, "surrogateescape"), non-empty name.
+  - codec_from_magic(head: bytes) -> Codec | None.
+  - fmt_from_name(name: str) -> tuple[Fmt, str] | None: (format, stem) from .zip/.whl/.7z/
+    .tar, tar shorthands, or codec extensions (including .tar.<codec>), else None.
+  - sniff(path: Path, hint: Codec | None) -> tuple[Container, Codec | None] | None:
+    content-based container/codec; hint only disambiguates brotli (extensionless brotli is
+    guessed when hint is BR and silently gives None when it fails to decode).
+  - detect(path: Path, strict: bool) -> tuple[Fmt, str]: full detection with mismatch policy.
+  - parse_target(token: str, src: Fmt) -> Fmt.
+  - level_spec(dst: Fmt) -> tuple[int, int, int] | None; resolve_level(spec:
+    tuple[int, int, int] | None, requested: int | None) -> int (out-of-range ->
+    ToolError("level must be within {low}..{high} for this target")).
+  - check_name(name: str) -> PurePosixPath / safe_path(root: Path, pure: PurePosixPath) ->
+    Path: traversal defenses (absolute, Windows drive, "..", or a parent escaping root ->
+    ToolError("unsafe path in archive: ...")).
+  - extract_zip(src: Path, root: Path) / extract_tar(src: Path, codec: Codec | None, root:
+    Path) / extract_7z(src: Path, root: Path) / extract_raw(src: Path, codec: Codec | None,
+    root: Path, stem: str) / extract(src: Path, fmt: Fmt, stem: str, root: Path).
+  - entries(root: Path) -> list[Path]: os.walk with sorted dirs then sorted files.
+  - scrub(info: tarfile.TarInfo) -> tarfile.TarInfo: uid/gid 0, uname/gname "".
+  - zip_time(stamp: float) -> tuple[int, int, int, int, int, int]: localtime clamped to
+    >= 315532800 (1980, the zip epoch minimum).
+  - pack_tar(root: Path, items: list[Path], part: Path, codec: Codec | None, level: int) /
+    pack_zip(...) / pack_7z(...) / pack(root: Path, items: list[Path], dst: Fmt, part: Path,
+    level: int) (RAW target -> ToolError("cannot pack multiple entries into a bare compressed
+    file")).
+  - recode(src: Path, src_codec: Codec | None, part: Path, dst_codec: Codec | None,
+    level: int) -> str: stream copy, returns decoded-payload SHA-256 hexdigest.
+  - staged(src: Path, fmt: Fmt, stem: str, dst: Fmt, part: Path, level: int, base: Path).
+  - verify_output(out: Path, dst: Fmt, digest: str | None) -> None.
+  - streamable(src: Fmt, dst: Fmt) -> bool.
+  - convert_one(src: Path, opts: Options) -> Result; convert(src: Path, opts: Options) ->
+    Result (catches every exception into a failed Result: ToolError text verbatim, otherwise
+    "{type name}: {exc}"); report(result: Result) -> Result (logs and returns it).
+  - module_available(name: str) -> bool; print_formats() -> None.
+  - main(*, inputs: list[Path], to: str | None, remove: bool = False, output_dir: Path | None
+    = None, force: bool = False, level: int | None = None, dry_run: bool = False, jobs: int =
+    1, verify: bool = False, strict: bool = False, tmpdir: Path | None = None, list_formats:
+    bool = False, verbose: bool = False, quiet: bool = False) -> int.
+  - collect_inputs(paths: list[Path]) -> list[Path]; build_parser() ->
+    argparse.ArgumentParser; cli(argv: list[str] | None = None) -> int; guard
+    "if __name__ == '__main__': raise SystemExit(cli())".
+- argparse (description "Convert archives and compressed files between formats with
+  auto-detected input."): inputs nargs="*" type=Path; -t/--to; -r/--remove; -o/--output-dir
+  type=Path; -f/--force; -l/--level int; -d/--dry-run; -j/--jobs int default 1; -V/--verify;
+  -s/--strict; -T/--tmpdir type=Path; -L/--list-formats; -v/--verbose; -q/--quiet. cli()
+  expands inputs via collect_inputs before calling main.
+
+ARCHITECTURE & ALGORITHMS
+- Codec streams: readers gzip.open / bz2.open / lzma.open; zstd via the native module's open or
+  zstandard ZstdDecompressor().stream_reader(..., read_across_frames=True, closefd=True); lz4
+  via lz4.frame.open; brotli via BrotliReader. Writers: gzip/bz2 with compresslevel=level, lzma
+  with preset=level and check=lzma.CHECK_CRC64, zstd with checksum enabled (native
+  options={checksum_flag: 1} or write_checksum=True), lz4.frame.open with compression_level
+  and content_checksum=True, brotli via BrotliWriter. Unrecognized codecs raise ToolError
+  ("unsupported reader/writer codec: {codec!r}").
+- BrotliReader(io.RawIOBase): pulls CHUNK-sized raw blocks through brotli.Decompressor.process,
+  serves readinto from the pending buffer, raises EOFError("truncated brotli stream") when the
+  input ends before the decoder finishes. BrotliWriter(io.RawIOBase): brotli.Compressor(
+  quality=level, lgwin=24); write() returns the input length; close() writes encoder.finish().
+  Both are wrapped in io.BufferedReader/BufferedWriter with buffer_size=CHUNK.
+- Extraction safety: zip members validated by check_name (backslashes normalized to "/"),
+  parents created by safe_path with a resolve()-based containment re-check; zip symlinks are
+  recreated only when their resolved target stays under the root (else logged "warn
+  skipping unsafe symlink {name}"); regular members are copied with shutil.copyfileobj in
+  CHUNKs, chmod ((mode & 0o777) or 0o644) | 0o600, and utime stamped from the zip date_time.
+  tar extraction requires tarfile.data_filter (else ToolError "this Python lacks safe tar
+  extraction filters; update Python") and uses mode="r|" with filter="data". 7z member names
+  are validated through check_name before extractall.
+- Packing: tar streams mode="w|" with format=tarfile.PAX_FORMAT, arcname = root-relative posix
+  path, recursive=False, filter=scrub. zip uses ZIP_DEFLATED when level > 0 else ZIP_STORED,
+  allowZip64=True, strict_timestamps=False; symlinks are stored as entries with
+  create_system=3, external_attr=(stat.S_IFLNK | 0o777) << 16 and the link target as content;
+  other files via archive.write. 7z uses py7zr filters [{"id": lzma.FILTER_LZMA2, "preset":
+  level}].
+- staged() creates the temp directory under the given base (opts.tmpdir or the output dir)
+  with mkdir(parents=True, exist_ok=True) first; extract() then pack(entries(root)).
+- convert_one flow: is_file check -> detect -> parse_target -> output path and skip conditions
+  -> level resolution -> strategy (streamable?) -> dry-run short-circuit -> part-file write
+  (recode or staged) -> optional verify -> atomic replace -> success message "{src} ->
+  {out}  ({human src size} -> {human out size})" (two spaces before the size parenthesis).
+- main() dedupes inputs by resolve(), runs report(convert(path, opts)) per file (possibly via
+  a ThreadPoolExecutor pool.map), counts statuses, logs the summary only for multiple results,
+  and returns 1 iff any status is "failed".
+
+EDGE CASES & ERROR HANDLING
+- Paths that do not exist in collect_inputs print "warning: path not found: {path}" to stderr
+  and are skipped (not an error exit).
+- Compressed non-tar payloads (RAW) become a single file named by the detected stem ("data"
+  fallback when the stem is empty).
+- A source whose target equals itself is skipped, never deleted by --remove.
+- Truncated brotli input raises EOFError from the reader, surfacing as a failed Result.
+- Level validation happens after skip checks; level applies per target format spec.
+- Output directories are created on demand (parents=True).
+- Failures mid-conversion leave no part files (finally-unlink) and never remove the source.
+
+NON-FUNCTIONAL
+- Atomic outputs (part file + os.replace); deterministic staged repacks (sorted walk order,
+  scrubbed tar metadata, clamped zip timestamps); reproducible tar output via PAX + scrub.
+- Memory: all copies stream in 1 MiB chunks; archives are never fully buffered.
+- Portability: pure Python plus optional wheels; Termux-compatible paths and no shell-outs
+  (7z handled by py7zr, not the 7z binary)."""
 
 from __future__ import annotations
 import argparse

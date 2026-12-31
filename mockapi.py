@@ -1,17 +1,197 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-A small spec-driven mock API server for Python 3.11+.
+r"""PROMPT: mockapi.py is a spec-driven mock API server CLI ("mockapi
+serve ...") that builds a FastAPI application either from Pydantic model specs (module:Class)
+with full CRUD routes, fixture seeding, scenarios, auth and optional persistence, or from an
+OpenAPI file, and additionally supports record (reverse proxy) and replay modes.
 
-Model mode: python mockapi.py serve myapp.schemas:User
-myapp.schemas:Order
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI in a Linux/Termux bin repo; first line is the Termux env-python
+  shebang (hash-bang followed by /data/data/com.termux/files/usr/bin/env python); begins with
+  "from __future__ import annotations".
+- Hard imports: fastapi (FastAPI, Request), fastapi.responses (JSONResponse, Response),
+  pydantic (BaseModel, ValidationError). Lazy imports: importlib (import_model), faker
+  (optional in SampleGenerator), asyncio, fastapi.middleware.cors.CORSMiddleware,
+  fastapi.encoders.jsonable_encoder, yaml, httpx, uvicorn. Stdlib: argparse, base64,
+  collections (defaultdict, deque), contextlib, datetime (date, datetime, time as
+  datetime_time, timezone), enum.Enum, hashlib, json, pathlib.Path, random, re, sys, typing
+  (Any, Union, get_args, get_origin), uuid.
+- Module constant HOP_BY_HOP_HEADERS: set[str] = {"connection", "keep-alive",
+  "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding",
+  "upgrade", "host", "content-length"} (stripped from proxied requests and responses).
 
-OpenAPI mode: python mockapi.py serve --from-openapi openapi.yaml
+FUNCTIONAL REQUIREMENTS
+- CLI "mockapi" with a single required subcommand "serve":
+  - positional model_specs nargs="*" (help "Pydantic models as module:Class"),
+    --from-openapi (path to an OpenAPI YAML/JSON file), --host (default "127.0.0.1"),
+    --port (int, default 8000), --seed (dest seed_dir; directory of resource JSON fixtures),
+    --seed-value (int, default 1, help "Deterministic generator seed"), --refs (choices
+    embedded/ids, default "embedded"), --stateful (flag), --persist (flag), --record (JSONL
+    capture path), --proxy (upstream base URL), --replay (JSONL capture path), --auth
+    (default "none", help "none, bearer, or header:X-Api-Key"), --cors (help "CORS origins,
+    e.g. '*' or 'http://localhost:3000'"), --version (default "dev", help "X-Mock-Version
+    value"), --slow-ms (int, default 1000, help "Delay for slow scenario").
+  - Validation via parser.error: "provide model_specs or --from-openapi" when neither is
+    given; "--record and --replay cannot be used together"; "--persist requires --stateful";
+    "--auth must be none, bearer, or header:NAME" for anything not "none"/"bearer" and not
+    starting with "header:".
+  - main() imports uvicorn, builds MockServer(parse_args()) and runs
+    uvicorn.run(server.app, host=args.host, port=args.port). __main__ guard calls main().
+- Model mode: each spec imports a Pydantic BaseModel (import_model: "module:Class" split on
+  the first colon; missing colon -> ValueError "Model must be specified as module:Class, got
+  {spec!r}"; the attribute must be a BaseModel subclass else TypeError "{spec!r} is not a
+  Pydantic BaseModel subclass"). The resource path segment is pluralize(model class name):
+  CamelCase to snake_case lowercased, then "es" after s/x/z/ch/sh, trailing consonant-y
+  becomes "ies", else "s".
+- CRUD routes per resource (registered for GET/POST on /{resource} and GET/PATCH/DELETE on
+  /{resource}/{item_id}):
+  - GET list: query params limit (default 100, clamped with max(0, min(int(limit), 1000)))
+    and offset (default 0, max 0); non-integer values -> 422 {"detail": "limit and offset
+    must be integers"}; returns store rows[offset:offset+limit] through
+    jsonable_encoder(..., by_alias=True).
+  - GET one: 404 {"detail": "Not found"} for unknown ids, else the record.
+  - POST: parse the JSON body; reject unknown fields (see below); when the id field is
+    absent, generate one with the SampleGenerator using the field's annotation; validate;
+    any ValueError/ValidationError/TypeError -> 422 {"detail": str(exc)}; store the record
+    (model_dump(mode="json", by_alias=False), keyed by str(id)); 201 with the record
+    (by_alias=True); saves state when persisting.
+  - PATCH: 404 for unknown ids; merge the patch over the current record (dict update),
+    reject unknown fields, validate; errors -> 422; replaces and returns the record.
+  - DELETE: 404 for unknown ids; deletes and returns status 204 with empty body.
+  - The id field is the first model field named "id" or ending "_id", else the first field,
+    else the literal "id".
+  - Unknown-field rejection: bodies must be JSON objects (TypeError "Request body must be a
+    JSON object"); keys outside model_fields (plus declared aliases) -> ValueError
+    "Unknown field(s): {sorted, comma-joined}".
+- Fixtures: with --seed, the directory must exist (FileNotFoundError "Seed directory does not
+  exist: {directory}"); per resource the file {resource}.json or {ModelName}.json (first
+  existing) is loaded; a top-level list inserts many records, any other payload one record;
+  records are validated and keyed by their id. With --stateful --persist, a prior
+  .mockapi-state.json in the working directory is loaded per resource (records must be dicts
+  keyed by id); unreadable/corrupt state prints "Warning: could not read persisted mock
+  state" to stderr and is skipped. _save_state (after every mutation when stateful+persist)
+  writes json.dumps(store, indent=2) to .mockapi-state.json.tmp then atomically replaces
+  .mockapi-state.json.
+- Admin routes: /_admin/reset (GET/POST) restores the post-fixture initial store (JSON deep
+  copy), resets the scenario to "normal" and returns {"ok": true, "scenario": "normal"};
+  /_admin/seed (POST) accepts a JSON object mapping resource names to a record or record
+  list (unknown resource -> 422 {"detail": "Unknown resource: {name}"}; other
+  value/validation errors -> 422 with str(exc)); /_admin/scenario (GET returns the current
+  scenario; POST accepts {"scenario": name} restricted to normal, slow, error, empty, stale,
+  else 422 {"detail": "Unknown scenario"}; malformed JSON -> 422 {"detail": "Expected JSON
+  with a scenario field"}).
+- Middleware (single http middleware; registered before routes are added):
+  - Auth: when --auth is not "none" and the path is not /docs, /redoc or /openapi.json:
+    "bearer" requires header authorization == "Bearer mock-token"; "header:NAME" requires
+    header NAME == "mock-token"; failures return 401 {"detail": "Unauthorized; use the mock
+    token"}.
+  - Scenario: taken from the X-Mock-Scenario request header (defaulting to the server's
+    current scenario), lowercased; "slow" sleeps --slow-ms / 1000 seconds before handling;
+    responses are rewritten for "error" (503 {"detail": "Mock scenario: forced error"}),
+    "empty" (JSON empty array) and "stale" (recursively replace dict keys named created_at,
+    updated_at or timestamp, case-insensitively, with "2000-01-01T00:00:00+00:00", keeping
+    status and headers).
+  - Every response carries header X-Mock-Version set to --version.
+  - CORS: with --cors, CORSMiddleware with allow_origins ["*"] or the comma-split list,
+    allow_credentials = (cors != "*"), allow_methods/allow_headers ["*"].
+- OpenAPI mode (--from-openapi): yaml.safe_load the file; it must be a dict with a dict
+  "paths" (ValueError "OpenAPI file must contain a paths object"). Local "$ref" pointers
+  ("#/..." only) are resolved by walking the raw spec by "/"-separated parts. For every
+  path/method pair whose uppercased method is one of GET, POST, PUT, PATCH, DELETE, OPTIONS,
+  HEAD, register a route (name "openapi_{METHOD}_{path}") that: picks the first 2xx response
+  (default status 200, else the integer code); resolves the application/json media object
+  (or the first media entry); honours the Prefer header ("example=NAME", regex
+  example\s*=\s*['\"]?([^,'\";]+)) to select media.examples[NAME].value, else the media
+  "example" key, else synthesizes a sample from the response schema. Sample synthesis
+  (depth limit 6): "example" then "default" keys win; enums are randomly chosen; oneOf/anyOf
+  picks a random variant; allOf merges dict results; objects emit their (required, when a
+  required list exists) properties; arrays emit one sampled item; strings use format
+  email/date-time/uuid special cases (generator email, current UTC isoformat, random UUID
+  string) else the generator's plain string; integer/number/boolean delegate to the
+  generator; anything else is None.
+- Record mode (--record, requires --proxy else ValueError "--record requires --proxy"): a
+  catch-all route /{path:path} (all methods) proxies to the upstream base URL (rstrip "/" +
+  path + optional "?" + query) with hop-by-hop headers stripped from both directions, using
+  httpx.AsyncClient(follow_redirects=False, timeout=30); each exchange appends one JSON line
+  {"key", "method", "url", "request_body" (base64), "status", "headers", "body" (base64)}
+  (compact separators) to the record file under an asyncio lock. The request key is
+  "{METHOD} {url} {sha256(body).hexdigest()}".
+- Replay mode (--replay): loads the JSONL capture into per-key deques and installs the same
+  catch-all route; each request pops the earliest matching entry (under an asyncio lock) and
+  returns its base64-decoded body, status and headers; no match -> 404 {"detail": "No
+  matching recorded request", "key": key}.
+- SampleGenerator (deterministic, seeded by --seed-value; faker used when importable and
+  Faker.seed(seed) applied, else None):
+  - value(annotation, field=None, *, name="", depth=0) with depth limit 5 returning None;
+    Optional/Union picks a random non-None arg and recurses; list/tuple/set/frozenset
+    annotations produce a one-element list of the item type; dict annotations produce
+    {"sample": <value of the value type>}; Literal picks randomly; nested BaseModel either
+    embeds a full generated model (--refs embedded) or just a random UUID string (--refs
+    ids); Enums pick a random member. Field-name heuristics: names "id" or "*_id" map to
+    random int in [1, 2**31-1] (int), random UUID (str renders the string form), or UUID
+    object (uuid.UUID); "email" uses faker.email() or "user{1-99999}@example.test";
+    "created_at"/"updated_at" use the current UTC datetime. Scalars honour annotated
+    constraints (ge/gt/le/lt/min_length/max_length from field metadata): str length clamps
+    into [max(min_length, 8), max_length (default max(min_length, 18))] with faker.word() or
+    "sample-{n}" padded/truncated with "x"; int defaults to [0, 100], float to uniform
+    [0.0, 100.0]; bool random bit; uuid.UUID random; datetime now UTC; date today;
+    datetime_time time(12, 0); bytes b"mock-data"; Any -> "sample"; unknown -> None.
+  - model(model, depth=0) generates values for required fields only and validates; on
+    ValidationError it re-generates values for required fields still missing (in practice
+    none) and validates again, letting a repeated failure propagate.
 
-Record/replay: python mockapi.py serve --record capture.jsonl --proxy
-https://real-api.example python mockapi.py serve --replay
-capture.jsonl
+PUBLIC INTERFACE
+- HOP_BY_HOP_HEADERS: set[str] (exact membership above).
+- pluralize(name: str) -> str; import_model(spec: str) -> type[BaseModel].
+- class SampleGenerator: __init__(seed: int, refs: str = "embedded") -> None; static
+  _constraints(field: Any) -> dict[str, Any]; value(self, annotation: Any, field: Any = None,
+  *, name: str = "", depth: int = 0) -> Any; model(self, model: type[BaseModel], *, depth:
+  int = 0) -> BaseModel.
+- class MockServer: __init__(args: argparse.Namespace) -> None (builds the FastAPI app titled
+  "mockapi" with version=args.version, wires middleware, model/openapi/admin routes and the
+  record/replay catch-all); static _all_methods() -> list[str] (GET, POST, PUT, PATCH,
+  DELETE, OPTIONS, HEAD); _configure_middleware() -> None; static _make_stale(value: Any) ->
+  None; _load_fixtures() -> None; _load_persisted_state() -> None; _save_state() -> None;
+  _insert_records(resource: str, model: type[BaseModel], records: list[Any]) -> None; static
+  _id_field(model: type[BaseModel]) -> str; _register_model_routes() -> None; static
+  _reject_unknown_fields(model: type[BaseModel], payload: Any) -> None;
+  _register_admin_routes() -> None; _register_openapi_routes(filename: str) -> None; static
+  _request_key(method: str, url: str, body: bytes) -> str; _load_replay(filename: str) ->
+  None; async _replay_request(request: Request, path: str) -> Response; async
+  _proxy_request(request: Request, path: str) -> Response. State: generator, models
+  (resource -> class), resources (class name -> resource), store (defaultdict of resource ->
+  {id -> record}), initial_store, persist_path Path(".mockapi-state.json"), scenario,
+  replay (defaultdict of key -> deque), replay_lock/record_lock (asyncio.Lock), app.
+- parse_args() -> argparse.Namespace; main() -> None.
 
-"""
+ARCHITECTURE & ALGORITHMS
+- Route factories are closures (make_list/make_get/make_post/make_patch/make_delete and the
+  OpenAPI endpoint factory) so each resource gets independent handlers with correct late
+  binding.
+- The store is a plain dict-of-dicts keyed by stringified ids; persistence snapshots are
+  JSON round-trips; reset deep-copies initial_store through json.loads(json.dumps(...)).
+- Record/replay matching is exact on (method, url-with-query, sha256 of body); replays
+  consume entries in FIFO order per key.
+- All randomness flows from random.Random(seed) (plus Faker seeded with the same value), so
+  servers started with the same --seed-value serve identical data.
+
+EDGE CASES & ERROR HANDLING
+- Invalid CLI combinations fail fast via parser.error; --record without --proxy raises
+  ValueError at server construction.
+- Malformed request bodies, unknown fields and validation failures return 422 with the
+  exception text; unknown ids return 404; scenario values are validated against a fixed set.
+- Missing fixture files for a resource are skipped; a missing seed directory is fatal;
+  corrupt persisted state warns on stderr and starts fresh.
+- Faker is optional: every faker-backed path has a deterministic fallback.
+- Hop-by-hop (and host/content-length) headers never leak through the proxy in either
+  direction.
+
+NON-FUNCTIONAL
+- The server is stateless across restarts unless --stateful --persist is used, in which case
+  mutations are written atomically (tmp file + replace) after every change.
+- Deterministic sample data for a fixed seed; scenario behaviour is per-request via headers,
+  global via /_admin/scenario.
+- Binds 127.0.0.1:8000 by default (override with --host/--port); intended for local
+  development and Termux use."""
 
 from __future__ import annotations
 import argparse

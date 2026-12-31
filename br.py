@@ -1,10 +1,273 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-📦 Recursively compress/decompress files using Brotli with parallel
-processing (deletes originals by default)
+r"""PROMPT: br.py, a parallel Brotli compressor/decompressor CLI.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (Termux shebang) that recursively compresses files to a custom
+  parallel-Brotli container (.br) or decompresses them back, optionally tar-ing subdirectories
+  first, verifying round-trips, and deleting originals by default.
+- Dependencies: brotli (required); loguru (stderr logging); dh (private sibling module)
+  exporting MAX_WORKERS (default process-pool size) and SKIP_DIRS (dir names to prune);
+  rich (optional; if the import of box/Console/Panel/Progress helpers/Table/Text fails,
+  set RICH_AVAILABLE=False and print "Tip: Install 'rich' for prettier output: pip install
+  rich" prefixed with chr(0x1F4A1)).
+- Type-checking-only imports (collections.abc Callable, Iterator, Sequence) under TYPE_CHECKING.
+
+FUNCTIONAL REQUIREMENTS -- CLI SURFACE (argparse, built by _build_parser)
+- description: "Recursively compress/decompress files using Brotli with parallel processing
+  (deletes originals by default)" prefixed with chr(0x1F4E6).
+- -c/--compress: argparse.BooleanOptionalAction, default True (so --no-compress exists).
+- -d/--decompress: store_true, default False.
+- -t/--tar-subdirs-first: store_true; tar subdirectories first, then compress the .tar files
+  (compress only).
+- paths: nargs="*"; files and/or directories; if omitted, uses current directory and tars
+  subdirs first.
+- -e/--extensions: append, default None; compress only specific extensions (e.g. txt log csv);
+  compress only.
+- -q/--quality: type=int, choices=range(12), default 11.
+- -C/--chunk-size: type=int, default 4194304 (help mentions minimum 65536).
+- -v/--verify: store_true; decompress each result in memory and compare SHA-256 with the
+  source before deleting originals; compress only.
+- -k/--keep-originals: store_true; keep original files after processing.
+- -a/--allow-truncated: store_true; accept Brotli streams without an end-of-stream marker;
+  decompress only.
+- -E/--exclude: append, default []; directory/file patterns to exclude (substring match).
+- -n/--no-parallel: store_true; disable parallel processing.
+- -D/--dry-run: store_true; show what would be processed without modifying files.
+- -N/--no-skip-compressed: store_true; do not skip already-compressed extensions (dangerous);
+  compress only.
+- -y/--yes: store_true; help "Skip the confirmation prompt shown before deleting originals";
+  accepted but currently unused (no prompt is implemented anywhere).
+
+FUNCTIONAL REQUIREMENTS -- MAIN FLOW (main() takes no argv; parses sys.argv)
+- swallowed_directory(args): when no positional paths were given and the last value of
+  --exclude or --extensions contains "/" or equals "." or ".." and Path(value).expanduser()
+  is a directory, that value was eaten by the option; print
+  "Error: '{stolen}' was consumed by -e/--extensions or --exclude, so no target path was
+  provided." then "   Separate the target with --:  {prog} -c --exclude ... -- {stolen}"
+  (both prefixed with chr(0x274C), first line after "Error:" pattern above) and return 2.
+- operation = "decompress" if args.decompress else "compress". In decompress mode each of
+  -t, -e, -N, -v prints "Error: <flag> is only valid with -c/--compress" (chr(0x274C)
+  prefix) and returns 1.
+- chunk size < 65536: "Error: --chunk-size must be at least 65536 bytes" (chr(0x274C)), exit 1.
+- If no paths: paths = ["."] and compress mode forces tar_subdirs_first = True.
+- Each path is expanduser().resolve()d; nonexistent: "Error: path does not exist: {p}"
+  (chr(0x274C)), exit 1.
+- Safety: if any input directory equals its filesystem root (Path(p.anchor)) and originals
+  would be deleted (not --keep-originals, not --dry-run): "Error: refusing to run
+  destructively on the filesystem root: {p}" (chr(0x274C)), exit 1.
+- workers = 1 if --no-parallel else max(1, MAX_WORKERS); exclude_extensions = set() when
+  --no-skip-compressed else EXCLUDED_EXTENSIONS.
+- Compress: collect_compress_targets(...); --dry-run prints the dry-run report and exits 0;
+  no files and no subdirs: "Nothing to compress" (chr(0x2728)) exit 0; print header; if
+  tar mode with subdirs, run process_subdirs_with_tar; then for files print
+  "Compressing {n} files with Brotli (quality: {q})..." (chr(0x1F5DC)+chr(0xFE0F) prefix,
+  two spaces) and process_files.
+- Decompress: collect_decompress_targets; dry-run; none: "No .br files found to decompress"
+  (chr(0x2728)); header; "Decompressing {n} files..." (chr(0x1F4C2)); process; then
+  extract_decompressed_tars and, when any tar processed, "Extracted {e} tar archive(s)"
+  (chr(0x1F4E6)) with ", {f} failed" appended when failures occurred.
+- KeyboardInterrupt: "\nInterrupted by user" (chr(0x26A0)+chr(0xFE0F) plus two spaces),
+  return 130. Any other exception: "\nFatal error: {Type}: {e}" (chr(0x274C)), return 1.
+- Empty results: "Nothing processed" (chr(0x2728)), return 0. Otherwise print the rich or
+  basic report, then "Wall clock: {t:.2f}s" (chr(0x23F2)+chr(0xFE0F) plus two spaces);
+  return 0 if at least one result succeeded else 1.
+
+FUNCTIONAL REQUIREMENTS -- PROCESSING SEMANTICS
+- Container format (ParallelBrotliCompressor): 8-byte magic b"PBRT0001", then uint32
+  little-endian chunk count (written as 0 and patched after the stream), then per chunk:
+  uint32 compressed length, uint32 original length, then the brotli-compressed payload.
+  Compression splits input into chunk_size pieces compressed independently via a
+  multiprocessing.Pool of self.workers (default cpu_count()) using
+  brotli.compress(chunk, quality=quality, mode=mode). Decompression validates the magic
+  (ValueError "Not a ParallelBrotli container"), reads the count, and per chunk raises
+  OSError "Truncated chunk payload" on a short read before brotli.decompress.
+- ParallelBrotliCompressor.__init__ raises ValueError "quality must be between 0 and 11"
+  and "chunk_size should be at least 64KB". compress_file streams results in chunk order
+  via pool.imap(_compress_worker, tasks, chunksize=1) and invokes progress_callback(
+  bytes_done, total_size) per chunk. decompress_file is a @staticmethod.
+  compress_bytes round-trips through temp files.
+- compress_file_streaming: stat size 0 -> CompressionResult(success=False, error="Empty
+  file"). Compress via compress_with_parallel; when verify, decompress to a temp file and
+  compare size and SHA-256 against the source, raising ValueError "Verification failed:
+  round-trip does not match source" on mismatch. Unless keep_original, unlink the input
+  after a successful compress (original_deleted=True). On any exception the output file is
+  unlinked and a failed CompressionResult is returned with error "{Type}: {e}" (or just the
+  type name when str(e) is empty); was_tarred and verified flags are recorded.
+- decompress_file_streaming: same shape for decompression (no verify), with allow_truncated
+  forwarded; empty file -> "Empty file".
+- tar_directory: tarfile.open(output_path, "w"); tar.add(directory, arcname=directory.name);
+  optional shutil.rmtree(directory) after; returns (tar_size, True); on exception the
+  partial tar is unlinked and the exception re-raised.
+- untar_file: tarfile.open(tar_path, "r"); tar.extractall(extract_dir, filter="data") with a
+  TypeError fallback to plain extractall (older Pythons); optional tar unlink; on exception
+  prints "  Error extracting tar {name}: {e}" (chr(0x274C)) and returns False.
+- Target discovery: should_compress_file rejects symlinks, non-files, suffixes in the
+  exclusion set, ".br" and ".tar" always, and paths containing any exclude pattern as a
+  substring. find_files_to_compress walks via _scandir_glob(directory, "*", recursive=True)
+  (or per-extension globs "*" + normalized ext when -e given; a missing leading dot is
+  added); skip_subdirs keeps only files whose parent is the directory itself. Results are
+  sorted(set(...)). find_files_to_decompress globs "*.br" recursively with the same
+  symlink/pattern filters. collect_compress_targets maps explicit files through
+  should_compress_file and directories either into (subdirs-to-tar, top-level-only files)
+  when tar mode or all files otherwise; collect_decompress_targets keeps explicit .br files
+  and recurses directories.
+- process_files: builds (input, output) jobs; an existing output yields a failed result
+  "Output already exists: {name}"; runs jobs via run_jobs (compress or decompress) with a
+  rich Progress (SpinnerColumn, TextColumn "[bold cyan]{task.description}", BarColumn,
+  TextColumn "{task.completed}/{task.total}", TimeElapsedColumn) when rich is available,
+  otherwise one plain line per result "  {ok|fail} [{i}/{n}] {rel}: {detail}".
+- process_subdirs_with_tar: prints "Found {n} subdirectories to tar first" (chr(0x1F4C1)),
+  "Step 1: Creating tar archives of subdirectories..." (chr(0x1F5DC)+chr(0xFE0F), two
+  spaces), per subdir "  Tarring {name}..." (chr(0x1F4E6)) or "  {tar} already exists,
+  skipping tar creation" (chr(0x26A0)+chr(0xFE0F)); after tarring prints
+  "    Tarred {dirsize} -> {tarsize} (directory kept|directory deleted)" (chr(0x2705),
+  arrow is chr(0x2192)); step 2 header "Step 2: Compressing {n} tar files with Brotli
+  (quality: {q})..." then compress each tar (keep_original=False internally,
+  was_tarred=True) with report_tar_result lines "  {ok} [{i}/{n}] {name} -> {name}.br" and
+  "     {orig} -> {proc} ({ratio:.1f}% compression)" or "  {fail} [{i}/{n}] {name}: {error}";
+  ends with "Failed to tar {n} directories:" listing "  {bullet} {name}: {error}"
+  (chr(0x274C), bullet chr(0x2022)).
+- extract_decompressed_tars: for each successful result whose file_path.name ends with
+  ".tar.br", derive the tar path by stripping .br, require a .tar suffix and existence,
+  untar into the tar's parent (deleting the tar unless keep_tar), printing
+  "  Extracted {name}" (chr(0x1F4C2)); returns (extracted, failed, processed).
+- Output naming: compressed_output_path appends ".br"; decompressed_output_path strips a
+  trailing ".br" (when the name is longer than 3 chars) or appends ".out".
+- format_size: binary units B, KB, MB, GB, TB with "{size:.2f} {unit}" (PB fallback).
+- directory_size: sum of non-symlink file sizes under the tree via _scandir_glob.
+- _hash_file: SHA-256 over 1 MiB blocks.
+
+FUNCTIONAL REQUIREMENTS -- REPORTS
+- print_header: "{box} Brotli {Compressing|Decompressing} -- {paths}" (chr(0x1F4E6) or
+  chr(0x1F4C2), separator chr(0x2014)) plus a details line "quality: {q} | workers: {w} |
+  keep originals|delete originals" extended with " | tar subdirs first" and
+  " | verify round-trip" in compress mode; rich renders it as a cyan Panel, plain mode uses
+  "=" separators.
+- print_dry_run: "DRY RUN -- nothing will be modified ({operation})" (chr(0x1F50D),
+  chr(0x2014)), "Base: {dir}" (chr(0x1F4C1)), optional "Subdirectories to tar first: {n}
+  ({size})" listing up to 20, then "Files to be {compressed|decompressed}: {n} ({size})"
+  (chr(0x1F4C4)), a "By type:" breakdown (top 15 extension counts, "{ext:<20} {count}"),
+  and "Largest files:" (top 20 by size).
+- Rich report: a Table titled "{box} Brotli {Compression|Decompression} Results"
+  (box.ROUNDED, bold cyan title, bold white header) with columns File (cyan), Original
+  (right, yellow), Compressed/Decompressed (right, green), Ratio (right, magenta, "{:.1f}%"),
+  Time (right, dim, "{:.2f}s"), Type (center, "tar" with chr(0x1F4E6) / "file" with
+  chr(0x1F4C4)), Status (center; chr(0x1F5D1)+chr(0xFE0F)+chr(0x2705) when the original was
+  deleted, plus chr(0x1F510) when verified); top 20 successful rows sorted by original size
+  descending plus an "... and {n} more files" overflow row; a "Failed Files" table (top 10);
+  and a summary Panel: Base, Total files processed, Successful (chr(0x2705)), Failed
+  (chr(0x274C)), From tarred directories (chr(0x1F4E6)), Round-trip verified (chr(0x1F510)),
+  Originals deleted (chr(0x1F5D1)+chr(0xFE0F)), Total original size, Total compressed/
+  decompressed size, Average compression/expansion "{:.1f}%", Disk space freed (with
+  percentage) or Disk space used, Total time "{:.2f}s (avg {:.2f}s per file)".
+- Basic (no-rich) report mirrors the same numbers with "=" * 80 and "=" * 40 separators and
+  a fixed-column file table ("{name:<40} {orig:>12} {proc:>12} {ratio:>7.1f}% {time:>7.2f}s"
+  plus " [tar]"), names truncated to 37 chars + "...".
+
+PUBLIC INTERFACE (exact signatures)
+- Constants: DEFAULT_CHUNK_SIZE: int = 4 * 1024 * 1024; MIN_CHUNK_SIZE: int = 64 * 1024;
+  EXCLUDED_EXTENSIONS: set[str] containing (lowercased suffixes): .br .xz .zst .zstd .7z .gz
+  .bz2 .zip .rar .tar .tgz .tbz2 .txz .tlz .lz .lz4 .lzma .lzo .sz .snappy .zlib .deflate
+  .flac .mp3 .aac .ogg .wma .opus .m4a .wavpack .jpg .jpeg .png .gif .webp .avif .heic
+  .heif .mp4 .avi .mkv .mov .wmv .flv .webm .m4v .pdf .docx .xlsx .pptx .odt .ods .odp
+  .exe .dll .so .dylib .wasm .whl .egg .deb .rpm .apk .ipa .pyc .pyo .class .o .obj .lib
+  .a .iso .img .dmg .vdi .vmdk .qcow2
+- class ParallelBrotliCompressor: MAGIC: bytes = b"PBRT0001";
+  __init__(self, quality: int = 1, chunk_size: int = 4 * 1024 * 1024, workers: int | None =
+  None, mode: int = brotli.MODE_GENERIC, progress_callback: Callable[[int, int], None] |
+  None = None) -> None; compress_file(self, input_path: str, output_path: str) -> None;
+  decompress_file(input_path: str, output_path: str) -> None (staticmethod);
+  compress_bytes(self, data: bytes) -> bytes; _iter_chunk_tasks(self, input_path: Path) ->
+  Iterator[tuple[int, bytes, int, int]]
+- _compress_worker(task: tuple[int, bytes, int, int]) -> tuple[int, bytes, int]
+- @dataclass class CompressionResult: file_path: Path; original_size: int; processed_size:
+  int; success: bool; error: str | None = None; duration: float = 0.0; original_deleted:
+  bool = False; operation: str = "compress"; was_tarred: bool = False; verified: bool = False
+- Functions: _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]; format_size(size_bytes: float) -> str; directory_size(directory: Path) ->
+  int; compressed_output_path(path: Path) -> Path; decompressed_output_path(path: Path) ->
+  Path; relative_display(path: Path, directory: Path) -> str (relative_to with plain-str
+  fallback); _hash_file(path: Path) -> str; compress_with_parallel(input_path: Path,
+  output_path: Path, quality: int, chunk_size: int, workers: int, hash_input: bool) ->
+  tuple[int, str | None]; decompress_with_parallel(input_path: Path, output_path: Path |
+  None, hash_output: bool, allow_truncated: bool = False) -> tuple[int, str | None];
+  tar_directory(directory: Path, output_path: Path, delete_original: bool = False) ->
+  tuple[int, bool]; compress_file_streaming(input_path: Path, output_path: Path, quality:
+  int = 11, chunk_size: int = DEFAULT_CHUNK_SIZE, keep_original: bool = False, was_tarred:
+  bool = False, verify: bool = False, workers: int = 1) -> CompressionResult;
+  decompress_file_streaming(input_path: Path, output_path: Path, chunk_size: int =
+  DEFAULT_CHUNK_SIZE, keep_original: bool = False, allow_truncated: bool = False, workers:
+  int = 1) -> CompressionResult; untar_file(tar_path: Path, extract_dir: Path, delete_tar:
+  bool = False) -> bool; find_subdirs_to_tar(directories: Sequence[Path], exclude_patterns:
+  list[str] | None = None) -> list[Path]; report_tar_result(result: CompressionResult,
+  index: int, total: int) -> None; process_subdirs_with_tar(subdirs: list[Path], quality:
+  int = 11, workers: int = 4, keep_original: bool = False, chunk_size: int =
+  DEFAULT_CHUNK_SIZE, verify: bool = False) -> list[CompressionResult]; should_compress_file(
+  file_path: Path, exclude_extensions: set[str], exclude_patterns: list[str]) -> bool;
+  find_files_to_compress(directory: Path, exclude_extensions: set[str] | None = None,
+  exclude_patterns: list[str] | None = None, extensions_filter: Sequence[str] | None =
+  None, skip_subdirs: bool = False) -> list[Path]; find_files_to_decompress(directory: Path,
+  exclude_patterns: list[str] | None = None) -> list[Path]; collect_compress_targets(
+  input_paths: Sequence[Path], exclude_extensions: set[str], exclude_patterns: list[str],
+  extensions_filter: Sequence[str] | None, tar_subdirs_first: bool) -> tuple[list[Path],
+  list[Path]]; collect_decompress_targets(input_paths: Sequence[Path], exclude_patterns:
+  list[str]) -> list[Path]; get_file_type_stats(files: list[Path]) -> dict[str, int] (keys
+  are suffixes or "[no extension]", values sorted by count descending); run_jobs(jobs:
+  list[tuple[Path, Path]], operation: str, quality: int, chunk_size: int, keep_original:
+  bool, workers: int, verify: bool, allow_truncated: bool) -> Iterator[CompressionResult];
+  process_files(files: list[Path], base_dir: Path, operation: str, quality: int = 11,
+  workers: int = 4, keep_original: bool = False, chunk_size: int = DEFAULT_CHUNK_SIZE,
+  verify: bool = False, allow_truncated: bool = False) -> list[CompressionResult];
+  extract_decompressed_tars(results: list[CompressionResult], keep_tar: bool) -> tuple[int,
+  int, int]; print_results_rich(results, base_dir, operation) -> None; print_results_basic(
+  results, base_dir, operation) -> None; print_dry_run(files: list[Path], base_dir: Path,
+  operation: str, subdirs: list[Path] | None = None) -> None; print_header(operation: str,
+  input_paths: Sequence[Path], quality: int, workers: int, keep_original: bool, tar_mode:
+  bool, verify: bool) -> None; swallowed_directory(args: argparse.Namespace) -> str | None;
+  _build_parser() -> argparse.ArgumentParser; main() -> int
+- Logging wiring at import: logger.remove(); loguru sink on sys.stderr with level from env
+  LOGURU_LEVEL (default "INFO") and format "<green>{time:HH:mm:ss}</green> | <level>
+  {level: <8}</level> | <level>{message}</level>".
+- Entry point: if __name__ == "__main__": mp.freeze_support(); raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- _scandir_glob is a drop-in replacement for Path.glob/Path.rglob with identical pattern
+  semantics (*, ?, [...], whole-component ** which does not descend symlinked directories,
+  dotfiles matched) but walks with os.scandir so entries are classified without extra
+  stat calls. It raises NotImplementedError for patterns starting with "/", ValueError for
+  an empty non-recursive pattern or "**" used inside a component, and mirrors glob
+  ordering semantics via a recursive select() over pattern parts with fnmatch.translate
+  regex matchers per component.
+- Compression parallelism is per-chunk across the whole file (not per-file): the CLI
+  processes files sequentially but each file's chunks go through a fresh Pool sized
+  workers (or 1 with --no-parallel, which also disables the inner pool sizing).
+- Time accounting uses time.time() per file (CompressionResult.duration) plus a wall
+  clock around the whole run.
+- Module layout: imports, _scandir_glob, logger setup, optional rich import, constants,
+  ParallelBrotliCompressor, _compress_worker, CompressionResult, helper functions ordered
+  roughly as listed above, CLI builders, main, __main__ guard.
+
+EDGE CASES & ERROR HANDLING
+- Existing outputs are never overwritten (failed result "Output already exists").
+- Empty files fail with "Empty file"; failed compress/decompress attempts remove the
+  partial output file.
+- Symlinked files and directories are never processed; SKIP_DIRS names are pruned from
+  subdir tar discovery.
+- A truncated container raises unless --allow-truncated, in which case the partially
+  written output is kept.
+- Trailing "/" or "." / ".." option values that swallowed a path are detected before
+  anything runs (exit 2).
+- Filesystem-root inputs are refused when destructive (exit 1).
+- git-less environments are fine; no git usage. All file operations use pathlib.
+
+NON-FUNCTIONAL
+- Deletes originals only after successful processing (and verification when -v).
+- --dry-run touches nothing; it only stats and lists.
+- Output is human-oriented: emoji-prefixed lines (code points given above), rich tables
+  when available, plain aligned text otherwise; loguru logs to stderr.
+- Streaming chunk size defaults to 4 MiB with a 64 KiB floor; memory use is bounded by
+  roughly chunk_size per worker plus one output buffer."""
 
 from __future__ import annotations
 import argparse

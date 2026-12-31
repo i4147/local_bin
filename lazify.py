@@ -1,22 +1,157 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""Lazify heavy top-level imports in root-level standalone Python scripts.
+r"""PROMPT: lazify.py moves heavy top-level imports into using functions.
 
-For every root-level *.py file, find top-level imports of *heavy* modules
-(slow third-party or slow stdlib) whose every use is deferred (inside
-function/method bodies) and safe to move; then move the import statement
-into the top of each function that uses it (after the docstring).
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ AST refactoring CLI that, for every root-level *.py
+  file in a directory, finds top-level imports of heavy modules (slow stdlib or any
+  third-party module) whose every use is deferred inside function/method bodies, and moves
+  each import statement to the top of every function that uses it (after the docstring),
+  rewriting the file only when safe and verified.
+- Hard "never move" rules: any pathlib/typing/typing_extensions/__future__ import; cheap
+  stdlib; local sibling modules (other root .py files or packages in the same directory);
+  imports used at module level, in class bodies, decorators, default arguments or
+  annotations; files using eval/exec/globals()/locals()/dir()/sys.modules[__name__], star
+  imports, duplicate top-level bindings, exports listed in __all__, relative imports, or
+  lines that cannot be edited cleanly.
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux).
+- Stdlib only: argparse, ast, io.BytesIO, json, os, sys, tokenize;
+  "from __future__ import annotations".
 
-Never moves:
-  - `from pathlib import Path` / any pathlib import (explicit rule)
-  - anything from typing / typing_extensions / __future__ (explicit rule)
-  - cheap stdlib (os, sys, re, json, argparse, subprocess, ...)
-  - local sibling modules (same repo dir)
-  - imports used at module level, in class bodies, in decorators,
-    default arguments or annotations (needed at definition time)
-  - imports in files using eval/exec/globals()/locals()/dir()/
-    sys.modules[__name__], star imports, or lines that cannot be
-    edited cleanly
-"""
+PUBLIC INTERFACE (exact)
+- NEVER_ROOTS = {"__future__", "typing", "typing_extensions", "pathlib"}.
+- SLOW_STDLIB_PREFIXES: tuple of 16 dotted prefixes considered slow (>= ~10ms import):
+  unittest, importlib.metadata, email.mime, urllib.request, http.cookiejar, http.client,
+  multiprocessing, concurrent.futures, xml.etree, xml.dom, xml.sax, zipfile, tarfile,
+  logging, inspect, dataclasses.
+- STDLIB = sys.stdlib_module_names.
+- def module_is_slow(path: str) -> bool: path equals a prefix or starts with prefix + ".".
+- class ImportBinding with __init__(self, stmt, kind, root, full, names): stmt is the AST
+  node; kind is "import" or "from"; root is the first dotted segment; full is the full
+  module path (for plain imports, the first alias's dotted name); names is a list of
+  (local_name, imported_name) pairs.
+- def classify_import(stmt): ast.Import -> (ImportBinding, None) with local names
+  asname-or-first-segment and root/full from the first alias; ast.ImportFrom with a
+  level -> (None, "relative"); otherwise (ImportBinding(kind="from", root=module's first
+  segment, full=module or "", names=asname-or-name pairs), None).
+- class Usage with __slots__ ("class_body", "deferred", "func", "node") and __init__(self,
+  node, deferred, func, class_body): node is the ast.Name; deferred True only inside a
+  function body; func is the outermost enclosing top-level function (None at module
+  level); class_body True inside a class body.
+- def collect_uses(tree, name) -> list[Usage]: custom recursive walk starting at each
+  top-level statement with deferred=False, empty function stack, in_class=False. Name
+  nodes matching `name` record a Usage with the current context and are not descended.
+  FunctionDef/AsyncFunctionDef: decorators, arguments (annotations + defaults), returns
+  annotation, and type_params are walked in the ENCLOSING context; each body statement is
+  walked with deferred=True, the function pushed onto the stack, in_class=False. Lambda:
+  args and body walk in the current context (not deferred by itself). ClassDef:
+  decorators, bases, keywords, type_params in the current context; body statements with
+  in_class=True (deferred unchanged). ast.arguments: posonly/arg/kwonly annotations,
+  vararg/kwarg annotations, defaults, and kw_defaults walk in the current context. All
+  other nodes: children inherit the context.
+- def func_scope_conflict(func, name) -> bool: True when, inside func but not in nested
+  function/lambda/class scopes, `name` is bound by a Store/Del Name, mentioned in a
+  Global/Nonlocal statement, bound by an Import/ImportFrom alias (local alias = asname,
+  or first segment for plain imports, or the imported name for from-imports), an
+  except-as target, or when any star import appears anywhere inside func. Nested
+  function/lambda/class bodies are scanned with the "own scope" flag off.
+- def get_all_names(tree) -> set[str]: string constants of a top-level __all__ assignment
+  (Assign targets or AnnAssign target) whose value is a List/Tuple/Set.
+- class FileResult with __init__(self, path): attributes path, status ("clean"),
+  moved (list), reasons (list), blocked (list), new_src (None).
+- def analyze(path, local_modules, apply_edit) -> tuple[FileResult, str | None, str]:
+  full analysis/rewrite pipeline (below); returns (result, new source or None, encoding).
+- def main(): CLI wiring; entry guard "main()" with no SystemExit.
+
+ANALYSIS PIPELINE (analyze)
+- Read the file in binary; detect the encoding via tokenize.detect_encoding on
+  BytesIO(raw).readline; decode. ast.parse failures set status "skipped" with reason
+  "parse-error: {e}".
+- Skip whole file (status "skipped") when the text contains any of "eval(", "exec(",
+  "globals(", "locals()", "dir()" (reason "dynamic name access
+  (eval/exec/globals/locals/dir)") or "sys.modules[__name__]" (reason
+  "sys.modules[__name__]").
+- lines = text.splitlines(keepends=True); nl is "\r\n" when any line ends with CRLF
+  else "\n".
+- Collect top-level Import/ImportFrom statements. Imports nested in top-level Try/If
+  blocks are never moved and produce informational reasons
+  "conditional import kept: L{lineno}".
+- Compute __all__ exports and duplicate top-level binding names (same local name bound
+  by more than one top-level import).
+- Candidate filtering per top-level import: relative imports -> reason "L{lineno}:
+  relative import kept"; NEVER_ROOTS roots are silently never moved; stdlib roots are
+  only candidates when the full module path (for from-imports also each full +
+  "." + imported name, excluding "*") passes module_is_slow; roots that are local
+  sibling modules are skipped; from-imports with a "*" alias -> "L{lineno}: star import
+  kept"; any local name exported via __all__ -> "L{lineno}: exported via __all__ kept";
+  any local name duplicated -> "L{lineno}: duplicate binding kept".
+- For surviving candidates, gather all Name uses of every bound local name. Unused
+  imports are left untouched. Any use that is not deferred, or sits in a class body, or
+  has no enclosing top-level function marks the import blocked (blocked entry
+  "{first line of import source} (module-level/class-body use)"). Otherwise, when any
+  target function binds that name in its own scope (func_scope_conflict), record reason
+  "L{lineno}: name '{local}' bound in function '{func}' {emdash} kept" (emdash is
+  chr(0x2014)) and keep the import. Remaining imports go into the moves map:
+  stmt -> (ImportBinding, set of target functions).
+- No moves -> status stays "clean". With moves and apply_edit False -> status "changed"
+  with no rewrite (dry-run). res.moved records (import source segment, sorted target
+  function names).
+
+EDIT PIPELINE (apply_edit True)
+- Deletion spans: each moved import must own its whole lines: nothing but whitespace
+  before it on its first line, and after its last line only whitespace or a comment;
+  otherwise the whole file is skipped with "L{lineno}: import shares its line with other
+  code {chr(0x2014)} file skipped".
+- Insertion text: the import's source segment (a trailing same-line comment is appended
+  with two spaces), split into lines (empty interior lines dropped). Insertion point per
+  target function: after a leading string-constant docstring expression when present
+  (and the body has more statements), else before the first statement; when that anchor
+  statement starts on the same line as the def itself the file is skipped with
+  "one-line function '{name}' {chr(0x2014)} file skipped". Lines are re-indented to the
+  anchor's indentation (blank lines stay empty); all imports targeting the same
+  insertion line form one block followed by a single blank separator line.
+- Apply edits back-to-front (descending position): deleting an import span also removes
+  the following blank line when the preceding line is blank or the import was at the top
+  of the file, avoiding double blanks; insertions write each block line terminated by nl.
+- Ensure the result still ends with a newline when the original did. Re-parse with
+  ast.parse (failure -> "post-edit parse failure: {e}"); verify on the new tree that
+  every use of each moved local is still deferred with an enclosing function that now
+  contains an import binding for that name (asname/root-segment for plain imports,
+  imported name for from-imports; a star import satisfies any name); failures add
+  reasons "verify: module-level use of '{local}' after edit" or "verify: '{local}'
+  unresolved in '{func}'" and skip the file. Finally compile(new_src, path, "exec").
+  On success status "changed" and new_src is set.
+
+CLI SURFACE (main)
+- argparse with no description: positional "repo"; --apply (store_true); --limit
+  (type=int, default=0, 0 = no limit); --only (help "comma-separated file names");
+  --out-report (default "").
+- root_files: sorted *.py regular files directly in the repo directory. local_modules:
+  stems of those .py files plus names of subdirectories containing __init__.py.
+  --only filters root_files to the comma-separated subset.
+- Process files in order, stopping after --limit files (limit counts files visited, not
+  changes). With --apply, changed files are rewritten in place using the detected
+  encoding and newline="" (line endings preserved).
+- Always print one summary line: "files: {n}  changed: {c}  clean: {cl}  skipped: {s}
+  imports moved: {m}". Without --out-report, print per-file detail lines: for changed
+  files "  {basename}: {first 60 chars of import} -> {sorted function names}"; for
+  skipped files "  SKIP {basename}: {first two reasons joined by '; '}".
+- With --out-report PATH: write json.dump(..., indent=1) of {"changed": [{"file",
+  "moves": [{"import", "functions"}]}], "skipped": [{"file", "reasons"}], "kept_heavy":
+  [{"file", "kept"}]} instead of the detail lines.
+
+EDGE CASES & ERROR HANDLING
+- Syntax errors, dynamic-name-access patterns, shared lines, one-line functions,
+  post-edit parse failures, and verification failures all degrade to "skipped" with the
+  file untouched; the run continues.
+- Unused imports are never moved. Relative and conditional (try/if) imports are kept.
+- Encoding is detected per file (PEP 263) and preserved on rewrite; CRLF files keep CRLF.
+- compile() runs as a final gate so a written file is always valid Python for CPython.
+
+NON-FUNCTIONAL
+- Pure-stdlib, deterministic, no network. Dry-run by default; only --apply writes.
+  Writes are whole-file rewrites (not atomic), one file at a time, after verification.
+- Analysis is O(file AST) per import name; the edit applies all changes in a single
+  pass over the line list."""
 
 from __future__ import annotations
 import argparse

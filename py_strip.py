@@ -1,12 +1,189 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Strip comments and docstrings from Python files in place using libcst.
+"""PROMPT: py_strip.py - in-place Python comment and docstring stripper.
 
-CLI entry point; walks files or directories recursively and dispatches
-work through a multiprocessing pool.
+PURPOSE & SCOPE
+- Implement a single-file Python 3.12+ CLI (prog 'strip_comments'; shebang
+  '#!/data/data/com.termux/files/usr/bin/env python', 'from __future__ import annotations')
+  that strips comments and function/class docstrings from Python files in place using LibCST,
+  dispatching work through a multiprocessing pool.
+- Third-party: libcst (import libcst as cst at module top) and loguru (imported lazily inside
+  the functions that log: _log_walk_error, report_result, configure_logging, main).
+- Stdlib: argparse, ast, codecs, collections.deque, dataclasses, difflib, enum, functools,
+  io, os, pathlib.Path, re, shutil, signal, sys, tokenize, typing (TYPE_CHECKING, Final,
+  Literal, get_args); collections.abc and multiprocessing.pool types only under
+  TYPE_CHECKING; multiprocessing and tempfile imported lazily.
+- The __main__ guard refuses to run on Python < 3.12 (sys.exit('strip_comments requires
+  Python 3.12 or newer')) before raising SystemExit(main()).
 
-"""
+CONSTANTS
+- NUM_WORKERS: Final[int] = 8 (exact pool size); CHUNKSIZE: Final[int] = 16 (map chunk);
+  MAX_IN_FLIGHT: Final[int] = NUM_WORKERS * 8 = 64 (apply_async window); TARGET_PYTHON:
+  Final[str] = '3.12'; TARGET_VERSION: Final[tuple[int, int]] = (3, 12); PY_SUFFIXES:
+  frozenset {'.py', '.pyw', '.pyi'}; DEFAULT_EXCLUDES: frozenset {'.git', '.hg', '.svn',
+  '.tox', '.nox', '.venv', 'venv', '.eggs', '__pycache__', '.mypy_cache', '.pytest_cache',
+  '.ruff_cache', 'node_modules'}; PoolMethod = Literal['map', 'imap', 'imap_unordered',
+  'apply', 'apply_async', 'starmap'] with POOL_METHODS = get_args(PoolMethod);
+  _PRESERVED_COMMENT: regex matching a comment starting with '#' then optional whitespace
+  then 'type' or 'fmt' then ':'; _UTF8_COMPATIBLE: frozenset {'utf-8', 'utf-8-sig',
+  'ascii', 'us-ascii'}.
+
+DATA MODEL
+- class Status(enum.StrEnum): CHANGED = 'changed', UNCHANGED = 'unchanged', SKIPPED =
+  'skipped', FAILED = 'failed'.
+- @dataclass(frozen=True, slots=True) Options (picklable worker settings): dry_run: bool =
+  False; backup: bool = False; want_diff: bool = False; fallback_encoding: str | None =
+  None.
+- @dataclass(frozen=True, slots=True) FileResult: path: Path; status: Status;
+  bytes_before: int = 0; bytes_after: int = 0; comments_removed: int = 0;
+  docstrings_removed: int = 0; diff: str = ''; message: str = ''. Property bytes_saved =
+  bytes_before - bytes_after. Workers never log; the parent logs from these results so
+  loguru needs no cross-process configuration (fork and spawn safe).
+- @dataclass(slots=True) Summary: scanned, changed, unchanged, skipped, failed, missing,
+  bytes_processed, bytes_saved, comments, docstrings (ints, default 0); add(result) folds
+  one FileResult: CHANGED accumulates saved bytes, removed counts and bytes_processed;
+  UNCHANGED adds bytes_processed; SKIPPED/FAILED just count.
+- SkipFile(Exception): raised inside a worker for files to skip (not an error).
+
+LIBCST TRANSFORMER (StripCommentsAndDocstrings(cst.CSTTransformer))
+- __init__(self, *, has_shebang: bool) -> None sets comments_removed = 0,
+  docstrings_removed = 0 and a _shebang_pending flag.
+- Comments in LibCST live in whitespace nodes, so two hooks cover every position:
+  leave_EmptyLine deletes comment-only lines via cst.RemoveFromParent (counting each),
+  keeping genuinely blank lines; the first EmptyLine visited is line 1, so when
+  _shebang_pending is set and its comment starts '#!' the shebang line is spared (the flag
+  clears after the first EmptyLine either way). Comments matching _PRESERVED_COMMENT are
+  kept everywhere.
+  leave_TrailingWhitespace clears an end-of-line comment together with the whitespace in
+  front of it (comment=None, whitespace=SimpleWhitespace('')), keeping the newline and
+  counting the removal.
+- Docstrings: leave_FunctionDef and leave_ClassDef (sync/async/class alike) rewrite the
+  body via _strip_docstring(body). A docstring is the first statement of the body when it
+  is a bare plain-string expression; bytes literals and f-strings do NOT count
+  (_is_plain_string: cst.SimpleString without 'b' prefix, or cst.ConcatenatedString whose
+  both sides are plain). SimpleStatementSuite one-liners ('def f(): "doc"' or '"doc";
+  x = 1') drop the docstring, keeping the remaining statements or inserting cst.Pass when
+  none remain. IndentedBlock bodies: when the first SimpleStatementLine starts with the
+  docstring, remove it; keep any statements that shared its line; keep the rest of the
+  block; when the docstring was the only statement replace it with cst.Pass reusing the
+  original line node. Each removal increments docstrings_removed. The module docstring is
+  never touched.
+
+SINGLE-FILE PIPELINE
+- _check_declared_encoding(raw): tokenize.detect_encoding; malformed cookies are ignored
+  (the parser reports them later); a declared encoding outside _UTF8_COMPATIBLE raises
+  SkipFile('declares non-UTF-8 source encoding {declared!r}') because stripping the PEP 263
+  cookie would change file interpretation.
+- _decode_source(raw, fallback) -> (text, encoding_used, bom): NUL bytes raise
+  SkipFile('binary or non-text content (NUL bytes)'); a UTF-8 BOM is split off and returned
+  separately; UTF-8 decode; on failure without a usable fallback (None or a BOM was
+  present) raise SkipFile('not valid UTF-8 ({reason} at byte {start}); use
+  --fallback-encoding to process it'); otherwise try the fallback encoding, and on its
+  failure raise SkipFile('cannot decode as UTF-8 or {fallback}: {reason}').
+- strip_source(source: str) -> tuple[str, int, int]: cst.parse_module with
+  cst.PartialParserConfig(python_version='3.12'); visit with
+  StripCommentsAndDocstrings(has_shebang=source.startswith('#!')); return (new code,
+  comments_removed, docstrings_removed). Invalid input raises cst.ParserSyntaxError.
+- _make_diff(path, old, new): difflib.unified_diff with fromfile 'a/{path}' and tofile
+  'b/{path}', joined and guaranteed to end with a newline.
+- _make_backup(path): copy2 to '<name>.bak'; an existing backup raises
+  FileExistsError('backup already exists: {backup}') (never overwrites).
+- _atomic_write(path, data): mkstemp in the parent dir (prefix '.{name}.', suffix '.tmp'),
+  close the raw fd, write via open('wb'), flush, os.fsync, shutil.copymode, tmp.replace;
+  any error unlinks the temp (missing_ok) and re-raises.
+- _process_file(path, options) -> FileResult: read failure -> FAILED 'cannot read file:
+  {exc}'; SkipFile -> SKIPPED with the message; ParserSyntaxError -> SKIPPED 'not valid
+  Python 3.12 source'; identical output -> UNCHANGED (bytes_before = bytes_after); then a
+  safety net parses the new source with ast.parse(filename=str(path), feature_version=(3,
+  12)) - SyntaxError/ValueError/RecursionError -> FAILED 'transformed code failed
+  validation, file untouched: {exc}'; new bytes = bom + new_source.encode(encoding_used);
+  optional diff; on dry-run return the CHANGED result before writing; a non-writable file
+  (os.access W_OK) -> FAILED 'file is not writable (permission denied)'; otherwise optional
+  backup then atomic write (OSError -> FAILED 'cannot write file: {exc}').
+- process_file(path, options) -> FileResult: the picklable top-level worker entry; wraps
+  _process_file and converts any exception to FAILED 'unexpected {type name}: {exc}' so one
+  bad file can never kill the pool.
+- _init_worker(): pool initializer that sets signal.SIGINT to SIG_IGN so the parent handles
+  Ctrl-C.
+
+FILE DISCOVERY (parent)
+- _looks_like_python_script(path): first 256 bytes start with '#!' and contain 'python'.
+- _log_walk_error(error): loguru warning 'Cannot traverse {}: {}' (filename, strerror).
+- iter_python_files(targets, excludes) -> Iterator[Path]: targets resolved; an explicit
+  file always yields (any extension); directories walked with os.walk(onerror=...,
+  symlinks not followed) pruning excluded and '.egg-info'-suffixed dirnames (sorted), then
+  sorted filenames; symlinked files skipped; a file yields when its suffix is in
+  PY_SUFFIXES or it is extension-less with a python shebang; a seen-set of resolved paths
+  prevents double processing of overlapping arguments.
+
+POOL DISPATCH (iter_results(pool, method, paths, options) -> Iterator[FileResult])
+- worker = functools.partial(process_file, options=options). Per method: 'map' ->
+  pool.map(worker, list(paths), chunksize=CHUNKSIZE); 'starmap' -> pool.starmap(process_file,
+  [(path, options)...], chunksize=CHUNKSIZE); 'imap' -> pool.imap (lazy, ordered);
+  'imap_unordered' -> completion order; 'apply' -> blocking one at a time (serial);
+  'apply_async' -> submit all, keeping a deque of at most MAX_IN_FLIGHT pending
+  AsyncResults, yielding popleft().get() as the window fills and draining at the end.
+
+REPORTING
+- report_result(result, *, stats, options): CHANGED prints '{tag}{path}: {detail}' on
+  stdout where tag is '[dry-run] ' in dry-run mode and detail is either '{n:,} comments,
+  {m:,} docstrings removed' (--stats) or '{saved:,} bytes reduced ({before:,} ->
+  {after:,})'; the diff, when present, is written to stdout. UNCHANGED logs at debug,
+  SKIPPED at warning ('Skipped {}: {}'), FAILED at error ('Failed {}: {}') - all via
+  loguru to stderr.
+- print_summary(summary, *, options, interrupted=False): blank line; 'Interrupted -
+  partial results:' when interrupted; 'Files: {scanned} scanned, {changed} changed,
+  {unchanged} unchanged, {skipped} skipped, {failed} failed, {missing} missing'; 'Removed:
+  {comments:,} comments and {docstrings:,} docstrings'; 'Total space {verb}: {saved:,}
+  bytes ({pct:.1f}% of {processed:,})' with verb 'would be saved' on dry runs.
+- configure_logging(*, verbose: bool, quiet: bool): loguru.remove() then add stderr at
+  level DEBUG (verbose) / ERROR (quiet) / INFO, format '<level>{level: <8}</level> |
+  {message}'.
+
+CLI SURFACE (build_parser(); description 'Strip comments and docstrings from Python files
+in place (libcst).' and epilog "Kept: shebang, module docstring, '# type:' and '# fmt:'
+comments." are literals, not the docstring)
+- paths: positional, nargs='*', type=Path - files or directories to process recursively
+  (default: current directory).
+- -p/--pool-method: choices POOL_METHODS, default 'apply_async' - multiprocessing.Pool
+  dispatch method (default: %(default)s).
+- -n/--stats: report the number of comments and docstrings removed per file.
+- -d/--dry-run: show what would change without writing anything.
+- -D/--diff: print a unified diff of every change.
+- -b/--backup: copy each file to '<name>.bak' before modifying it (never overwrites a
+  .bak).
+- -f/--fallback-encoding: type=_codec_name (validates via codecs.lookup, argparse error
+  'unknown encoding: {value!r}'), metavar ENCODING - decode non-UTF-8 files with ENCODING
+  (e.g. cp1252) and write back in that encoding; default skips them.
+- -e/--exclude: action='append', default [], metavar DIRNAME - extra directory name to
+  skip while walking (repeatable).
+- Mutually exclusive: -v/--verbose (debug logging) and -q/--quiet (only log errors).
+
+MAIN (main(argv: Sequence[str] | None = None) -> int)
+- Parse, configure logging, build Options, then resolve targets from args.paths or
+  [Path.cwd()]; nonexistent targets log 'Path does not exist: {}' and bump summary.missing.
+- excludes = DEFAULT_EXCLUDES | frozenset(args.exclude); log 'Processing {n} target(s) with
+  8 workers (method={method}{", dry-run" if dry})' at info.
+- Inside 'with mp.Pool(processes=NUM_WORKERS, initializer=_init_worker) as pool': stream
+  iter_python_files through iter_results, folding each FileResult into the Summary and
+  reporting it; then pool.close() and pool.join(). KeyboardInterrupt sets interrupted and
+  logs 'Interrupted; files are written atomically so none are corrupted'.
+- Zero scanned files (and not interrupted) logs 'No Python files found'. Exit codes: 130
+  when interrupted, else 1 when any file failed or any path was missing, else 0.
+
+EDGE CASES & ERROR HANDLING
+- '# type:' and '# fmt:' comments, shebangs and module docstrings are always preserved;
+  f-strings and bytes literals are never treated as docstrings.
+- Files with non-UTF-8 PEP 263 cookies, NUL bytes, undecodable bytes or syntax errors are
+  skipped, not failed; validation failures leave the file untouched.
+- Empty bodies created by docstring removal get 'pass'; one-liner suites supported.
+- Workers ignore SIGINT so Ctrl-C lands in the parent; all writes atomic (temp file + fsync
+  + rename, mode preserved).
+
+NON-FUNCTIONAL
+- Fixed 8-process pool with chunk size 16 and a 64-task apply_async window (bounded
+  memory); lazy iteration everywhere; per-file work is O(file size).
+- Deterministic output (LibCST preserves formatting); bytes accounting via len() only."""
 
 from __future__ import annotations
 import argparse

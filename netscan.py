@@ -1,18 +1,183 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Track devices observed on a directly connected local network.
+r"""PROMPT: netscan.py (prog "lan-scan") tracks LAN devices in SQLite.
 
-Examples:
-    python lan_scan.py scan python lan_scan.py scan --local-subnet
-    192.168.1.0/24 python lan_scan.py watch --interval 15m
-    --local-subnet 192.168.1.0/24 python lan_scan.py diff --since 7d
-    python lan_scan.py devices python lan_scan.py alert --since 1h
-    --on new-device Active discovery is limited to a subnet that
-    exactly matches an address range assigned to a local interface.
-    This is a lightweight inventory tool, not a port scanner; it never
-    probes ports or uses raw sockets.
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI that inventories devices on directly connected
+  networks: it reads the kernel neighbor table (and optionally runs nmap host discovery on a
+  user-supplied subnet that must exactly match a local interface subnet), records devices,
+  sightings, and events (new device / hostname change / departed) into a SQLite store, and
+  offers subcommands to scan once, watch on an interval, list devices, and diff/alert events.
+- Safety invariants: never port-scans (nmap is invoked only with -sn -n for host discovery);
+  refuses active discovery unless the requested subnet exactly matches a subnet assigned to
+  a local interface; refuses networks larger than 65,536 addresses; no raw sockets.
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux).
+- Stdlib only: argparse, contextlib, datetime as dt, ipaddress, json, os, pathlib.Path, re,
+  shutil, signal, socket, sqlite3, subprocess, sys, time, typing Any; "from __future__
+  import annotations".
 
-"""
+STORAGE
+- default_store() -> Path: $XDG_DATA_HOME/lan-scan/history.db when XDG_DATA_HOME is set,
+  else Path.home()/.local/share/lan-scan/history.db.
+- open_db(path: Path) -> sqlite3.Connection: mkdir parents; connect; row_factory =
+  sqlite3.Row; PRAGMA journal_mode=WAL; executescript creating (IF NOT EXISTS):
+  - devices(mac TEXT PRIMARY KEY, first_seen REAL NOT NULL, last_seen REAL NOT NULL,
+    current_ip TEXT, hostname TEXT, names_json TEXT NOT NULL DEFAULT '[]', vendor TEXT,
+    status TEXT NOT NULL DEFAULT 'present')
+  - runs(id INTEGER PRIMARY KEY AUTOINCREMENT, observed_at REAL NOT NULL, active_discovery
+    INTEGER NOT NULL DEFAULT 0)
+  - sightings(run_id INTEGER NOT NULL, mac TEXT NOT NULL, ips_json TEXT NOT NULL,
+    hostname TEXT, PRIMARY KEY (run_id, mac), FOREIGN KEY (run_id) REFERENCES runs(id))
+  - events(id INTEGER PRIMARY KEY AUTOINCREMENT, observed_at REAL NOT NULL, kind TEXT NOT
+    NULL, mac TEXT NOT NULL, ip TEXT, detail TEXT)
+  - indexes events_time_idx ON events(observed_at) and sightings_run_idx ON
+    sightings(run_id).
+
+PUBLIC INTERFACE (exact)
+- def default_store() -> Path.
+- def open_db(path: Path) -> sqlite3.Connection.
+- def run_command(args: list[str], timeout: int = 20) -> subprocess.CompletedProcess[str]:
+  subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False).
+- def local_networks() -> list[ipaddress._BaseNetwork]: run "ip -j -4 address show" then
+  "-6" (skip non-zero exits and JSON parse failures); for each interface addr_info entry
+  take "local" and "prefixlen" (skip when either missing) and append
+  ipaddress.ip_interface(f"{local}/{prefixlen}").network, suppressing ValueError. Returns
+  [] when the ip binary is absent.
+- def validate_local_subnet(value: str) -> ipaddress._BaseNetwork: ip_network(value,
+  strict=False); ValueError raises SystemExit(f"Invalid subnet {value!r}: {exc}"); when
+  the network is not in local_networks() raise SystemExit with the exact message
+  "Refusing active discovery of {requested}: it must exactly match a subnet assigned to a
+  local interface. This tool is intended for networks you own or are authorized to
+  inventory." (single string, three sentences).
+- def parse_neighbors() -> list[dict[str, str]]: run "ip -j -4 neigh show" then "-6";
+  per row take lladdr (lowercased) and dst; state is the space-joined list (or str of the
+  value); skip rows without mac/ip, states FAILED or INCOMPLETE (case-insensitive), and
+  macs not fullmatching r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"; dedupe by (mac, ip); return
+  list of {"mac", "ip"}. When the ip binary is missing print "warning: `ip` command not
+  found; no neighbors available" to stderr and return [].
+- def lease_hostnames() -> dict[str, str]: read /var/lib/misc/dnsmasq.leases and
+  /var/lib/dnsmasq/dnsmasq.leases (errors="replace", OSError skipped); dnsmasq line
+  format "expiry mac ip hostname client-id" needs >= 4 fields; hostname must be non-empty
+  and not "*"; accept when int(expiry) == 0 or > time.time(), or when the expiry is not an
+  integer; map ip -> hostname.
+- def read_oui(path: Path | None) -> dict[str, str]: None -> {}; read the IEEE oui.txt
+  style file (errors="replace"); lines matching
+  r"\s*([0-9A-Fa-f]{2}[-:][0-9A-Fa-f]{2}[-:][0-9A-Fa-f]{2})\s+\(hex\)\s+(.+?)\s*$" map
+  the separator-stripped, uppercased 6-hex prefix to the vendor name. Unreadable file
+  prints "warning: cannot read OUI file {path}: {exc}" to stderr and returns {}.
+- def vendor_for(mac: str, oui: dict[str, str]) -> str | None: oui lookup by
+  mac.replace(":", "")[:6].upper().
+- def hostname_for(ip: str, leases: dict[str, str]) -> str | None: lease table first;
+  else socket.gethostbyaddr(ip)[0].rstrip("."), returned only when non-empty and not
+  equal to the ip; (OSError, socket.herror) -> None.
+- def nmap_discovery(network) -> None: without nmap print "warning: nmap is not
+  installed; using the existing neighbor table only" to stderr and return; networks with
+  num_addresses > 65536 raise SystemExit("Refusing active discovery of networks larger
+  than 65,536 addresses."); else run [nmap, "-sn", "-n", "-oG", "-", str(network)] with
+  timeout 300; TimeoutExpired raises SystemExit("nmap host discovery timed out.");
+  non-zero exit raises SystemExit(f"nmap host discovery failed: {stderr.strip()}").
+- def add_event(db, when: float, kind: str, mac: str, ip: str | None, detail: str |
+  None = None) -> None: INSERT INTO events.
+- def likely_randomized_duplicate(db, hostname: str | None, vendor: str | None,
+  now: float) -> bool: False unless both hostname and vendor exist; True when any device
+  row has first_seen >= now - 86400 with the same hostname and vendor (LIMIT 1 probe).
+- def scan_once(db, subnet: str | None, oui_path: Path | None) -> None: see semantics.
+- def parse_duration(value: str) -> float: argparse type; fullmatch of
+  r"\s*(\d+(?:\.\d+)?)\s*([smhd])\s*" on the lowercased value; multipliers s=1, m=60,
+  h=3600, d=86400; no match -> argparse.ArgumentTypeError("use a duration such as 15m,
+  7d, or 2h"); non-positive result -> argparse.ArgumentTypeError("duration must be
+  greater than zero").
+- def format_time(epoch: float) -> str:
+  dt.datetime.fromtimestamp(epoch).astimezone().isoformat(timespec="seconds").
+- def cmd_devices(db) -> None, def cmd_diff(db, since: float, only: str | None = None)
+  -> None, def cmd_watch(db, interval: float, subnet: str | None, oui_path: Path | None,
+  store: Path) -> None, def make_parser() -> argparse.ArgumentParser, def main() -> int.
+
+SCAN SEMANTICS (scan_once)
+- active = subnet is not None; validate the subnet and run nmap_discovery when given.
+- Observations from parse_neighbors(); leases; OUI vendors; now = time.time(). Group by
+  MAC: unique ip list and unique hostname list (hostname_for per ip).
+- When active, fetch the latest run with active_discovery = 1 and its sighting MAC set
+  (previous_macs) for departure detection.
+- INSERT a runs row (now, int(active)) and use its rowid.
+- Per MAC: ips/names sorted; current_ip = first ip; hostname = first name; vendor lookup.
+  New MAC: INSERT devices(mac, first_seen=now, last_seen=now, current_ip, hostname,
+  names_json=json.dumps(names), vendor, status 'present'); emit event kind "new_device"
+  (detail = hostname) unless likely_randomized_duplicate says a same hostname+vendor
+  device appeared in the last 24h. Known MAC: when both old and new hostnames exist and
+  differ, emit "hostname_changed" with detail "{old} -> {hostname}"; UPDATE devices SET
+  last_seen, current_ip, hostname = hostname or old hostname, names_json =
+  json.dumps(sorted(old names union new names)), vendor = COALESCE(new, vendor),
+  status = 'present'. Always INSERT a sightings row (run_id, mac, json.dumps(ips),
+  hostname).
+- Departures (only when this run is active AND a previous active run exists): for each
+  previous MAC absent now, when status is not already 'departed', set status='departed'
+  and emit event "departed" with the device's current_ip and detail "Not present in the
+  latest active discovery".
+- Commit; print "Observed {n} device(s) using active host discovery." (active) or
+  "Observed {n} device(s) from the neighbor table." (passive); in passive mode also
+  print "Note: neighbor-table observations may be incomplete; use --local-subnet for
+  bounded active discovery and departure tracking."
+
+REPORT COMMANDS
+- devices: SELECT mac, current_ip, hostname, vendor, first_seen, last_seen, status FROM
+  devices ORDER BY status, current_ip, mac. Empty -> "No devices recorded yet." Header
+  line uses fixed widths: STATUS 10, IP 39, MAC 17, HOSTNAME 25, then VENDOR. Each row
+  prints status/ip-or-dash/mac/hostname-or-dash (all clipped to their widths) and vendor
+  or dash, followed by "  first_seen={format_time} last_seen={format_time}".
+- diff (and alert): cutoff = time.time() - since; --on maps "new-device" ->
+  "new_device", "departed" -> "departed", "changed-hostname" -> "hostname_changed";
+  SELECT * FROM events WHERE observed_at >= cutoff (AND kind = selected) ORDER BY
+  observed_at, id. Empty -> "No matching events." Rows print
+  "{format_time(observed_at)}  {label}: {ip or '-'} {mac}{detail}" where label is
+  "new device" / "departed" / "hostname changed" (raw kind otherwise) and detail is
+  " {chr(0x2014)} {detail}" when present (chr(0x2014) is an em dash).
+- watch: single-instance lock at store path plus suffix ".lock" (e.g. history.db.lock)
+  created with os.open(O_CREAT | O_EXCL | O_WRONLY, 0o600); FileExistsError raises
+  SystemExit(f"Watch lock exists: {lock_path} (is another watcher running?)"); write the
+  pid. Install SIGINT/SIGTERM handlers that set a stopping flag; loop: scan_once
+  (SystemExit from a scan prints "scan error: {exc}" to stderr and continues), then sleep
+  until interval elapsed in slices of at most 1 second so signals stop promptly; on exit
+  restore the previous handlers and unlink the lock (OSError suppressed).
+
+CLI SURFACE (make_parser)
+- prog="lan-scan"; description states that the tool tracks LAN devices, that active
+  discovery requires --local-subnet to exactly match a local interface subnet, that this
+  avoids scanning networks you do not own or administer, and that no port scanning is
+  performed. Subparsers dest="command", required=True.
+- Every subcommand shares: --store (type=Path, default=default_store()) and --oui-file
+  (type=Path, help "optional local IEEE oui.txt file for vendor lookups").
+- scan (help "record one observation"): --local-subnet (help "optional directly
+  connected subnet for nmap host discovery").
+- watch (help "repeat scans until interrupted"): --interval (type=parse_duration,
+  default=parse_duration("15m")) and --local-subnet (no help text).
+- devices (help "show the device inventory").
+- diff (help "show recorded events since a duration ago"): --since
+  (type=parse_duration, default=parse_duration("7d")).
+- alert (help "print matching events; does not execute commands"): --since
+  (type=parse_duration, default=parse_duration("1h")) and --on
+  (choices ("new-device", "departed", "changed-hostname"), default "new-device").
+- main(): parse, open_db(args.store), dispatch by command (alert reuses cmd_diff with
+  args.on), always db.close() in finally; return 0. Guard:
+  raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Missing ip/nmap binaries degrade gracefully (warnings, passive data only). Bad JSON
+  from ip is skipped. Subprocess timeout on ip commands is an unhandled
+  subprocess.TimeoutExpired propagating as a traceback (default 20s); nmap has its own
+  300s timeout with a clean SystemExit.
+- Invalid subnet or non-local subnet aborts via SystemExit (exit code 1, message on
+  stderr). Watch-lock contention aborts with a clear message.
+- Departed detection only between two consecutive active runs; passive runs never mark
+  departures. Duplicate (mac, ip) neighbor rows deduplicated.
+- DNS reverse lookups failing (herror/OSError) are silent; lease files unreadable are
+  skipped; OUI file unreadable warns and yields no vendors.
+
+NON-FUNCTIONAL
+- No packets are sent by anything except the optional nmap host discovery; neighbor and
+  lease data are read-only. SQLite in WAL mode; events table indexed by time.
+- Watcher is signal-safe (prompt shutdown, lock removed in finally, handlers restored).
+- Deterministic ordering: sightings per run, events ordered by (observed_at, id),
+  devices by (status, current_ip, mac)."""
 
 from __future__ import annotations
 import argparse

@@ -1,12 +1,160 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Assemble a local, multi-repository standup summary.
+r"""PROMPT: standup.py -- "standup", a local multi-repository Git CLI
+that assembles a standup summary (Done / In progress / Blocked) from your commits since a
+time expression, WIP/blocked markers, dirty worktrees, and optionally gh open PRs, rendered
+as markdown/text/JSON with cross-run deduplication state.
 
-Requires Python 3.11+ and Git.
-The GitHub CLI (gh) is optional.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+  Requires Git; the GitHub CLI (gh) is optional. All subprocess output is captured (stderr
+  discarded); nothing is ever pushed or written except a local state file.
+- Standup semantics: commits by the configured author within the window are classified Done
+  (default), Blocked (a "Blocked-by:" trailer in the body), or In progress (WIP subjects);
+  dirty worktrees also produce an In-progress line; open PRs labeled "blocked" or
+  "waiting-for-review" feed Blocked / In progress.
 
-"""
+PUBLIC INTERFACE (exact)
+- Constants: SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules",
+  "build", "dist", "__pycache__"}; WIP_RE = re.compile(r"(?i)(?:^|\b)(?:wip|work in
+  progress)(?:\b|:)"); PR_RE = re.compile(r"\(#(\d+)\)"); TRAILER_RE =
+  re.compile(r"(?im)^Blocked-by:\s*(.+?)\s*$").
+- @dataclass Commit(sha: str, email: str, authored_at: datetime, subject: str, body: str,
+  parents: str).
+- @dataclass Repo(path: Path, name: str, common_dir: str, remote_url: str | None,
+  pr_base_url: str | None, pr_kind: str | None).
+- @dataclass Item(text: str, url: str | None = None).
+- run(args: list[str], *, cwd: Path | None = None, timeout: float = 5) ->
+  subprocess.CompletedProcess[bytes] | None: subprocess.run with stdout=PIPE,
+  stderr=DEVNULL, check=False; OSError/TimeoutExpired -> None.
+- decode(value: bytes) -> str: UTF-8 with errors="replace".
+- git_text(repo: Path, *args: str, timeout: float = 5) -> str | None: run git; None on
+  failure or nonzero exit; else decoded stripped stdout.
+- common_git_dir(path: Path) -> str | None: "git rev-parse --path-format=absolute
+  --git-common-dir" (retrying without the --path-format flag for older Git), resolving
+  relative values against the path; None on failure.
+- load_ignore_patterns(root: Path) -> list[str]: nonblank, non-comment lines of root/
+  .standupignore (UTF-8, replace); [] when missing or unreadable.
+- is_ignored(relative_path: str, patterns: list[str]) -> bool: fnmatch over "/"-normalized
+  paths; a pattern also matches as a directory prefix (candidate + "/" vs pattern ending
+  "/", or candidate equals/starts with a trailing-slash pattern).
+- remote_info(repo_path: Path) -> tuple[str | None, str | None, str | None]: "git remote
+  get-url origin"; (None, None, None) when unset; SCP-style user@host:path remotes convert
+  to https://host/path before urlsplit; github.com/www.github.com -> PR base
+  f"https://{host}/{path-minus-.git}/pull" with kind "github"; gitlab.com/www.gitlab.com ->
+  ".../-/merge_requests" with kind "gitlab"; other hosts -> (remote, None, None).
+- discover_repos(root: Path, max_depth: int) -> list[Repo]: expanduser+resolve root;
+  os.walk topdown, followlinks=False, silent OSError handler; prune SKIP_DIRS, symlinked
+  dirs, and .standupignore-ignored dirs; also stop descending at ignored directories and
+  beyond max_depth (depth = len of path parts relative to root); a directory containing
+  .git becomes a Repo (deduplicated by resolved common git dir via dict.setdefault) and is
+  not descended into; returns repos sorted by str(path).casefold().
+- get_identity(author_override: str | None) -> str | None: override (stripped, casefolded)
+  or "git config --get user.email" (casefolded); None when neither yields a value.
+- parse_datetime(value: str, local_tz: Any, now: datetime) -> datetime: aware local
+  datetimes for -- "yesterday" / "today" (local midnight); "yesterday|today H[:MM] [am|pm]"
+  (12-hour values validated 1-12, minutes <= 59, meridiem conversion hour % 12 + 12 for pm;
+  plain hours <= 23); a bare "H[:MM] am|pm" time today; "N unit ago" where unit is one of
+  minute/minutes/min/m, hour/hours/hr/h, day/days/d (60/3600/86400 seconds); ISO-8601 via
+  datetime.fromisoformat (naive values get local_tz). Invalid input raises ValueError
+  f"Unsupported --since value {value!r}. Try 'yesterday', 'yesterday 18:00', '9am', or an
+  ISO-8601 datetime."; malformed times raise f"Invalid time: {value}".
+- parse_window(value: str) -> timedelta: regex (\d+(?:\.\d+)?)\s*(m|min|minutes?|h|hours?|
+  d|days?) case-insensitive with optional surrounding whitespace; ValueError "Invalid
+  --window. Use a value such as 24h, 90m, or 2d." otherwise; m/min/minutes -> 60 s, h/
+  hours -> 3600 s, d/days -> 86400 s per unit.
+- read_commits(repo: Repo, since: datetime, author_email: str) -> list[Commit]: "git log
+  --no-merges --since={since in UTC ISO} --format=%H%x00%ae%x00%aI%x00%s%x00%b%x00%P%x00"
+  (timeout 10); split stdout on NUL bytes into 6-field groups; keep only commits whose
+  authored date parses as tz-aware, whose author email casefolds equal to author_email, and
+  whose UTC authored time is >= since (the Git filter is approximate; Python re-checks
+  exactly); subjects have "\r" replaced by " ".
+- has_uncommitted_changes(repo: Repo) -> bool: "git status --porcelain" succeeded with
+  nonempty stdout.
+- gh_pull_requests(repo: Repo) -> list[dict[str, Any]]: [] when the gh binary is absent;
+  "gh pr list --state open --limit 100 --json number,title,labels,url" (timeout 1.5); []
+  on failure or non-list JSON.
+- format_subject(subject: str, repo: Repo) -> str: rewrite "(#123)" references to
+  "[#123]({pr_base_url}/123)" when the repo has a recognized PR base URL; else unchanged.
+- state_path(root: Path) -> Path: root / ".standup-state.json".
+- load_state(path: Path) -> dict[str, list[str]]: JSON object of string keys to lists of
+  strings (others dropped); {} on OSError/JSONDecodeError.
+- save_state(path: Path, state: dict[str, list[str]]) -> None: mkdir parents; write via
+  tempfile.mkstemp(prefix ".standup-state-", dir=parent) then json.dump(indent=2,
+  sort_keys=True) + "\n" and os.replace (atomic); unlink the temp file on OSError.
+- markdown_escape(text: str) -> str: newlines and CRs to spaces, then strip.
+- render_markdown(sections: dict[str, list[Item]]) -> str: for headings "Done", "In
+  progress", "Blocked" emit "## {heading}" then "- {text}" (or "- [{text}]({url})" when
+  the item has a url).
+- render_text(sections) -> str: same headings without "##" and plain "- {text}" bullets.
+- render_json(sections) -> str: json.dumps of {heading: [asdict(item), ...]}, indent=2,
+  ensure_ascii=False.
+- main() -> int; __main__ guard: raise SystemExit(main()).
+
+CLI SURFACE (argparse; prog "standup"; description "Summarize your recent work across local
+Git repositories.")
+- roots: nargs "*", type Path, metavar ROOT, help "Directories to search (default: current
+  directory).".
+- --root: type Path, default Path.cwd(), help "Directory to search (default: current
+  directory)." (used only when no positional roots are given).
+- --since: "Start time, e.g. 'yesterday', 'yesterday 18:00', or '9am'."; --window: "Time
+  window, e.g. 24h or 90m. Mutually exclusive with --since."; --author: "Author email to
+  match (defaults to git user.email).".
+- --max-depth: int, default 5, "Maximum directory depth below root (default: 5).";
+  --format: choices ("markdown", "text", "json"), default "markdown"; --redact-paths:
+  store_true, "Use generic repo labels instead of repository directory names."; --no-gh:
+  store_true, "Do not query gh for open pull requests."; --no-state: store_true, "Do not
+  suppress commits reported by earlier runs or update state.".
+- Validation via parser.error (exit 2): "--max-depth must be zero or greater"; "--since and
+  --window cannot be used together"; f"--root is not a directory: {root}"; since/window
+  parse errors are surfaced verbatim; "Could not determine an author email; set git
+  user.email or pass --author EMAIL.".
+
+MAIN SEMANTICS
+- now = datetime.now().astimezone(); since = now - window, or parsed --since, or local
+  midnight today. Roots = positional roots (expanduser+resolve) or [--root]; repos from
+  discover_repos deduplicated across roots by common_dir. State root is roots[0];
+  prior state loads unless --no-state. --redact-paths maps each repo to the label
+  f"repo-{i+1}" (index in the discovered order); otherwise the repo directory name.
+- Each repo is inspected concurrently (ThreadPoolExecutor, max_workers = min(16, max(1,
+  len(repos)))); each inspection runs read_commits, has_uncommitted_changes, and (unless
+  --no-gh) gh_pull_requests in an inner ThreadPoolExecutor of 3 workers.
+- Per repo: already_reported = prior state SHAs (empty with --no-state); fresh = commits
+  not already reported; classify: blocked = body matches TRAILER_RE; wip = subject matches
+  WIP_RE (and not blocked); the rest are done.
+  - Done: one Item f"{repo_label}: {markdown_escape(format_subject(subject, repo))}".
+  - Blocked: f"{repo_label}: {subject}  [Blocked-by: {escaped trailer detail}]" (suffix
+    only when the trailer captured something).
+  - In progress (only when wip_commits or dirty): subject = last WIP commit's formatted
+    subject or "uncommitted changes"; detail suffix lists "N commit(s)" and/or
+    "uncommitted changes", rendered f"{repo_label}: {subject}  [{details joined ', '}]"
+    (suffix only when nonempty).
+  - PRs: only those whose casefolded label names intersect {"blocked",
+    "waiting-for-review"}; text = f"{repo_label}: PR #{number} {title}" normally (with
+    redact, or no PR base URL), or f"{repo_label}: PR [#{number}]({pr_base}/{number})
+    {title}" otherwise; destination "Blocked" when a "blocked" label exists else "In
+    progress"; the url is attached only for --format json.
+- State update (unless --no-state): key = sha256 hex of the repo's common_dir; the union of
+  previously reported SHAs and every commit SHA in this window (dedup, order-preserving),
+  truncated to the last 5000 entries.
+- Render per --format, print to stdout, save the updated state, return 0.
+
+EDGE CASES & ERROR HANDLING
+- Every subprocess call is time-boxed and failure-tolerant (None -> empty result); missing
+  git, gh, remotes, or state never abort the run.
+- Corrupt or missing state file behaves as empty; state writes are atomic and capped at
+  5000 SHAs per repo.
+- Naive ISO datetimes and all human expressions resolve in the user's local timezone;
+  commit filtering re-checks exact authored timestamps in UTC.
+- Non-directory roots, negative --max-depth, both --since and --window, and missing author
+  identity are usage errors (exit 2 via parser.error).
+
+NON-FUNCTIONAL
+- Read-only with respect to repositories; the only write is .standup-state.json (atomic,
+  sorted keys) beside the first root.
+- Concurrency: bounded thread pools (16 repos max in parallel, 3 git/gh calls per repo).
+- Deterministic ordering: repos sorted case-insensitively; sections filled in repo order.
+- --redact-paths keeps directory names out of the output for sharing."""
 
 from __future__ import annotations
 import argparse

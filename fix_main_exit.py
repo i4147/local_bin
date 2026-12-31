@@ -1,6 +1,113 @@
 #!/data/data/com.termux/files/usr/bin/env python
 # optimize this code for speed & termyx env
 # extend it to cover other syntaxes that develipers use in stead of sys.exit(main()), like main() and
+"""PROMPT: fix_main_exit.py, a LibCST-based batch refactoring CLI that
+rewrites the sys.exit(main()) statement under a script's main guard into raise
+SystemExit(main()) and removes the sys import when it becomes unused.
+
+PURPOSE & SCOPE
+- Termux-oriented single-file tool ("Optimized sys.exit(main()) refactor for Termux"). Walk
+  given files/directories for .py files, parse each with libcst, and where an
+  `if __name__ == "__main__":` block contains the exact expression statement `sys.exit(main())`
+  (a call to attribute "exit" of Name "sys" whose single argument is the zero-argument call
+  main()), replace it with `raise SystemExit(main())`. When the name "sys" has no other use,
+  strip plain `import sys` aliases from import statements (never from from-imports).
+- Dependencies: libcst (hard, incl. libcst.matchers), rich (Console, Text), loguru (imported
+  lazily inside the functions that log). No fallback if missing.
+- Start with `from __future__ import annotations`; the collections.abc Iterator import sits
+  under `if TYPE_CHECKING:`. Shebang (first line above the docstring): the Termux env path
+  /data/data/com.termux/files/usr/bin/env followed by "python". The module must execute
+  cleanly top to bottom with no stray statements before the imports.
+
+PUBLIC INTERFACE (exact)
+- console = Console(): module-level rich console used for all reporting.
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  fast drop-in for Path.glob()/Path.rglob() built on os.scandir with identical pattern
+  semantics (*, ?, [...]; dotfiles matched; whole-component **; ** never descends into
+  symlinked directories). Absolute patterns raise NotImplementedError("Non-relative patterns
+  are unsupported"). Split the pattern on "/" dropping empty and "." components; a trailing
+  "/" appends an empty component; recursive=True prepends "**"; a non-recursive empty pattern
+  raises ValueError(f"Unacceptable pattern: {pattern!r}"); "**" is valid only as an entire
+  component (else ValueError "Invalid pattern: '**' can only be an entire path component").
+  Each other component is matched with re.compile(fnmatch.translate(part)).match. Walk the
+  tree depth-first; when the remaining parts are non-empty, only directories are descended
+  into; ".." components traverse to the parent; yield nothing when root is not a directory.
+- class SysUsageVisitor(cst.CSTVisitor): counts Name nodes with value "sys" that appear
+  outside import statements (visit_Import/visit_ImportFrom set a flag that visit_Name checks);
+  result kept in attribute sys_name_count.
+- class MainGuardTransformer(cst.CSTTransformer) with __init__ setting changed=False,
+  sys_removed=False, _sys_still_needed=True, and methods:
+  _is_main_guard(node: cst.If) -> bool (libcst.matchers match of the test against
+  __name__ == "__main__" with either quoting); _is_sys_exit_main(node:
+  cst.SimpleStatementLine) -> bool (single-statement line that is the sys.exit(main())
+  expression call); _make_raise_systemexit(original: cst.SimpleStatementLine) ->
+  cst.SimpleStatementLine (body replaced by Raise(Call(Name "SystemExit", [Call(Name "main",
+  [])]))); leave_If(...) (in a main guard with an IndentedBlock body, replace every matching
+  statement line and set changed); leave_Import(...) (when _sys_still_needed is False, drop
+  ImportAlias entries whose name is the Name "sys"; removing all aliases returns
+  cst.RemovalSentinel.REMOVE; sets sys_removed and changed); leave_ImportFrom(...) (returns
+  the updated node unchanged, always).
+- def transform_source(source: str) -> tuple[str, bool, bool]: cst.parse_module
+  (cst.ParserSyntaxError re-raised as ValueError(f"parse error: {exc}")); visit with
+  SysUsageVisitor; sys counts as still needed only when sys_name_count > 1 (the rewritten
+  call itself is one use); run MainGuardTransformer with that flag injected into
+  _sys_still_needed; return (source, False, False) when nothing changed, otherwise
+  (new_module.code, True, transformer.sys_removed).
+- @dataclass(frozen=True) ProcessResult: path: Path, changed: bool, sys_removed: bool,
+  diff_bytes: int = 0, error: Optional[str] = None, skipped: bool = False.
+- def process_one_file(path: Path, dry_run: bool, make_backup: bool) -> ProcessResult: read
+  the file as UTF-8 (UnicodeDecodeError -> error="not UTF-8", skipped=True; OSError ->
+  error=str(exc)); transform (any exception -> error=str(exc)); diff_bytes is the original
+  UTF-8 byte length minus the new one (positive = bytes freed); if nothing changed or the new
+  text equals the original, return diff 0 and changed False; dry_run returns the result
+  without writing; otherwise, when make_backup is set, first write the ORIGINAL text to
+  path.with_suffix(path.suffix + ".bak"), then write the new text (OSError on write ->
+  error=f"write failed: {exc}").
+- def collect_python_files(paths: Iterable[Path]) -> list[Path]: resolve each path; a file is
+  kept when its suffix is ".py"; a directory is walked with _scandir_glob(p, "*.py",
+  recursive=True); anything else logs logger.warning("Path does not exist: {}", p); return
+  order-preserving dedupe via list(dict.fromkeys(...)).
+- def build_parser() -> argparse.ArgumentParser: description "Optimized sys.exit(main())
+  refactor for Termux", formatter_class=argparse.ArgumentDefaultsHelpFormatter. Positional
+  paths (nargs="*", type=Path, default=[Path()], help "Paths to process"); -n/--dry-run
+  (store_true, "Dry run mode"); -b/--backup (store_true, "Create .bak files"); -j/--jobs
+  (type=int, default None, "Worker threads"); -q/--quiet (store_true, "Quiet mode"; parsed
+  but does not change behavior).
+- def main() -> int: configure loguru as logger.remove() then logger.add(sys.stderr,
+  level="WARNING"); collect files; when empty print "[yellow]No Python files found.[/yellow]"
+  and return 0. Process files on a ThreadPoolExecutor(max_workers=args.jobs) via
+  as_completed, counting i from 1. A future exception prints f"[red]Error processing
+  {path.name}: {exc}[/red]"; a result with an error prints f"[red]Error {path.name}:
+  {res.error}[/red]"; both increment error_count (non-UTF-8/skipped files included). Each
+  success prints one rich row: f"[{i}/{total_files}]".ljust(10), one space, the file name
+  truncated with "..." to name_width (name_width = console.width - 10 - 12 - 4), one space,
+  and Text(str(res.diff_bytes)) styled yellow when positive (bytes freed), green when
+  negative, dim when zero. Afterward print f"[bold]Total space {color} {text}:
+  {abs(total_diff)} bytes[/bold]" where (color, text) is ("yellow", "freed") when total_diff
+  > 0, ("green", "occupied more") when < 0, else ("white", "changed"); when errors occurred
+  also print f"[red]Encountered {error_count} errors.[/red]". Return 1 when error_count else
+  0. Guard block: if __name__ == "__main__": raise SystemExit(main()).
+
+ALGORITHM INVARIANTS
+- Only the precise form sys.exit(main()) is rewritten: sys.exit with any other argument list,
+  main() with arguments, calls not wrapped in sys.exit, and matches outside the main guard
+  are untouched.
+- The guard body must be an IndentedBlock (a one-line `if __name__ == "__main__":
+  sys.exit(main())` is not rewritten).
+- Import trimming removes ImportAlias nodes whose name is the Name "sys" (with or without an
+  as-name); from-imports of sys are never touched.
+- sys is considered still needed when the visitor counts more than one "sys" Name use; with
+  zero or one uses the import may be removed.
+
+EDGE CASES & NON-FUNCTIONAL
+- Non-UTF-8, unreadable, unparseable, or unwritable files never abort the run; they are
+  reported as red error rows and flip the exit code to 1.
+- Dry-run mode performs no filesystem writes; backups are .py.bak siblings written before the
+  in-place rewrite; rewrites are plain path.write_text (not atomic).
+- Concurrency: threads via concurrent.futures; -j sets max_workers (default None lets the
+  executor choose). Results are reported in completion order.
+- Output is rich-formatted; the file-name column adapts to the terminal width."""
+
 from __future__ import annotations
 
 

@@ -1,9 +1,202 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Recursively minify JavaScript files in place using Terser.
+r"""PROMPT: ter_ser.py (CLI "terser-optimize"), a parallel,
+safety-checked in-place JavaScript minifier built on the external terser executable.
 
-"""
+PURPOSE & SCOPE
+- Implement ter_ser.py, __version__ "1.4.7": discover JavaScript files under the given
+  paths (or the current directory), minify each in place by shelling out to terser,
+  with a validate-before-replace pipeline (temp file, byte-identity and minimum-savings
+  checks, atomic replace, optional .bak backups, dry-run), multiprocessing pool, rich
+  console reporting and a summary panel.
+- Shebang: "#!/data/data/com.termux/files/usr/bin/env python" (Termux).
+- Dependencies: rich (Console; Text/Panel imported lazily inside the printing
+  functions); loguru (imported as logger and configured at module import time only:
+  logger.remove() then logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL",
+  "INFO"), format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>"); no logger calls occur elsewhere in the module); and a
+  shared sibling helper module imported at top level as "from dh import MAX_WORKERS,
+  SKIP_DIRS", where MAX_WORKERS is an int (default worker pool size) and SKIP_DIRS is a
+  frozenset[str] of built-in directory names pruned during traversal.
+- Entry: "if __name__ == '__main__': raise SystemExit(main())".
+
+FUNCTIONAL REQUIREMENTS
+- CLI (_build_parser): prog "terser-optimize", description "Minify JavaScript files in
+  place using terser. With no paths, the current directory is walked recursively."
+  - --version: action="version", "%(prog)s {__version__}".
+  - paths: nargs="*", metavar "PATH", help "Files or directories to process (default:
+    current directory)."
+  - -j/--jobs: type=_positive_int, default MAX_WORKERS, metavar "N", help "Number of
+    parallel worker processes (default: {MAX_WORKERS})."
+  - --no-parallel: store_true, help "Process files sequentially; useful on low-memory
+    Termux devices."
+  - -q/--quiet: "Suppress terser's own stdout/stderr streams."
+  - --summary-only: "Suppress per-file non-error status lines and show only the
+    summary."
+  - -v/--verbose: "Print diagnostic details for skipped files."
+  - --dry-run: "Run and validate minification without modifying any files."
+  - --backup: "Keep a <file>.bak copy before replacing each changed file."
+  - --human-bytes: "Format byte deltas and totals with binary IEC units."
+  - --no-color: "Disable ANSI colors in Rich console output."
+  - --max-errors: type=_positive_int, default None, metavar "N", help "Stop processing
+    after N file errors."
+  - --ext: append, type=_normalize_suffix, default None, metavar "EXT", help "File
+    extension to include (repeatable; replaces defaults: {sorted DEFAULT_SUFFIXES
+    joined with ', '})."
+  - --exclude-dir: append, default [], metavar "DIR", help "Additional directory name
+    to skip during traversal (repeatable)."
+  - --exclude: append, default [], metavar "PATTERN", help "Exclude files matching a
+    glob pattern; matches either the relative path or filename (repeatable)."
+  - --skip-min: argparse.BooleanOptionalAction, default True, help "Skip *.min.<ext>
+    files (default: on). Use --no-skip-min to process them."
+  - -s/--skip-single-line: store_true, default True, help "Skip files with at most one
+    line as likely already minified."
+  - --min-savings: type=_non_negative_int, default 2, metavar "BYTES", help "Minimum
+    byte reduction required to replace a file (default: 2)."
+  - --mangle / --compress: BooleanOptionalAction, default True ("Pass --mangle to
+    terser (default: on). Use --no-mangle to skip." / same for --compress).
+  - --toplevel: store_true, "Pass --toplevel to terser. Requires --mangle or
+    --compress to have any effect."
+  - --module: store_true, "Pass --module to terser (treat input as an ES module)."
+  - --ecma: type=int, default None, metavar "N", "Pass --ecma N to terser (for
+    example: 5, 2015, 2020)."
+  - --comments: default None, metavar "MODE", "Pass --comments MODE to terser (for
+    example: false, some, all)."
+  - --keep-fnames: store_true, default True, "Pass --keep-fnames to terser to preserve
+    function names."
+  - --keep-classnames: store_true; --safari10: store_true; --config-file: type=Path,
+    default None, metavar "FILE"; --terser: default "terser", metavar "PATH", "Path or
+    name of the terser executable (default: search PATH)."; --terser-arg: append,
+    default [], metavar "ARG", "Extra raw argument forwarded to terser (repeatable).";
+    --timeout: type=_positive_float, default 300.0, metavar "SECONDS", "Per-file
+    terser timeout in seconds (default: 300s)."
+- Option assembly (_options_from_namespace on a typed _CLIArgs(argparse.Namespace)):
+  roots = [Path(p) for p in args.paths] or [Path()]; suffixes = frozenset(args.ext)
+  when --ext was given else DEFAULT_SUFFIXES; skip_dirs = SKIP_DIRS | frozenset(
+  args.exclude_dir); the terser binary is resolved with shutil.which(args.terser) or
+  kept verbatim; everything else maps 1:1 into DiscoveryOptions / MinifyOptions /
+  DisplayOptions.
+- Processing loop (main): counters initialized dict.fromkeys(STATUS_TAGS, 0); jobs = 1
+  under --no-parallel else args.jobs; results consumed with 1-based index; terser's
+  captured stdout/stderr are re-emitted (console / err console) unless --quiet; each
+  result classified, counted, byte delta accumulated; total_before/total_after
+  accumulate original+new sizes for OK and DRY-RUN and original-only for SKIP;
+  per-file status printed; when counters["ERROR"] reaches --max-errors, print
+  "[red]Stopping early after reaching --max-errors={n}.[/red]" and stop; KeyboardInterrupt
+  prints "\n[yellow]Interrupted.[/yellow]" and exits 130; final rich Panel summary; exit
+  code 1 when any ERROR was recorded else 0.
+- Status classification (_classify with dry_run flag): ERROR when result.error is not
+  None; else NOCHG when no_change; else SKIP when skipped; else DRY-RUN under dry run,
+  otherwise OK.
+
+PUBLIC INTERFACE
+- StatusTag = Literal["OK", "DRY-RUN", "NOCHG", "SKIP", "ERROR"]; STATUS_TAGS tuple in
+  that order; __version__ = "1.4.7".
+- Constants: DEFAULT_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".jsm"});
+  IMAP_CHUNKSIZE = 4; DEFAULT_TIMEOUT = 300.0; COMPARE_CHUNK = 1 << 16; TERSER_SUCCESS
+  = 0; DEFAULT_MIN_SAVINGS_BYTES = 2; BYTES_PER_KIB = 1024.0; PERCENT_SCALE = 100.0;
+  MIN_TERMINAL_WIDTH = 40; MIN_FILENAME_WIDTH = 12; COLUMN_GAP = 4; BACKUP_SUFFIX =
+  ".bak"; EXIT_OK = 0; EXIT_ERROR = 1; EXIT_SIGINT = 130.
+- @dataclass(frozen=True, slots=True) DiscoveryOptions: suffixes=DEFAULT_SUFFIXES,
+  skip_dirs=SKIP_DIRS, exclude_globs=(), skip_minified=True, verbose=False.
+- @dataclass(frozen=True, slots=True) MinifyOptions: terser="terser", mangle=True,
+  compress=True, toplevel=False, module=False, ecma=None, comments=None,
+  keep_fnames=False, keep_classnames=False, safari10=False, config_file=None,
+  extra_args=(), timeout=DEFAULT_TIMEOUT, min_savings=DEFAULT_MIN_SAVINGS_BYTES,
+  skip_single_line=True, dry_run=False, backup=False, verbose=True.
+- @dataclass(frozen=True, slots=True) DisplayOptions: summary_only=False,
+  human_bytes=False, no_color=False, max_errors=None.
+- DEFAULT_DISCOVERY_OPTIONS / DEFAULT_MINIFY_OPTIONS module-level instances.
+- class ProcessResult(NamedTuple): path: Path; original_size: int; new_size: int;
+  stdout: str; stderr: str; skipped: bool; no_change: bool; error: str | None.
+- argparse type validators raising argparse.ArgumentTypeError:
+  _normalize_suffix(raw) (strip, lower, ensure leading "."; empty ->
+  "File extension cannot be empty."); _positive_int ("Expected an integer, got
+  {raw!r}." / "Value must be >= 1, got {value}."); _non_negative_int ("... >= 0 ...");
+  _positive_float ("Expected a number, got {raw!r}." / "Value must be > 0, got
+  {value:g}.").
+- Discovery: walk_files(directory, skip_dirs=SKIP_DIRS, err_console=None) (os.walk
+  topdown, followlinks=False, onerror prints a yellow warning, prune skip_dirs and
+  symlinked dirs); iter_js_files(roots, options=DEFAULT_DISCOVERY_OPTIONS,
+  err_console=None) yielding unique candidates; helpers _dedupe (resolved-path key),
+  _is_minified_name (".min{ext}" endings), _is_excluded_vendor_path (parts contain
+  both "site-packages" and "notebook"), _is_excluded_by_glob (fnmatch on the
+  root-relative posix path or the basename), _should_accept_candidate (suffix check,
+  pre-minified skip with verbose info line "info: skipping pre-minified file: ...",
+  vendor path, glob exclusion with "info: excluded by pattern: ...", symlink refusal,
+  dedupe), _iter_directory (also drops files whose intermediate relative path parts
+  contain a skip-dir name), _inspect_explicit_root (symlink/missing/not-file/dir
+  handling with yellow "warning:" lines; files are validated relative to their parent;
+  directories are resolved then walked). display_path(path) renders cwd-relative
+  paths.
+- Formatting: format_bytes(size) IEC units (B/KiB/MiB/GiB/TiB, 1024 divisor, 2
+  decimals, integer bytes, sign); format_delta(delta, *, human_bytes=False) ("0",
+  plain int, or format_bytes); _byte_delta (0 for ERROR/NOCHG/SKIP, else new minus
+  original); _delta_style (yellow when negative, green when positive, dim when zero);
+  _truncate_filename(name, max_width) appending chr(8230) when truncating.
+- Minification core: process_file(path: Path, options: MinifyOptions =
+  DEFAULT_MINIFY_OPTIONS) -> ProcessResult orchestrates _check_preconditions (strict
+  resolve -> "cannot resolve: {exc}"; stat -> "cannot stat: {exc}"; empty file ->
+  no-change; single-line skip per options; read error -> "cannot read: {exc}"),
+  _create_temp_file (tempfile.mkstemp with prefix "{stem}.", suffix "{suffix}.tmp" in
+  the target's directory, descriptor closed), _build_terser_command, _run_terser
+  (subprocess.run with capture_output, timeout, check=False, close_fds=True;
+  TimeoutExpired -> "terser timed out after {t:g}s"; FileNotFoundError -> "terser
+  executable not found: {exe!r}"; OSError -> "failed to run terser: {exc}"), return
+  code check ("terser exited with status {code}"), _validate_candidate and
+  _commit_candidate. The temp file is removed in a finally block unless it was
+  committed.
+- _build_terser_command(target, tmp_path, options): [terser]; value flags --config-file
+  / --ecma / --comments only when not None; boolean flags --mangle, --compress,
+  --toplevel (only when toplevel AND (mangle or compress)), --module, --keep-fnames,
+  --keep-classnames, --safari10; then options.extra_args; then "-o {tmp_path} --
+  {target}".
+- _validate_candidate(context, options) -> int | ProcessResult: missing temp output
+  ("terser produced no output: {exc}"), empty output ("terser produced an empty
+  file"), byte-identical output (no-change), grown output (skipped), savings below
+  options.min_savings (no-change); otherwise the new size.
+- _commit_candidate(context, new_size, *, dry_run, backup) -> (ProcessResult, bool):
+  dry run returns a non-replaced result; otherwise chmod the temp file to the original
+  mode, optionally _create_backup (shutil.copy2 to "{name}.bak"), then
+  Path.replace(target); OSError -> "failed to replace original: {exc}".
+- Reporting: _emit_terser_output (re-print captured stdout/stderr with a guaranteed
+  trailing newline); _print_status (ERROR lines "[{index}/{total}]    {filename}
+  [red]ERROR: {error}[/red]" on stderr; other statuses skipped under --summary-only;
+  otherwise a rich Text line: "[{index}/{total}]" prefix, 4-space gap, filename
+  left-justified to max(12, max(console.width, 40) - reserved) possibly truncated,
+  4-space gap, right-aligned delta styled by sign, printed with soft_wrap=True);
+  _print_summary (rich Panel titled "Run Summary": "Processed :", "Changed   :",
+  "Unchanged :", "Skipped   :", "Errored   :", "Dry-run   :" inserted third when
+  nonzero, blank line, the space line - "Total space freed: {n} bytes[ ({pct}%)]"
+  yellow when net delta negative, "Total space occupied more: ..." green when
+  positive, "Total space change: 0 bytes" dim otherwise - and "Size total: {before}
+  -> {after}" when total_before > 0; byte values use format_bytes under
+  --human-bytes).
+- Execution: _iter_results(files, options, jobs) - sequential when empty, one file or
+  jobs == 1; otherwise multiprocessing.Pool(processes=jobs).imap_unordered over
+  functools.partial(process_file, options=options) with chunksize=IMAP_CHUNKSIZE.
+- main(argv: Sequence[str] | None = None) -> int as described in FUNCTIONAL
+  REQUIREMENTS; parse_args is given a typed _CLIArgs namespace instance.
+
+EDGE CASES & ERROR HANDLING
+- Symlinks are never followed or processed (top-level symlink paths are warned and
+  skipped); nested symlinked directories are pruned.
+- Pre-minified (*.min.js style) files, single-line files and empty files are skipped
+  by default; oversized results (minification grew the file) are reported SKIP.
+- Terser failures, timeouts and missing executables become per-file ERROR results,
+  never abort the run; --max-errors bounds the damage.
+- Files are replaced only after the candidate passes every check; the replacement is
+  atomic (same-directory temp file + os.replace) and preserves the original mode.
+- Byte comparisons stream in 64 KiB chunks (COMPARE_CHUNK) and short-circuit on size
+  mismatch; single-line detection streams and stops after the second newline.
+- Duplicate paths across roots are deduplicated by resolved path.
+
+NON-FUNCTIONAL
+- Parallelism: multiprocessing pool with imap_unordered and chunksize 4; --no-parallel
+  and single-file cases fall back to a sequential loop (low-memory Termux friendly).
+- Deterministic totals; per-file isolation (each file processed independently).
+- The tool never rewrites a file it has not fully validated; backups are plain copy2
+  copies with a ".bak" suffix."""
 
 from __future__ import annotations
 import argparse

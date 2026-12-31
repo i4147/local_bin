@@ -1,10 +1,283 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Consolidate a pure-Python package or script into a single
-self-contained file.
+r"""PROMPT: consolidator.py, a pure-Python single-file app bundler CLI.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ tool (Termux shebang) with two layers: an overridable API
+  (analyze -> ConsolidationPlan, render -> str, consolidate = analyze+render+write) and an
+  argparse CLI on top. It statically discovers imports with the ast module, embeds whole
+  local packages by default, can pull in third-party packages from site directories, embeds
+  data files, and renders a zip+base64 bootstrap script that extracts itself to a temp dir
+  at run time and executes the original entry point unchanged.
+- __version__ = "1.4.7". __all__ = ["BundledModule", "ConsolidationPlan",
+  "ConsolidatorError", "PlanWarning", "analyze", "build_parser", "consolidate", "main",
+  "render"]. log = logger (loguru). stdlib only plus loguru.
+
+FUNCTIONAL REQUIREMENTS -- CLI SURFACE (build_parser)
+- Positional "entry": zero or more entries (nargs="*"); each is an entry script, a package
+  directory, or a module name (with -m). Default when omitted: current directory.
+- -o/--output (default None): output file; "-" writes to stdout; default per entry is
+  output/<name>_standalone.py. Combining --output with multiple entries is an error.
+- -m/--module (store_true): treat ENTRY as a module name, emulating python -m ENTRY.
+- -p/--add-python-path (append, metavar DIR): extra search directories; ':'-separated
+  (os.pathsep) lists allowed; repeatable.
+- -i/--include-package (append, metavar PKG): pure-Python third-party packages to bundle
+  by name or path.
+- -s/--site-path (append, metavar DIR): extra directories searched for --include-package
+  names (merged with site.getsitepackages() and getusersitepackages()).
+- -e/--exclude-module (append, metavar PAT): exclude modules/packages; fnmatch on dotted
+  names; a bare name excludes its whole subtree.
+- -I/--include-data (append, metavar SPEC): embed data files. SPEC forms: "PKG:GLOB",
+  "GLOB" (relative to the entry directory and --add-python-path roots), or an existing
+  directory/file path.
+- -E/--exclude-data (append, metavar GLOB): exclude data files (glob against
+  bundle-relative paths).
+- --include-package-data (append-style flag, nargs="*", custom _PackageDataAction,
+  metavar PKG, default []): embed non-.py files from bundled package directories; a bare
+  flag with no names means all bundled packages.
+- -M/--main-module (default None, metavar MOD): dotted module inside the entry package to
+  run as its __main__ (auto-detected when omitted).
+- -n/--no-whole-package (dest whole_package, store_false, default True): embed only
+  statically reachable modules instead of whole packages.
+- -P/--python (default None, metavar INTERP): shebang interpreter (default: the
+  interpreter running consolidator).
+- -c/--compression (choices sorted from stored/deflate/bzip2/lzma, default "deflate"):
+  payload zip compression.
+- -k/--keep-tmpdir (store_true): the generated bundle keeps its extraction directory.
+- -r/--runtime-debug (store_true): the bundle prints its extraction dir to stderr.
+- -S/--strict (store_true): fail the build on unresolved imports.
+- -N/--no-deterministic (dest deterministic, store_false, default True): embed the build
+  date instead of a fixed timestamp.
+- -d/--dry-run (store_true): print the consolidation plan (plan.summary()) and exit
+  without writing.
+- -q/--quiet, -v/--verbose: log level ERROR / DEBUG (default INFO), message format
+  "consolidator: {message}" on stderr.
+- -V/--version: action="version", version=f"consolidator {__version__}".
+
+FUNCTIONAL REQUIREMENTS -- MAIN FLOW
+- main(argv=None) parses, configures logging, builds entries = list(args.entry) if given
+  else ["."]; --output with more than one entry logs "--output cannot be combined with
+  multiple entries" and returns 2. Per entry: --dry-run runs analyze(...) with all CLI
+  options and prints plan.summary(); otherwise consolidate(entry, output=args.output or
+  _default_output_name(entry), ...). ConsolidatorError is logged and sets exit code 2;
+  KeyboardInterrupt returns 130.
+- _default_output_name(entry): package dir -> package name via _find_package_dir; file ->
+  stem; a stem that is not an identifier becomes re.sub(r"\W+", "_", stem) or "bundle";
+  result is "output/{stem}_standalone.py".
+
+FUNCTIONAL REQUIREMENTS -- ANALYZE SEMANTICS (analyze)
+- Entry resolution: directory (or module_mode with a directory) -> _find_package_dir:
+  the directory itself when it has __init__.py, else its unique child package directory
+  (skipping dot-dirs, __pycache__, *.egg-info/*.dist-info); zero candidates raises
+  "{directory} is not a package and contains no package", multiple raise "{directory}
+  contains multiple packages ({names}); pass one explicitly". The package dir name is the
+  entry module (validated dotted). Module mode with a name: the name is validated and
+  located in the search paths. Otherwise the entry must be an existing file
+  ("entry script not found: {entry}"); its parent becomes a search root and its basename
+  the in-bundle entry archive path.
+- Search paths: entry root(s) + --add-python-path roots (+ cwd for module mode), deduped,
+  resolved. Import scanning is iterative over a work queue: each embedded module is parsed
+  (tokenize.detect_encoding + ast.parse; failures record a "parse" warning
+  "could not parse {path}: {exc}") and its imports harvested by _ImportScanner.
+- _ImportScanner(ast.NodeVisitor): visit_Import records each alias as a strict chain (every
+  dotted prefix); visit_ImportFrom resolves relative levels against the module's package
+  (level 0 = absolute; impossible levels record "dynamic" warnings), records the base as a
+  strict chain and each non-"*" alias as a loose import; visit_Call detects
+  __import__/import_module/importlib.import_module with a literal string argument (strict
+  chain) and warns "dynamic" otherwise ("static analysis cannot see it (whole-package
+  embedding covers dynamic imports within bundled packages)").
+- handle_import: already bundled -> skip; matches --exclude-module (either strictly
+  required or found on disk) -> "excluded" warning "matches an exclusion pattern but is
+  imported by {importer}; the bundle will fail if that import executes"; located under a
+  search path -> embed (whole top-level package directory when whole_package, else just
+  the module file); tops in {"__main__", "__builtins__", "builtins", "__future__"} and
+  sys.stdlib_module_names are ignored; third-party requests embed on demand; unresolved
+  strict imports produce "unresolved" (top-level, message suggests --add-python-path /
+  --include-package) or "broken" (submodule missing inside a bundled package) warnings.
+- _locate implements regular packages (dir with __init__.py), plain modules (<top>.py) and
+  namespace packages (dirs without __init__.py, all portions kept).
+- Whole-package embedding (_walk_tree): recursive os.scandir, entries sorted by name,
+  skipping dot-entries, __pycache__, *.egg-info and *.dist-info, detecting symlink loops;
+  only .py files are embedded (non-importable names record a "note" warning "skipping
+  non-importable file {file}"); encountering .so/.pyd/.dylib files raises
+  ConsolidatorError "package {top!r} contains compiled extension(s): {listing}.
+  condolidator bundles pure-Python packages only; exclude the offending subtree with
+  --exclude-module if it is unused." (the misspelling "condolidator" is intentional
+  fidelity to the original message). Duplicate module names record a "conflict" warning
+  "module {name!r}: keeping {existing}, ignoring duplicate at {file}".
+- __main__ synthesis for package entries (ensure_main_module): bundle archive path is
+  "<pkg dotted-as-paths>/__main__.py". With --main-module MOD: MOD.py or MOD/__init__.py
+  must exist inside the package (else ConsolidatorError "--main-module {override!r}: not
+  found in package {pkg!r} (tried {module_file} and {package_init})"); the synthetic
+  source is 'import runpy as _runpy' + a run_module call with run_name="__main__" and
+  alter_sys=True. Without it: a real __main__.py is embedded; else the first existing of
+  main.py, cli.py, app.py, run.py gets the runpy shim; else an __init__.py defining or
+  importing main (ast-checked: FunctionDef/AsyncFunctionDef named main, ImportFrom alias
+  main, or Assign to name main) gets a shim that imports the package and calls main()
+  (SystemExit "package {pkg} has no callable main()" when absent); else ConsolidatorError
+  "package {pkg!r} has no __main__.py and no obvious entry point (tried main.py, cli.py,
+  app.py, run.py, and {pkg}.main()); add a __main__.py, define a main() in __init__.py,
+  or pass --main-module". Namespace-package entries without __main__.py raise (cannot
+  synthesize for namespace packages). Dependencies of synthetic mains are imported
+  strictly with importer "<synthesized {pkg}.__main__>".
+- Third-party resolution (_resolve_thirdparty): requests may be paths (dir -> package,
+  file -> module) or names searched in --site-path dirs + site dirs (package dir with
+  __init__.py, then <name>.py, then bare dir). Missing names raise "--include-package
+  {name!r}: package not found in: {searched dirs}". When a local copy was already
+  bundled, a "note" warning says the third-party entry was ignored.
+- Data collection (_collect_data): --include-package-data "*" selects every bundled
+  package dir; named packages not in package_dirs get a "note" warning. Package data walks
+  skip .py files and excluded module subtrees. --include-data specs are parsed by
+  _parse_data_spec ("PKG:GLOB" where PKG is a bundled package, a directory under a data
+  root, or an existing directory; bare GLOB relative to the data roots; an existing dir
+  embeds its whole tree under its name; an existing file is placed at the bundle root by
+  name; an unresolvable prefix warns "note" and is skipped). Exclusion globs always
+  include **/__pycache__/**, **/*.pyc, **/*.pyo, **/*.pyd, **/*.egg-info/** and
+  **/*.dist-info/** plus --exclude-data. Globs use a custom translator: "**/" -> optional
+  directory prefix, "**" -> .*, "*" -> [^/]*, "?" -> [^/], anchored, cached per pattern.
+  A data file colliding with a module archive records "conflict" ("the module wins");
+  duplicate bundle paths record "conflict" ("bundle path {archive!r} already provided by
+  {existing}; ignoring {source}").
+- Warnings are deduped and sorted by (kind, message). strict mode raises
+  ConsolidatorError "strict mode: {n} unresolved import(s):" listing every warning of
+  kind "unresolved" or "broken".
+
+FUNCTIONAL REQUIREMENTS -- RENDER & OUTPUT
+- render(plan, *, python=None, compression="deflate", runtime_debug=False,
+  keep_tmpdir=False, deterministic=True): unknown compression raises "unknown compression
+  {c!r}; expected one of {sorted list}". Members: entry script (script mode, at its
+  basename), every module at its archive path (dotted name with "." -> "/" plus
+  "/__init__.py" for packages or ".py" for modules), synthetic files, then data files
+  (never overwriting). Zip infos use date_time from _zip_timestamp (SOURCE_DATE_EPOCH
+  when it is all digits, via time.gmtime with year clamped to >= 1980; else (1980, 1, 1,
+  0, 0, 0) when deterministic; else localtime), create_system = 3, external_attr =
+  (0o755 when the source file is executable else 0o644) << 16 (synthetic bytes 0o644),
+  and the chosen compress_type. The zip is base64-encoded and emitted as 4-space indented
+  76-char quoted chunks joined by newlines ('    ""' when empty) into @@BUNDLE@@.
+- Header block above the bootstrap: "# " + "=" * 74; "# consolidator self-contained
+  bundle"; "# entry    : {module (python -m emulation) | entry -> bundle:/archive | path}";
+  "# modules  : {n} (top-level: {sorted top names or -})"; "# data     : {n} file(s)";
+  "# built by : consolidator(python {platform.python_version()}, {compression})";
+  "# synthetic: {names}" when synthetic files exist; "# built at : ..." (SOURCE_DATE_EPOCH
+  value when deterministic, else a timestamp line only when non-deterministic); "#";
+  "# Running this file extracts the bundle into a private temp dir,"; "# prepends it to
+  sys.path and executes the entry point unchanged."; "# Debug: CONSOLIDATOR_DEBUG=1
+  Keep files: CONSOLIDATOR_KEEP=1"; "# " + "=" * 74.
+- Final text: "#!{interpreter}\n{header}\n{body}" where interpreter = python or
+  sys.executable or "python3".
+- write_output(text, output): output None or "-" writes to stdout and returns None;
+  otherwise parent dirs are created, the file is written utf-8 with newline="\n", and
+  chmod 0o755 applied when the text starts with "#!".
+- consolidate(entry, output=None, **options): unknown option names raise TypeError
+  "unknown consolidate() arguments: {sorted names}"; analyze options (add_python_path,
+  module_mode, include_packages, site_paths, exclude_modules, include_data,
+  include_package_data, exclude_data, whole_package, strict, main_module) and render
+  options (python, compression, runtime_debug, keep_tmpdir, deterministic) are split and
+  forwarded. Every plan warning is logged. When a file was written and its stem is in
+  sys.stdlib_module_names, a warning about shadowing the stdlib module is logged, then
+  info "wrote {path} ({human size}, {n} modules, {n} synthetic, {n} data files)"
+  (sizes via B/KiB/MiB/GiB humanization).
+
+FUNCTIONAL REQUIREMENTS -- GENERATED BUNDLE BEHAVIOR
+- The bundle body is a fixed bootstrap template with @@BUNDLE@@ (the quoted base64
+  chunks), @@ENTRY_PATH@@ (repr of the entry archive or None), @@ENTRY_MODULE@@ (repr of
+  the module name or None), @@KEEP@@ and @@DEBUG@@ (True/False literals). The bootstrap
+  must be exactly this program (imports first: atexit, base64, io, os, runpy, shutil,
+  sys, tempfile, zipfile and from pathlib import Path):
+  _BUNDLE = (@@BUNDLE@@); _ENTRY_PATH/_ENTRY_MODULE constants; _KEEP = @@KEEP@@ or env
+  CONSOLIDATOR_KEEP == "1"; _DEBUG = @@DEBUG@@ or env CONSOLIDATOR_DEBUG == "1";
+  a module-global _IS_FORKED_CHILD = False flipped by _mark_forked_child registered via
+  os.register_at_fork(after_in_child=...) inside try/except (AttributeError,
+  NotImplementedError); class BundleError(RuntimeError); _validate_member(name) that
+  rejects empty, absolute, NUL-containing ("\x00" as an escape sequence in the generated
+  source) and ".", ".." or empty path components with BundleError("unsafe bundle member
+  {name!r}"); _extract_bundle() that mkdtemps with prefix "consolidator-", base64-decodes
+  _BUNDLE, extracts every member through _validate_member (Path(root).joinpath of the
+  split name), creating parents, copying with shutil.copyfileobj, and chmodding to the
+  zip's mode when it has any owner bit (else 0o644), rmtree-ing the root and re-raising
+  on any exception; _cleanup(root) that rmtrees unless running as a forked child;
+  _bootstrap() that extracts, does sys.path.insert(0, root), prints
+  "consolidator: extracted to {root}" to stderr when _DEBUG, and registers _cleanup via
+  atexit unless _KEEP; then: when __name__ in ("__main__", "__mp_main__") run
+  _bootstrap(); when __name__ == "__main__": runpy.run_module(_ENTRY_MODULE,
+  run_name="__main__", alter_sys=True) when a module entry is set, else
+  runpy.run_path(str(Path(_CONSOLIDATOR_ROOT) / _ENTRY_PATH), run_name="__main__").
+- Extraction is to a fresh tempfile.mkdtemp; the temp dir is removed at interpreter exit
+  unless CONSOLIDATOR_KEEP=1 or --keep-tmpdir was used, and never from forked children.
+
+PUBLIC INTERFACE (exact signatures)
+- class ConsolidatorError(Exception)
+- @dataclass(frozen=True, slots=True) class PlanWarning: kind: str; message: str;
+  __str__ returns "[{kind}] {message}"
+- @dataclass(frozen=True, slots=True) class BundledModule: name: str; source: Path;
+  is_package: bool; property archive_path -> str
+- @dataclass class ConsolidationPlan: entry: Path; entry_module: str | None;
+  entry_archive: str | None; search_paths: tuple[Path, ...]; modules:
+  dict[str, BundledModule]; data_files: dict[str, Path]; package_dirs:
+  dict[str, tuple[Path, ...]]; warnings: list[PlanWarning]; synthetic_files:
+  dict[str, bytes] = field(default_factory=dict); summary() -> str (aligned key/value
+  lines for entry, search, modules (first 20 + more), synthetic, packages, data files
+  (first 12 + more) and warnings)
+- def analyze(entry: str | Path, *, add_python_path: Sequence[str | Path] = (),
+  module_mode: bool = False, include_packages: Sequence[str | Path] = (), site_paths:
+  Sequence[str | Path] = (), exclude_modules: Sequence[str] = (), include_data:
+  Sequence[str] = (), include_package_data: Sequence[str] = (), exclude_data:
+  Sequence[str] = (), whole_package: bool = True, strict: bool = False, main_module:
+  str | None = None) -> ConsolidationPlan
+- def render(plan: ConsolidationPlan, *, python: str | None = None, compression: str =
+  "deflate", runtime_debug: bool = False, keep_tmpdir: bool = False, deterministic: bool
+  = True) -> str
+- def write_output(text: str, output: str | Path | None) -> Path | None
+- def consolidate(entry: str | Path, output: str | Path | None = None, **options: Any)
+  -> Path | None
+- def build_parser() -> argparse.ArgumentParser; def main(argv: Sequence[str] | None =
+  None) -> int
+- class _PackageDataAction(argparse.Action): __call__ extends the destination list with
+  the given names, or with ["*"] when invoked with no values.
+- Constants: _DETERMINISTIC_TIMESTAMP = (1980, 1, 1, 0, 0, 0); _DEFAULT_DATA_EXCLUDES as
+  listed above; _COMPRESSIONS = {"stored": ZIP_STORED, "deflate": ZIP_DEFLATED, "bzip2":
+  ZIP_BZIP2, "lzma": ZIP_LZMA}; _BINARY_SUFFIXES = {".so", ".pyd", ".dylib"};
+  _IGNORED_TOPS = {"__main__", "__builtins__", "builtins", "__future__"};
+  _STRICT_WARNING_KINDS = {"unresolved", "broken"}; _ENTRY_CANDIDATES = ("main", "cli",
+  "app", "run"); _ANALYZE_KEYS/_RENDER_KEYS frozensets backing consolidate(); a module
+  level _GLOB_CACHE dict for compiled data globs.
+- Supporting dataclasses (private but load-bearing): _Located(name, file, is_package,
+  top_package_dir, namespace_dirs), _ThirdPartyPackage(name, path, is_dir), _ScanResult
+  (imports set of (dotted name, strict flag), notes), _ImportScanner(ast.NodeVisitor)
+  with visit_Import/visit_ImportFrom/visit_Call.
+- Entry point: if __name__ == "__main__": raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Layered design: analyze() returns a complete, serializable plan; render() turns a plan
+  into text; consolidate() glues them. Keep these three public and independent.
+- Import discovery is static (ast), breadth-first over a deque work queue, never
+  executing bundled code; namespace-package portions are all embedded so dynamic imports
+  inside them keep working.
+- Determinism: fixed zip timestamp (or SOURCE_DATE_EPOCH), sorted archive members,
+  stable warning ordering; output is byte-identical for identical inputs unless
+  --no-deterministic.
+- zip+base64 payload keeps the single file printable and diffable; the 76-char chunk
+  wrapping and 4-space indent are part of the format.
+
+EDGE CASES & ERROR HANDLING
+- Missing entry script/package, ambiguous package dirs, unfindable --include-package
+  names, compiled extensions inside bundled packages, namespace packages without
+  __main__, and strict-mode unresolved imports all raise ConsolidatorError (CLI exit 2).
+- Unreadable files raise ConsolidatorError "cannot read {path}: {exc}".
+- Relative imports beyond the package or outside any package produce "dynamic" warnings,
+  never crashes. Files that fail to parse produce "parse" warnings and are still bundled.
+- Excluded-but-imported modules produce "excluded" warnings explaining the bundle may
+  fail at runtime.
+- Data files never override module archives; first data source for a path wins.
+- Output "-" streams to stdout; output directories are created as needed.
+
+NON-FUNCTIONAL
+- Pure stdlib + loguru; no execution of bundled code at build time.
+- The generated file is executable (chmod 0o755) and runs on Python 3.11+; extraction is
+  to a private temp dir cleaned at exit (CONSOLIDATOR_KEEP=1 to keep; CONSOLIDATOR_DEBUG=1
+  to trace). Forked children never delete the shared extraction dir.
+- Performance: embedding is bounded by total source size; base64 expands the payload by
+  ~4/3; zip deflates it first."""
 
 from __future__ import annotations
 import argparse

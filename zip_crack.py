@@ -1,6 +1,133 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
 
+r"""PROMPT: zip_crack.py, a multiprocessing wordlist brute-forcer
+for password-protected ZIP files with progress reporting.
+
+PURPOSE & SCOPE
+- Single-file Termux/Linux CLI (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env). Given one or more .zip files (or a directory
+  walked recursively) and a wordlist, it tries every wordlist password against the first
+  archive member, spread over a process pool, and reports the found password or failure.
+- Third-party dep: loguru, used only for a module-level logger reconfiguration on
+  import: logger.remove() then logger.add(sys.stderr, level=os.environ.get(
+  "LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level:
+  <8}</level> | <level>{message}</level>"); all user-facing output uses print.
+- zipfile, zlib and multiprocessing are imported lazily inside the functions that use
+  them; zlib is also a module-level import for the worker exception tuple.
+
+SHARED GLOB HELPER
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/Path.rglob() that walks the tree with os.scandir
+  (entries classified from directory data, no extra stat() calls); pathlib pattern
+  semantics: *, ?, [...] and whole-component ** wildcards; dotfiles are matched; **
+  never descends into symlinked directories; recursive=True prepends a ** component
+  (rglob behavior); raises NotImplementedError if the pattern starts with "/", ValueError
+  for an empty non-recursive pattern or for ** embedded in a larger component; ".." parts
+  are traversed literally, never pattern-matched; yields nothing when root is not a
+  directory; de-duplicates (keeping first occurrence) when two ** components occur.
+
+PUBLIC INTERFACE
+- Constants: DEFAULT_BATCH_SIZE: Final[int] = 2000; DEFAULT_UPDATE_INTERVAL:
+  Final[float] = 5.0.
+- @dataclass CrackResult with success: bool = False; password: str | None = None;
+  tested_count: int = 0; start_time: float = field(default_factory=time.time);
+  end_time: float | None = None; property elapsed -> float returns (end_time or
+  time.time()) - start_time; property pps -> float returns tested_count / elapsed when
+  elapsed > 0 else 0.0.
+- format_duration(seconds: float) -> str: divmod int seconds by 3600 then 60; format
+  f"{hours}h {minutes}m {secs}s" when hours > 0, f"{minutes}m {secs}s" when minutes >
+  0, else f"{secs}s".
+- check_password_batch(zip_path: Path, passwords: list[str]) -> tuple[str | None, int]:
+  open a single zipfile.ZipFile and, for each password (counting every attempt), try to
+  open the FIRST archive member (zf.filelist[0].filename) with pwd=pwd.encode() and
+  read one byte; success returns (pwd, attempts-so-far); a wrong password raises
+  RuntimeError, zipfile.BadZipFile or zlib.error and is skipped; any other exception
+  aborts the whole batch silently; returns (None, attempts) when nothing matched.
+- get_wordlist_batches(path: Path, batch_size: int) -> Generator[list[str], None,
+  None]: stream the wordlist (utf-8, errors="ignore"), yielding lists of up to
+  batch_size stripped, non-empty lines; stops at the first empty batch.
+- count_lines(path: Path) -> int: count lines by iterating the file opened in binary
+  mode.
+- brute_force_zip(zip_path: Path, wordlist_path: Path, num_processes: int | None =
+  None, batch_size: int = DEFAULT_BATCH_SIZE, update_interval: float =
+  DEFAULT_UPDATE_INTERVAL) -> CrackResult: when the zip or the wordlist does not exist
+  print the corresponding error line and return a default CrackResult(); open the zip
+  and print a warning when no member has flag bit 0 set (not password protected), or
+  return a default CrackResult() on zipfile.BadZipFile; num_processes = num_processes
+  or multiprocessing.cpu_count(); print the counting/total/start banner lines; then run
+  a multiprocessing.Pool(processes=num_processes) feeding
+  pool.starmap(check_password_batch, ((zip_path, batch) for batch in
+  get_wordlist_batches(...))) -- accumulate tested counts; on a found password set
+  success/password/end_time, pool.terminate() and break; otherwise at most once per
+  update_interval seconds print a carriage-return progress line (no trailing newline)
+  f"Progress: {progress:6.2f}% | Tested: {tested:10,} | Speed: {pps:8.1f} p/s |
+  Elapsed: {duration}" where progress is tested/total*40 (a 0-40 scale) when total > 0
+  else 0; KeyboardInterrupt and any other Exception print their messages and set
+  end_time; the finally block sets end_time when still unset; afterwards print the
+  result block (success or failure line, total time, total tested, average speed,
+  separator of 40 dashes); return the CrackResult.
+- build_parser() -> argparse.ArgumentParser: description "Optimized Zip Brute-Forcer
+  for Python 3.11+"; positional zip_file (nargs="*", type=Path, help "Path(s) to the
+  protected zip file(s); directories are scanned recursively (default: current
+  directory)"); -w/--wordlist (type=Path, default=Path("wordlist.txt"), help "Path to
+  the password wordlist"); -p/--processes (type=int, default None, help "Number of
+  parallel processes (default: CPU count)"); -b/--batch-size (type=int, default
+  DEFAULT_BATCH_SIZE, help "Passwords per worker batch"); -i/--interval (type=float,
+  default DEFAULT_UPDATE_INTERVAL, help "Status update interval in seconds").
+- collect_zip_files(paths: list[Path]) -> list[Path]: directory -> sorted
+  _scandir_glob(path, "*.zip", recursive=True); file -> itself; missing path prints
+  f"warning: path not found: {path}" to stderr; de-duplicate by resolved path keeping
+  first-seen order.
+- main(argv: list[str] | None = None) -> int: parse; inputs default to [Path()]; no
+  zips found -> print "No zip files found." and return 1; run brute_force_zip per zip
+  with the CLI options; a failed or exception-raising crack sets exit code 1; process
+  all files; return the exit code.
+
+EXACT OUTPUT STRINGS (emoji via chr() code points)
+- Error lines: chr(0x274C) + " Error: Zip file not found: {zip_path}", chr(0x274C) +
+  " Error: Wordlist not found: {wordlist_path}", chr(0x274C) + " Error: Invalid zip
+  file.", and "\n\n" + chr(0x274C) + " Unexpected error: {e}".
+- Warning lines: chr(0x26A0) + chr(0xFE0F) + two spaces + "Warning: Zip file does not
+  appear to be password protected." and "\n\n" + chr(0x26A0) + chr(0xFE0F) + two
+  spaces + "Interrupted by user.".
+- Banner: chr(0x1F50D) + " Counting passwords in {name}..." then chr(0x1F4CA) + "
+  Total passwords to test: {n:,}" then chr(0x1F680) + " Starting attack with {n}
+  processes..." then a line of 40 "=" characters.
+- Result block: "\n" + 40 "="; chr(0x2705) + " SUCCESS! Password found: {password}"
+  or chr(0x274C) + " FAILED. Password not found in wordlist."; chr(0x23F1) +
+  chr(0xFE0F) + two spaces + "Total time: {duration}"; chr(0x1F522) + " Total tested:
+  {n:,}"; chr(0x26A1) + " Average speed: {pps:.1f} passwords/second"; 40 dashes.
+
+ENTRY POINT
+- Standard guard: if __name__ == "__main__": raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Work distribution: the wordlist is streamed lazily into batches of batch_size
+  passwords; each (zip_path, batch) tuple is one pool task, so memory stays bounded by
+  one batch and the zip is re-opened per batch.
+- Password test = decrypt-then-read-one-byte of the first member via zipfile; correct
+  passwords are detected by successful decryption rather than CRC (zlib errors mark
+  wrong passwords).
+- On success the pool is terminated immediately so remaining batches never run.
+
+EDGE CASES & ERROR HANDLING
+- Missing zip, missing wordlist and invalid zip each print their error line and return
+  an unsuccessful CrackResult without crashing the batch loop in main().
+- KeyboardInterrupt mid-attack is caught: the run ends with the interrupted message and
+  a normal result summary; main still reports failure via exit code 1 unless a password
+  was found first.
+- Blank wordlist lines are skipped; the wordlist is read with errors="ignore"; an empty
+  or single-entry archive is handled by the generic exception path (batch returns
+  None).
+- Progress percentage is capped at the 0-40 scale by construction (40-column bar
+  fraction).
+
+NON-FUNCTIONAL
+- Bounded memory (one batch in flight per worker, generator-fed); progress updates at
+  most every update_interval seconds using end="\r" overwriting; deterministic word
+  order; exit code 0 only when every zip was cracked."""
+
 from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field

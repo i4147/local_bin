@@ -2,6 +2,221 @@
 # move_imports.py - lazify (default), hoist (--reverse) or remove unused (--clean) imports.
 # Analysis and edits use libcst. No docstrings or annotated fields are relied upon,
 # so the script keeps working after comments/docstrings/annotations are stripped.
+r"""PROMPT: mi.py, a libcst import mover CLI (lazify/hoist/clean).
+
+PURPOSE & SCOPE
+- Single-file tool "move_imports" (file mi.py) for Linux and Termux/Android; shebang
+  "#!/data/data/com.termux/files/usr/bin/env python"; VERSION = "3.0.0".
+- Three modes over Python sources, all powered by LibCST (hard dependency "import libcst as
+  cst"; libcst.helpers.get_full_name_for_node and libcst.metadata providers imported lazily):
+  default "lazy" moves top-level imports into the functions that use them; "--reverse" hoists
+  function-level imports to module top; "--clean" removes unused imports. Preview-only unless
+  --apply; applied runs are journalled and revertible with --undo.
+- Robustness principle (documented in the file header comment): analysis and edits must rely
+  only on LibCST structure, never on docstrings or annotation fields, so the tool keeps working
+  on code stripped of comments/docstrings/annotations.
+
+FUNCTIONAL REQUIREMENTS
+- Exit codes: 0 ok; 1 when --check is set and any file would change; 2 on any per-file or
+  usage-collected error; 130 on KeyboardInterrupt during the run loop.
+- Scan: positional paths (default ["."]); directories are walked for .py/.pyw files (symlinks
+  skipped, SKIP_DIRS pruned, sorted traversal); explicit files must be .py/.pyw and non-symlink
+  (otherwise stderr "error: not a Python file or directory: {raw}" and error count).
+  __init__.py files are skipped unless -i/--include-init.
+- Preview output per file (unless -q/--quiet or --json): the path, then "  {line}: {action}"
+  for each change, and with -v also "  kept {line}: {import}: {reason}". Final summary line:
+  "{files} scanned, {changed} {changed|would change}, {total} import(s), {errors} error(s)".
+- --json prints a list of {"path", "changes", "kept", "error"} objects (json.dumps indent=2)
+  instead of per-file output (summary still suppressed; the report replaces it).
+- -d/--diff prints a unified diff per changed file (headers "a/{path}" / "b/{path}", every line
+  newline-terminated), ANSI-colored when enabled: prefixes "+++"/"---" bold (code 1), "@@"
+  cyan (36), "+" green (32), "-" red (31), wrapped as ESC[{code}m...ESC[0m.
+- Color default "auto": on only when stdout is a tty, "NO_COLOR" is unset, and TERM != "dumb";
+  --color choices are auto/always/never.
+- Apply path: rewritten bytes are journalled (see ARCHITECTURE), then written atomically;
+  failures are reported as "error: {path}: write failed: {exc}" and clear the change list.
+- Undo: --undo restores the most recent apply session; per file prints "restored {path}";
+  refuses (error "edited since it was rewritten; not overwriting", exit 2 with the remaining
+  manifest kept) when the current file no longer hashes to the recorded post-rewrite sha;
+  "nothing to undo" prints and exits 1 when no session exists.
+- Ctrl-C mid-run prints "interrupted; files already written can be reverted with --undo" to
+  stderr and exits 130.
+- CLI validation: "--jobs must be at least 1"; "--backup needs --apply"; "--force needs
+  --reverse or --undo"; passing both --undo and --force discards the undo and runs a forced
+  reverse (re-hoist), matching the --force help text.
+
+PUBLIC INTERFACE
+- Constants: VERSION = "3.0.0"; STATE_DIR = ".move_imports"; MAX_BYTES = 8 * 1024 * 1024;
+  SKIP_DIRS frozenset {.git, .hg, .svn, .bzr, __pycache__, .mypy_cache, .pytest_cache,
+  .ruff_cache, .tox, .nox, .venv, venv, env, .env, node_modules, build, dist, .eggs,
+  site-packages, .idea, .vscode, .cache} union {STATE_DIR}; NEVER_LAZY = {"os", "sys",
+  "pathlib"}; SIDE_EFFECT_MODULES = ("readline", "rlcompleter", "matplotlib.pyplot",
+  "mpl_toolkits.mplot3d", "seaborn"); KEEP_MARKERS = ("noqa", "side effect", "side-effect",
+  "side_effect", "not lazy", "not-lazy", "keep at module level", "keep-at-module-level",
+  "required at import time"); KEEP_LOCAL_MARKERS = ("noqa", "circular", "keep local",
+  "lazy import"); DYNAMIC_CALLS = {"eval", "exec", "globals"}; STDLIB =
+  frozenset(sys.stdlib_module_names); IDENT = re.compile(r"[A-Za-z_]\w*"); IMPORT_NODES =
+  (cst.Import, cst.ImportFrom); PLANNERS = {"lazy": plan_lazy, "reverse": plan_hoist,
+  "clean": plan_clean}.
+- class Result: __init__(self, path) sets path, error=None, new_data=None, old_sha="", diff="",
+  changes=[], kept=[].
+- class Imp: one alias of one import statement; __init__(self, node, alias) derives full =
+  alias.evaluated_name, asname = alias.evaluated_alias, bound = asname or full.split(".")[0],
+  is_from, level = len(node.relative) for ImportFrom else 0, module (dotted module of an
+  ImportFrom via get_full_name_for_node, else the full dotted import), root =
+  module.split(".")[0]; property signature -> (is_from, level, module, full, asname); property
+  text -> canonical rendering "from {'.' * level}{module} import {full}[ as {asname}]" or
+  "import {full}[ as {asname}]".
+- class Collector(cst.CSTVisitor): __init__(self, scan_strings); attributes imports (list of
+  import nodes), globals, exports, strings (sets), dynamic, dynamic_all (bools); visits
+  Import/ImportFrom to collect, Global to record names, SimpleString to harvest identifiers
+  when scan_strings, Assign/AnnAssign/AugAssign targeting __all__ and Calls of
+  __all__.append/__all__.extend to collect exports (recursive through lists/tuples/sets/
+  concatenations and string additions; anything else sets dynamic_all), Calls of
+  eval/exec/globals to set dynamic.
+- class Info: __init__(self, source, scan_strings=False) wraps the parsed module in
+  libcst MetadataWrapper and resolves ScopeProvider, ParentNodeProvider, PositionProvider;
+  keeps the source lines split on \r\n|\r|\n; builds Collector facts; builds uses: dict keyed
+  (id(import node), bound name) -> list of accesses that resolve to that import; unresolved:
+  Counter of names accessed with no referents. Methods: ancestors(node) (generator of
+  (node, parent) pairs), text_of(node) (source lines joined, lowercased), line_of(node),
+  top_level(node) (statement line whose parent is the Module), guarded(node) (True inside
+  Try/TryStar/ClassDef, or inside an If that is not exactly "if TYPE_CHECKING:" guarding the
+  import directly; False inside functions), in_signature(access) (annotation or any FunctionDef
+  ancestor above the statement body), outer_function(scope) (outermost FunctionScope whose node
+  is a FunctionDef, walking up to the global scope).
+- class Rewriter(cst.CSTTransformer): __init__(self, drop, add, top); removes dropped aliases
+  from Import/ImportFrom nodes (dropping the whole statement with cst.RemoveFromParent when no
+  alias remains; fixing the trailing comma when a parenthesized ImportFrom shrinks); strips a
+  dangling semicolon from shrunken SimpleStatementLine/SimpleStatementSuite; prunes emptied
+  statement lines while carrying their comments forward (into the next statement's leading
+  lines, or the block/module footer), substituting cst.Pass() for an emptied IndentedBlock;
+  leave_FunctionDef inserts the added import statements right after the (possibly split-off)
+  docstring, converting a SimpleStatementSuite body to an IndentedBlock when needed;
+  leave_Module prunes and inserts hoisted top imports after the docstring and after any
+  contiguous run of top-level import statements (a blank leading line is added when inserting
+  directly after a docstring with no import run in between).
+- class Journal: __init__(self, state) sets folder = state /
+  "{strftime %Y%m%d-%H%M%S}-{time.time_ns()}" and records = []; write(self, result,
+  side_backup) guards and persists per the ARCHITECTURE section.
+- Functions (signatures as in source, untyped): selected(imp, opts); protected(info, imp,
+  opts, is_init, module_name); plan_clean(info, imports, opts, is_init, module_name, result);
+  plan_lazy(...same...); import_line(node, aliases); direct_in_scope(info, node, force);
+  plan_hoist(...same as plan_clean...); is_docstring(stmt); prune(statements); process(job);
+  run_jobs(jobs, workers); walk(root, excludes); excluded(path, root, excludes);
+  scan_project(roots); atomic_write(path, data, mode); save_manifest(folder, records);
+  undo(state); paint(diff); build_parser(); main(argv=None); guard
+  "if __name__ == '__main__': sys.exit(main())".
+- argparse (prog "move_imports", description "Lazify, hoist or remove Python imports. Previews
+  unless --apply is given.", parsed with parse_intermixed_args): paths nargs="*" default
+  ["."]; mutually exclusive -r/--reverse, -x/--clean, -u/--undo; mutually exclusive -a/--apply,
+  -c/--check; -f/--force (help: "with --reverse (or --undo): hoist every import found directly
+  in a function or class body, skipping the safety checks (markers, name clashes, builtins)");
+  -d/--diff; -b/--backup; mutually exclusive -3/--third-party and --stdlib; -e/--exclude
+  (append, metavar GLOB); -i/--include-init; -s/--scan-strings (help: "keep names that appear
+  inside any string (getattr, mock.patch)"); --root (type=Path, project root for cross-module
+  scanning and the state dir); -j/--jobs int default min(4, os.cpu_count() or 1); -v/--verbose;
+  -q/--quiet; --json; --color choices auto/always/never default auto; --version
+  "%(prog)s {VERSION}".
+
+ARCHITECTURE & ALGORITHMS
+- Mode selection: mode = "reverse" if --reverse else "clean" if --clean else "lazy"; opts dict
+  {"mode", "constraints", "local", "third_party", "stdlib", "scan_strings", "force"}.
+- Import selection (selected()): local = relative import (level > 0) or root module in the
+  local-module set; --third-party keeps only non-local non-stdlib; --stdlib keeps only
+  non-local stdlib; default keeps everything.
+- Shared keep-reasons (protected(), checked in order; matching returns the reason string):
+  any KEEP_MARKERS substring in the lowercased statement text -> "marked by comment"; dotted
+  name (module.full for from-imports, full otherwise) equal to or a submodule path of a
+  SIDE_EFFECT_MODULES entry -> "known side-effect module"; file calls eval/exec/globals ->
+  "file uses eval/exec/globals"; __all__ not statically resolvable -> "__all__ is dynamic";
+  bound name in __all__ -> "exported by __all__"; bound name seen in a scanned string (only
+  with -s) -> "name appears in a string"; another module imports this name (or star-imports
+  this module, keyed by module name / package dir name) -> "imported by another module";
+  relative import inside __init__.py -> "relative re-export in __init__.py"; "import x as x"
+  -> "explicit re-export".
+- plan_clean: skip imports that are used or unselected; then protected(); then guarded() ->
+  "conditional, try-guarded or class-level"; remaining are dropped with change lines
+  "{line}: remove {imp.text}"; kept lines record "{line}: {imp.text}: {reason}". Returns
+  (drop, {}, []).
+- plan_lazy: only top_level imports; after protected(), further reasons in order: root in
+  NEVER_LAZY -> "os/sys/pathlib always stay at top"; the bound name has not exactly one
+  module-level assignment -> "name is bound more than once"; name declared global anywhere ->
+  "declared global somewhere"; no uses -> "no use found (see --clean)"; then per use: inside a
+  signature/annotation -> "used in a function signature or decorator"; used at module or class
+  level -> "used at module or class level"; the using function rebinds the name -> "target
+  function rebinds the name"; otherwise the function is a move target. Survivors are removed
+  at the top and re-inserted into each target function (change line "{line}: move {imp.text}
+  -> {sorted function names}"). Returns (drop, add, []) where add maps id(function def node)
+  to rebuilt import statement lines.
+- plan_hoist: only imports sitting directly in a function body (or, with --force, class
+  bodies too; without force, functions not nested inside if/try/with/for/while). Keep-reasons
+  in order: KEEP_LOCAL_MARKERS in text -> "marked by comment"; __future__ or side-effect
+  module -> "must stay where it is"; same bound name imported with differing signatures ->
+  "name is imported in different ways"; name declared global or a builtin -> "global
+  declaration or builtin name"; the name is also bound at module level by a different node ->
+  "module level already binds the name"; the owning function rebinds it -> "function rebinds
+  the name"; a non-top-level module-level import of the same name exists -> "a conditional
+  module-level import exists". Reasons are ignored under --force. Survivors are dropped from
+  their scope and inserted at the top (dedup by signature; skipped when an identical top-level
+  import already exists); change lines "{line}: hoist {imp.text}". Returns (drop, {}, top).
+- import_line(node, aliases) rebuilds a standalone cst.SimpleStatementLine from an import node
+  and alias subset (commas and semicolons reset to MaybeSentinel.DEFAULT; ImportFrom parens
+  removed).
+- process(job) with job = (path string, opts dict): reject files over MAX_BYTES ("file is
+  larger than the size limit"); read bytes, record sha256; decode with the encoding from
+  tokenize.detect_encoding; return early when "import" does not appear in the source; build
+  Info; collect Imp objects for every alias of every plain Import/ImportFrom (star imports and
+  __future__ from-imports excluded); module_name = parent directory name for __init__.py else
+  stem; run the planner; when nothing changes, return; otherwise rewrite via
+  Rewriter(drop, add, top), bail out silently if the code is byte-identical, re-encode with
+  the original encoding, compile() it (dont_inherit=True) as a syntax gate, and re-analyze:
+  newly-unresolved names (Counter difference against the original) abort with "rewrite would
+  leave names undefined: {names}". The unified diff is stored on the result. Any exception is
+  captured as result.error = "{type name}: {exc}" with changes cleared.
+- run_jobs(jobs, workers): ProcessPoolExecutor(max_workers=min(workers, len(jobs))) mapping
+  process() when workers > 1 and more than one job; on OSError/ImportError/
+  NotImplementedError/RuntimeError prints "warning: process pool unavailable ({exc}); running
+  sequentially" to stderr and finishes the remaining jobs in-process.
+- scan_project(roots): walks every root (no excludes), collecting local module names
+  (directory name for packages, stem otherwise) and cross-module constraints from ImportFrom
+  statements: for each, key = last dotted component of the module (or the package directory
+  name for relative imports), recording "*" for star imports and the imported names
+  otherwise; unparseable files print "warning: cannot scan {path}: {ExceptionType}".
+- Journal/undo: state dir is (args.root or cwd).resolve() / STATE_DIR; each apply session is a
+  timestamped subfolder holding "{index:05d}.bin" originals, a manifest.json list of
+  {"path", "saved", "sha" (sha256 of the new bytes)} written atomically with mode 0o600;
+  Journal.write refuses hard-linked targets ("refusing to replace a hard-linked file") and
+  files whose hash changed since analysis ("file changed during processing"), optionally
+  writes a ".bak" (next free ".bakN" suffix), then atomically replaces the file preserving its
+  mode. undo() picks the lexicographically last session folder with a manifest, restores each
+  file whose current bytes differ (only when they still hash to the recorded sha), deletes
+  blobs as consumed, keeps failed records in the manifest (exit 2), else removes the manifest
+  and folder (exit 0).
+- atomic_write(path, data, mode): tempfile.mkstemp in the target directory (prefix
+  ".{name}.", suffix ".tmp"), write + flush + os.fsync, chmod, os.replace, temp unlinked in a
+  finally block.
+
+EDGE CASES & ERROR HANDLING
+- Files over 8 MiB, undecodable sources, LibCST parse failures, and rewrite regressions all
+  become per-file errors, never abort the run.
+- Hard-linked and concurrently-modified files are never overwritten by --apply.
+- Symlinked files and directories on SKIP_DIRS are never walked; __init__.py is protected by
+  default (relative re-export rule plus --include-init gate).
+- Star imports and __future__ imports are never moved or removed.
+- --check never writes; --backup only matters with --apply; jobs fall back to sequential
+  processing on sandboxed platforms where fork/exec pools are unavailable.
+- Output encodings are preserved (PEP 263 detection; re-encoded on write).
+
+NON-FUNCTIONAL
+- Determinism: sorted walks, stable change ordering per file, timestamped session folders with
+  nanosecond disambiguation.
+- Atomicity: every write goes through mkstemp + fsync + os.replace; manifest is written first
+  so a crash between manifest and file write is detectable via sha mismatch on undo.
+- Analysis never mutates the tree before planning; the rewrite is a single LibCST transform.
+- Parallelism: process pool across files (plan/rewrite is CPU-bound); workers default to
+  min(4, cpu_count)."""
+
 from __future__ import annotations
 import argparse
 import builtins

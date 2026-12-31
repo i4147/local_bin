@@ -1,30 +1,128 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-mini-black: single-file Python formatter demonstrating proposed Black
-changes.
+r"""PROMPT: mini_black.py -- "mini-black", a stdlib-only single-file
+Python formatter that demonstrates proposed Black changes: a tokenize-based formatting engine
+(spacing, quotes, blank lines, indentation), git-ref ratchet mode, interactive apply, an
+incremental mtime/size/hash cache, and pyproject.toml validation with typo hints.
 
-NOT a drop-in Black replacement.
-Standard library only.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python"),
+  standard library only. NOT a drop-in Black replacement: no line splitting/wrapping (the
+  line-length setting is parsed but intentionally unused by the engine); multi-line
+  expressions collapse to one line; slice-colon handling is heuristic; walrus/match/
+  f-string/magic-trailing-comma edge cases are not all handled.
+- Implemented formatting rules: 4-space indentation (re-derived from INDENT/DEDENT), no
+  trailing whitespace, double quotes for simple strings, spaces around binary operators, no
+  space around "=" in keyword arguments/defaults, no space inside brackets, one space after
+  "," and ":", blank-line normalization (two blank lines before top-level def/class, one
+  before nested), exactly one trailing newline.
+- Must include the shared repo helper _scandir_glob(root: Path, pattern: str, *, recursive:
+  bool = False) -> Iterator[Path]: drop-in for Path.glob()/rglob() (same semantics for *, ?,
+  [...], whole-component **, dotfiles matched, ** never descends symlinked dirs) implemented
+  with os.scandir(); raises NotImplementedError for leading "/", ValueError for embedded "**"
+  components and for an empty non-recursive pattern.
 
-Implemented rules: - 4-space indentation, no trailing whitespace -
-Double quotes for simple strings (via string normalizer) - Spaces
-around binary operators, no space around `=` in kwargs/defaults - No
-space inside brackets; space after `,` and `:` - Blank-line
-normalization (2 before top-level def/class, 1 before nested) -
-Trailing newline
+PUBLIC INTERFACE (exact)
+- @dataclass Config(line_length: int = 88, normalize_strings: bool = True, ratchet:
+  Optional[str] = None, interactive: bool = False, verbose: bool = False).
+- class FormatError(Exception).
+- class FormatCache: __init__(self, path: Optional[Path] = None) -> None (default path
+  ".black-cache.json"; loads existing JSON, tolerating JSONDecodeError/OSError as empty);
+  get(self, file: Path, version: str) -> Optional[str] -- returns the stored content hash
+  only when version matches and the file's current st_mtime and st_size match the entry;
+  set(self, file: Path, version: str, content_hash: str) -> None -- records
+  {"version", "mtime", "size", "hash"} keyed by the resolved path str; save(self) -> None --
+  write_text(json.dumps(data, indent=2)), suppressing OSError.
+- ratchet_ranges(file: Path, git_ref: str) -> Optional[list[tuple[int, int]]]: subprocess
+  "git diff --unified=0 {git_ref} -- {file}" (capture, text, timeout 5, check False); None on
+  subprocess failure or nonzero exit; otherwise parse every "@@ -a,b +c,d @@" hunk header
+  into (c, c + count) with count defaulting to 1.
+- Constants: BINARY_OPS = {+, -, *, /, //, %, **, @, &, |, ^, <<, >>, ==, !=, <, >, <=, >=};
+  AUGMENTED = {+=, -=, *=, /=, //=, %=, **=, @=, &=, |=, ^=, <<=, >>=, :=}; BINARY_WORDS =
+  {and, or, in, is}; KNOWN_KEYS = {line-length, target-version, skip-string-normalization,
+  skip-magic-trailing-comma, preview, exclude, include, extend-exclude, force-exclude,
+  required-version}; VERSION = "mini-black-1.0.0".
+- _normalize_string(tok_str: str) -> str: regex ^([rRbBfFuU]*)("|')(.*?)\2$ (DOTALL); keep
+  the token unchanged when already double-quoted, when the body contains a double quote, or
+  when the body has a backslash AND an unescaped single quote; otherwise re-emit as
+  prefix + '"' + body + '"'.
+- _should_space(prev, curr, prev_prev, paren_depth, bracket_stack) -> bool: the spacing
+  oracle over tokenize tokens -- always space before COMMENT; never before ",", ";", ")",
+  "]", "}", or ":"; never between a NAME and "(" or "["; never after "(", "[", "{"; never
+  around "."; after ":" space unless the innermost bracket is "[" (slice); after "," always
+  space; around "=" space only at paren_depth == 0 (statement-level assignment); around
+  AUGMENTED ops always; before a BINARY_OPS prev token space, except unary +, -, ~, *, **
+  when the token before it is an opener, comma, colon, another operator, or a NEWLINE; after
+  a BINARY_OPS curr token space, except unary +, -, ~ after openers/commas/colons/operators
+  or the keywords return/yield/not/and/or/if/while/assert, and except * / ** directly after
+  "(" or ","; around BINARY_WORDS always; NAME NAME, NAME NUMBER, NAME STRING, and
+  NUMBER/STRING NAME pairs always space; otherwise no space.
+- format_source(src: str, config: Config) -> str: normalize CRLF/CR to LF; tokenize with
+  tokenize.generate_tokens (TokenError -> raise FormatError(str(e))). Single-pass emit with
+  state: indent_stack [0] (INDENT pushes +1, DEDENT pops), paren_depth and bracket_stack
+  updated on "([{" / ")]}" tokens, pending_blanks from blank NL lines at line start,
+  statement-kind tracking (first NAME token of a statement classified def/class/import/from/
+  other; "async" waits for the following def; a leading "@" OP means decorator), COMMENT
+  tokens start the line and are appended after two spaces, strings pass through
+  _normalize_string when config.normalize_strings, and a space is emitted between two tokens
+  when _should_space says so (skipping when the buffer already ends with a space). NEWLINE
+  flushes the logical line and resets token/bracket/statement state; ENDMARKER and the end
+  flush the last line. flush_line decides blank lines: strip trailing empty lines from the
+  output first; 0 blanks after a decorator line and before a decorator; 2 blanks before a
+  top-level def/class (indent 0) and 1 before a nested def/class; 2 after a top-level
+  def/class statement and 1 after a nested one; otherwise at most 1 blank from pending
+  blanks. Lines start with 4 * indent spaces. The result joins with "\n" and appends a final
+  "\n" when nonempty.
+- show_diff(original, formatted, filename) -> str: difflib.unified_diff (keepends) with
+  fromfile "a/{filename}", tofile "b/{filename}".
+- interactive_apply(original, formatted, filename) -> bool: False when identical; print the
+  diff, prompt input("Apply? [y/N] "), EOFError -> False, accept "y"/"yes" (lowercased).
+- load_config(path: Path) -> Config: tomllib load of pyproject.toml (missing file or any
+  parse exception -> defaults); read data["tool"]["black"]; warn on stderr for every unknown
+  key as f"warning: unknown key [tool.black].{k}" plus a hint " " + chr(8212) + " did you
+  mean {match!r}?" when difflib.get_close_matches(k, KNOWN_KEYS, n=1, cutoff=0.6) finds one;
+  apply "line-length" (int) and "skip-string-normalization" (inverts normalize_strings).
+- _iter_py_files(paths: list[Path]) -> Iterator[Path]: plain files need suffix ".py";
+  directories expand via _scandir_glob(p, "*.py", recursive=True) skipping any path with a
+  .git, __pycache__, .venv, or venv component.
+- process_file(path, config, cache: Optional[FormatCache], check_only: bool) -> tuple[bool,
+  bool] (changed, errored): read UTF-8 (OSError -> stderr "error: {path}: {e}", (False,
+  True)); sha256 of the original; when a cache hit matches, return (False, False); format
+  (FormatError -> stderr error, (False, True)); when config.ratchet is set, fetch
+  ratchet_ranges and (when available) merge via _apply_ratchet; when changed: interactive
+  mode prompts per file (writing and cache.set only on accept), otherwise write unless
+  check_only, then cache.set with the sha256 of the FORMATTED text.
+- _apply_ratchet(original, formatted, ranges) -> str: line-wise merge keeping original lines
+  except 1-based line numbers inside any [start, end) range; when the line counts differ,
+  conservatively return the original unchanged.
+- main(argv: Optional[list[str]] = None) -> int; __main__ guard: sys.exit(main()).
 
-Proposed features demonstrated: --ratchet GIT_REF format only lines
-changed since a git ref --interactive/-i prompt before applying
---no-cache skip the .black-cache.json (config) typo-detecting
-validation of pyproject.toml
+CLI SURFACE (argparse; prog "mini-black")
+- paths: nargs "*", default [Path()].
+- --check ("Exit 1 if changes are needed; don't write"); --diff ("Print a unified diff to
+  stdout"); --line-length: int, default None; --interactive / -i ("Prompt before applying
+  each file"); --ratchet: metavar GIT_REF, default None ("Only format lines changed since
+  GIT_REF"); --no-cache: store_true; --config: type Path, default Path("pyproject.toml").
+- Flow: load_config(args.config); --line-length overrides; --interactive/--ratchet flow into
+  Config. cache = None when --no-cache else FormatCache(). Collect files; empty -> stderr
+  "No Python files found." and return 0. --diff mode: per file read (errors="replace"),
+  format, print the unified diff when nonempty and mark changed; errors count. Normal mode:
+  process_file per file; --check prints "would reformat {f}" for changed files. Save the
+  cache. Exit codes: 123 when any file errored; 1 when --check and any file would change; 0
+  otherwise.
 
-Limitations (vs real Black): - No line splitting/wrapping for long
-lines - Multi-line expressions are collapsed to one line - Slice `:`
-detection is heuristic (inside `[...]`) - Doesn't handle all edge
-cases (walrus, match statements, f-strings, type annotations in all
-positions, magic trailing commas, ...)
+EDGE CASES & ERROR HANDLING
+- Unbalanced tokens raise FormatError (reported as per-file errors, never aborting the run).
+- Ratchet merge bails out to the original when formatting changed the line count.
+- Corrupt or unwritable cache degrades to no caching.
+- pyproject.toml parse failures silently use defaults; unknown [tool.black] keys warn with a
+  closest-match hint instead of failing.
+- Comment lines are preserved with two separating spaces and never lose their line.
 
-"""
+NON-FUNCTIONAL
+- Deterministic pure-function formatting; identical input yields identical output.
+- Incremental cache keyed by resolved path with VERSION + mtime + size + content hash.
+- Stdlib only (tokenize, difflib, hashlib, tomllib); no third-party deps; runs on Termux.
+- --check is CI-friendly (exit 1), 123 reserved for hard errors, mirroring real Black."""
 
 from __future__ import annotations
 import argparse

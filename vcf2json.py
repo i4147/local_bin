@@ -1,12 +1,111 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Convert a vCard (.vcf) file to JSON or CSV.
+r"""PROMPT: vcf2json.py, a CLI that converts vCard (.vcf) files to
+JSON or CSV, unescaping vCard values and honoring quoted separators.
 
-CLI entry point; unescapes vCard property values and splits unquoted
-separators before writing the chosen format.
+PURPOSE & SCOPE
+- Single-file Termux/Linux CLI (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env). It parses one or more .vcf files (or a
+  directory walked recursively), converts each to a structured card list, and writes
+  JSON (default) or CSV next to the input, optionally deleting the input afterwards.
+- Third-party dep: loguru, used only for a module-level logger reconfiguration on
+  import: logger.remove() then logger.add(sys.stderr, level=os.environ.get(
+  "LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level:
+  <8}</level> | <level>{message}</level>"); all user-facing output uses print.
 
-"""
+SHARED GLOB HELPER
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  drop-in replacement for Path.glob()/Path.rglob() that walks the tree with os.scandir
+  (entries classified from directory data, no extra stat() calls); pathlib pattern
+  semantics: *, ?, [...] and whole-component ** wildcards; dotfiles are matched; **
+  never descends into symlinked directories; recursive=True prepends a ** component
+  (rglob behavior); raises NotImplementedError if the pattern starts with "/", ValueError
+  for an empty non-recursive pattern or for ** embedded in a larger component; ".." parts
+  are traversed literally, never pattern-matched; yields nothing when root is not a
+  directory; de-duplicates (keeping first occurrence) when two ** components occur.
+
+PUBLIC INTERFACE
+- split_unquoted(value: str, separator: str) -> list[str]: split *value* on *separator*
+  only outside double quotes; a backslash escapes the following character (so an
+  escaped quote or separator is inert); the final segment is always appended.
+- decode_text(value: str) -> str: unescape vCard sequences via
+  re.sub(r"\\([nN,;:\\])", ...) with the map {n: "\n", N: "\n", ",", ",", ";", ";",
+  ":", ":", backslash: backslash}.
+- parse_parameters(tokens: list[str]) -> dict[str, list[str]]: tokens containing "="
+  are split on the first "="; parameter name is stripped and uppercased; the value is
+  split_unquoted on "," and each piece becomes decode_text(piece.strip().strip('"')).
+  Tokens without "=" are ignored.
+- parse_property(line: str, line_number: int) -> tuple[str, dict[str, list[str]], str]:
+  raise ValueError(f"Malformed property on line {line_number}: missing ':'") when no
+  colon; split on the first colon; header tokens come from split_unquoted(header, ";");
+  property name is tokens[0].strip().upper() and must be non-empty (else
+  "...empty name" ValueError in the same format); value is decode_text of the raw value.
+- parse_vcards(text: str) -> list[dict[str, list[dict[str, Any]]]]: first unfold
+  continuation lines -- a line starting with a space or tab has its first character
+  stripped and appended to the previous logical line, which keeps the earlier line
+  number; then walk logical lines: the stripped uppercased marker "BEGIN:VCARD" opens a
+  card (nested BEGIN raises ValueError(f"Nested BEGIN:VCARD on line {line_number}"));
+  "END:VCARD" closes and stores it (without an open card raises
+  ValueError(f"END:VCARD without BEGIN:VCARD on line {line_number}")); empty lines and
+  lines outside any card are skipped; property lines append {"value": value,
+  "parameters": parameters} to card.setdefault(name, []); input ending with an open
+  card raises ValueError("Input ended before END:VCARD"); zero cards raises
+  ValueError("No vCard records found").
+- write_json(cards, output_path: Path, compact: bool) -> None: open "w", utf-8,
+  newline=""; json.dump(cards, ...) with ensure_ascii=False, indent=None if compact
+  else 2, separators=(",", ":") if compact else None; then write "\n".
+- write_csv(cards, output_path: Path) -> None: open "w", utf-8, newline="";
+  csv.writer with header ["card", "property", "parameters", "value"]; one row per entry:
+  [1-based card number, property name, json.dumps(entry["parameters"],
+  ensure_ascii=False), entry["value"]].
+- build_parser() -> argparse.ArgumentParser: description "Convert a vCard (.vcf) file
+  to JSON or CSV."; positional input (nargs="*", type=Path, help "Path(s) to the input
+  .vcf file(s); directories are scanned recursively (default: current directory)");
+  mutually exclusive group --json (dest="format", store_const const="json",
+  default="json", help "Write JSON output (the default)") and --csv (dest="format",
+  store_const const="csv", help "Write CSV output"); -r/--remove (store_true, help
+  "Remove the input file after a successful conversion"); -o/--output (type=Path,
+  default None, help "Output path (default: beside the input file with the selected
+  extension)"); --encoding (default "utf-8-sig", help "Input file encoding (default:
+  utf-8-sig)"); --compact (store_true, help "Write compact JSON instead of indented
+  JSON").
+- collect_vcf_files(paths: list[Path]) -> list[Path]: per path: directory -> sorted
+  _scandir_glob(path, "*.vcf", recursive=True); file -> itself; missing path prints
+  f"warning: path not found: {path}" to stderr and is skipped; de-duplicate by resolved
+  path preserving first-seen order.
+- main(argv: list[str] | None = None) -> int: parse; inputs default to [Path()];
+  no inputs found -> parser.error("no .vcf input files found"); --output with more than
+  one input -> parser.error("--output can only be used with a single input file");
+  output extension is ".json" or ".csv" by format; per input file: output path is
+  args.output or input_path.with_suffix(extension); identical resolved input/output ->
+  parser.error("output path must not be the same as the input path"); then read with
+  args.encoding, parse_vcards, mkdir the output parent, write JSON or CSV, and unlink
+  the input under --remove; on OSError, UnicodeError or ValueError print
+  f"Error: {error}" to stderr, set exit code 1, and continue with the next file; on
+  success print f"Converted {len(cards)} vCard(s) to {output_path}". Return the exit
+  code (0 when all files converted).
+
+ENTRY POINT
+- Standard guard: if __name__ == "__main__": raise SystemExit(main()).
+
+DATA FLOW
+- .vcf text (default encoding utf-8-sig, stripping any BOM) -> unfolded logical lines
+  -> per-card property dicts {NAME: [{"value": str, "parameters": {KEY: [str, ...]}}]}
+  -> json list dump or flat CSV rows.
+
+EDGE CASES & ERROR HANDLING
+- parser.error calls exit with status 2 (argparse behavior) for: no inputs found,
+  --output with multiple inputs, output path equal to input path.
+- Per-file failures (unreadable file, bad encoding, malformed vCard) do not abort the
+  batch: the error goes to stderr and the exit code becomes 1.
+- Quoted semicolons/commas in values are preserved; escaped separators are unescaped by
+  decode_text; folded (RFC 6350 continuation) lines are joined before parsing.
+- The input is removed only after a fully successful conversion of that file.
+
+NON-FUNCTIONAL
+- Deterministic file ordering (sorted glob results, dedup by resolved path); JSON
+  written non-ASCII-preserving (ensure_ascii=False) with a trailing newline; CSV
+  parameters column is a JSON-encoded dict string; stdlib + loguru only."""
 
 from __future__ import annotations
 import argparse

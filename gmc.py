@@ -1,4 +1,455 @@
 #!/data/data/com.termux/files/usr/bin/env python
+"""PROMPT: gmc.py, a single-file curses Midnight Commander clone.
+
+PURPOSE & SCOPE
+- Implement "mc": a dual-pane curses file manager for Linux/Termux with a shell command
+  line, pull-down menus, internal viewer (text/hex) and editor, read-only archive VFS
+  browsing (zip/tar), and mouse support, plus a main(argv) CLI returning an int exit.
+- Third-party: loguru (stderr logging) and sibling module dh providing atomic_write(path,
+  data, encoding=...) (atomic temp-file + replace write) used for every persisted write;
+  everything else is stdlib. Probe "from compression import zstd" into _stdlib_zstd
+  (else None) for --version text only.
+
+CLI SURFACE (parse_args(argv); prog "mc"; description "GNU Midnight Commander clone in a
+single-file Python 3.14+ script.")
+- Positionals left_dir, right_dir: each nargs="?", default None; help "Initial directory for
+  left panel" / "Initial directory for right panel".
+- -v/--view FILE "Start internal file viewer on FILE"; -e/--edit FILE "Start internal text
+  editor on FILE"; -P/--printwd FILE "Write last working directory to FILE on exit"; each
+  metavar="FILE".
+- -b/--nocolor "Run in monochrome (black & white) mode"; -c/--color "Force color mode";
+  -a/--stickchars "Use ASCII characters (+, -, |) for borders"; -u/--nosubshell
+  "Disable interactive subshell"; -d/--nomouse "Disable mouse support"; -x/--xterm
+  "Force xterm mouse reporting"; -V/--version "Show version and exit"; all store_true;
+  -c and -x change nothing (theme selection uses only -b).
+
+STARTUP & EXIT (main(argv) -> int)
+- -V prints three lines then returns 0: "{APP_NAME} v{APP_VERSION}"; "Python
+  {sys.version.split()[0]} (target >={MIN_PYTHON[0]}.{MIN_PYTHON[1]})"; "Zstandard VFS:
+  {status}" with status "enabled (stdlib compression.zstd)" when _stdlib_zstd imported,
+  else "unavailable (<3.14)".
+- Otherwise: locale.setlocale(locale.LC_ALL, "") suppressing locale.Error;
+  os.environ.setdefault("ESCDELAY", "25"); clear the IXON bit on the stdin tty via termios
+  (configure_termios_no_ixon() returns saved attrs or None off-tty/on error;
+  restore_termios(old) in a finally block).
+- Run curses.wrapper(_curses_main, args); KeyboardInterrupt returns 130; _curses_main
+  returns the last working directory as a Path. -P then atomic_writes str(last_wd) +
+  newline (encoding="utf-8"); OSError -> "mc: failed to write printwd file: {exc}" on
+  stderr, return 1. Normal exit 0.
+- _curses_main(stdscr, args): theme = ColorTheme.MONO if args.nocolor else CLASSIC;
+  AppConfig(ascii_lines=args.stickchars, theme=..., mouse_enabled=not args.nomouse,
+  nosubshell=args.nosubshell). With -v/-e build a standalone ThemeManager + Canvas and
+  run FileViewer (title str(path)) / TextEditor on the expanduser().resolve()d path,
+  returning Path.cwd(). Otherwise left/right dirs are expanduser().resolve()d (cwd
+  fallback when not a directory) and MidnightCommander(stdscr, left, right,
+  config).run() returns the active panel cwd.
+
+CONSTANTS & LOGGING
+- APP_NAME = "Midnight Commander (mc.py)"; APP_VERSION = "1.0.0"; MIN_PYTHON = (3, 14);
+  ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz",
+  ".txz", ".tar.zst", ".tzst"). _PY_KEYWORDS: Python keywords plus "function", "const",
+  "let", "var", "struct", "enum", "fn", "pub" (editor coloring).
+- At import: logger.remove() then logger.add(sys.stderr, level from env LOGURU_LEVEL
+  default "INFO", format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>"). Shebang "#!/data/data/com.termux/files/usr/bin/env python";
+  "from __future__ import annotations" first import.
+
+DATA MODEL (all dataclasses use slots=True, kw_only=True)
+- Enums (StrEnum): PanelMode LISTING/INFO/QUICK_VIEW; ListingFormat FULL/BRIEF/LONG;
+  SortField NAME/EXT/SIZE/MTIME/UNSORTED; ColorTheme CLASSIC/DARK/MONO; FileKind
+  PARENT/DIR/EXEC/SYMLINK/BROKEN_LINK/ARCHIVE/FIFO/SOCKET/DEVICE/REGULAR (values are the
+  lowercased names; SortField.EXT is "extension", MTIME is "mtime").
+- FileEntry: name: str; path: Path; kind: FileKind; size: int = 0; mtime: float = 0.0;
+  mode: int = 0; uid: int = -1; gid: int = -1; nlink: int = 1; link_target: str | None =
+  None; is_hidden: bool = False; is_dir_like: bool = False; vfs_member: str | None = None.
+  Property prefix_sigil: PARENT/DIR "/", SYMLINK "@" ("~" when is_dir_like), BROKEN_LINK
+  "!", EXEC "*", FIFO "|", SOCKET "=", DEVICE "#", else " ".
+- VfsLocation: archive_path: Path; archive_kind: Literal["zip", "tar"]; inner_path: str =
+  "". display_path() = shorten_home(archive) + "#vfs" + ("/" + inner_path when set).
+- PanelState: side: Literal["left", "right"]; cwd: Path; vfs: VfsLocation | None = None;
+  entries: list[FileEntry] = []; cursor = 0; scroll = 0; selected: set[str] = set();
+  mode = PanelMode.LISTING; listing_format = ListingFormat.FULL; sort_field =
+  SortField.NAME; sort_reverse = False; filter_glob = "*"; show_hidden = True;
+  quick_search = ""; last_dir_name: str | None = None. current_entry() returns
+  entries[cursor] when in range; display_cwd() returns vfs.display_path() or
+  shorten_home(cwd); target_entries() returns selected non-PARENT entries, else [current]
+  for a non-PARENT cursor entry, else [].
+- AppConfig: show_hidden = True; confirm_delete = True; confirm_overwrite = True;
+  confirm_exit = False; ascii_lines = False; theme = CLASSIC; mouse_enabled = True;
+  nosubshell = False; config_dir = Path.home() / ".config" / "mc_py"; hotlist_file
+  property = config_dir / "hotlist.json". load_hotlist() parses a JSON list keeping dicts
+  containing "path", falling back on any error to labeled entries Home(str(Path.home())),
+  Root("/"), Temp("/tmp"), Etc("/etc"). save_hotlist(items) mkdir -p config_dir then
+  atomic_write of json.dumps(items, indent=2), ignoring OSError.
+- safe_str(value: str | bytes) -> str: os.fsdecode bytes, then replace every char whose
+  ordinal is in 0xDC80..0xDCFF (surrogateescape), < 32, or == 127 with "?".
+- char_width(ch): "" -> 0; control (< 32 or 127) -> 1; east_asian_width W/F -> 2; category
+  Mn/Me/Cf -> 0; else 1. display_width(text) sums char_width.
+- truncate_right(text, max_cols): <= 0 -> ""; fits -> unchanged; max_cols == 1 -> "~";
+  else keep chars while cumulative width <= max_cols - 1 then append "~".
+  truncate_middle: <= 3 falls back to truncate_right; else left budget (max_cols-1)//2,
+  right budget the rest, joined by "~". pad_right/pad_left: truncate_right then
+  space-fill.
+- format_size_compact(size: int, width: int = 7) -> str: negative -> pad_left("?"); plain
+  digits when they fit; else divide by 1024.0 across units K, M, G, T, P (one decimal
+  below 10, rounded above), first candidate that fits, final fallback the rounded P;
+  always pad_left.
+- format_human_bytes(num): < 1024 -> "{num} B"; else KiB/MiB/GiB/TiB dividing by 1024,
+  returning "{val:.1f} {unit}" at the first val < 1024 (TiB always returns).
+- format_mtime(ts): ts <= 0 or timestamp error -> 12 spaces; when |now - dt| > 180 days
+  use "%b %d  %Y" (two spaces) else "%b %d %H:%M".
+- lookup_user(uid)/lookup_group(gid): functools.lru_cache(maxsize=256); negative id ->
+  "-"; pwd/grp KeyError -> str(id). shorten_home(path_str): exact home -> "~"; home +
+  os.sep prefix -> "~" + rest.
+
+DIRECTORY SCANNING
+- is_archive_name(name): lowercase name ends with any ARCHIVE_SUFFIXES.
+  open_tar_archive(path): tarfile.open(path, mode="r:*").
+- classify_local_entry(entry: os.DirEntry) -> FileEntry: stat(follow_symlinks=False); on
+  OSError return a REGULAR entry with only name/path/is_hidden. Kind precedence: symlink
+  -> readlink target ("?" on error); stat(follow_symlinks=True) succeeds -> SYMLINK with
+  is_dir_like from the target, else BROKEN_LINK; then DIR (is_dir_like True); FIFO;
+  SOCKET; DEVICE (blk or chr); ARCHIVE (by name); EXEC (any x bit in mode); else REGULAR.
+- sort_entries(entries, field_name, reverse): always parents first, then dir-like
+  entries, then the rest, each group sorted (stable) by key: NAME (name.lower(), name);
+  EXT (Path(name).suffix.lower(), name.lower()); SIZE (size, name.lower()); MTIME
+  (mtime, name.lower()); UNSORTED keeps scan order (groups reversed when reverse).
+- scan_local_directory(panel) -> (entries, error): prepend ".." PARENT entry (path
+  cwd.parent, parent stat or fallback mtime 0.0 / mode S_IFDIR | 0o755) when cwd is not
+  the filesystem root; os.scandir; drop hidden names when not show_hidden; when
+  filter_glob is set and not "*" drop non-dir-like entries failing fnmatch; OSError from
+  scandir becomes the error string; result is sort_entries output. The app surfaces scan
+  errors as status message "Warning: {err}".
+- scan_vfs_directory(panel) -> (entries, error): one synthetic directory level under
+  vfs.inner_path (prefix = inner_path.strip("/") + "/" when set), always starting with
+  ".." (PARENT, path = archive_path). Zip via ZipFile.infolist(), names lstrip("/"):
+  deeper paths create first-seen synthetic DIRs; explicit dirs take mtime
+  time.mktime((*info.date_time, 0, 0, -1)); files take mode (external_attr >> 16) &
+  0xFFFF else S_IFREG | 0o644, EXEC when mode & 0o111, size info.file_size. Tar via
+  open_tar_archive members, names lstrip("./"): dirs use member.mode or 0o755; files
+  are SYMLINK (link_target = member.linkname) or EXEC/REGULAR by member.mode & 0o111,
+  mode S_IFREG | (member.mode or 0o644), mtime float(member.mtime). Combine dirs then
+  files not shadowed by a dir name; apply the hidden filter; the glob filter keeps
+  dir-like entries or fnmatch matches; any Exception becomes the error string;
+  vfs_member stores the full member name.
+- read_vfs_bytes(vfs, member_name, max_bytes=None) -> bytes: zip via zf.open(name).read;
+  tar via linear scan for a matching isfile member (b"" when extractfile is None);
+  otherwise raise FileNotFoundError("Archive member not found: {member_name}").
+- extract_vfs_member(vfs, entry, dest_dir): no-op when vfs_member is None. Dir entries
+  copy every member under the prefix (zip: startswith prefix and not is_dir; tar:
+  lstrip("./") names) with shutil.copyfileobj after mkdir(parents=True). Zip files copy
+  via zf.open; tar single files use read_vfs_bytes + atomic_write. Every output path is
+  resolve()d and skipped unless it starts with str(dest_dir.resolve()).
+- VFS panels are read-only: edit/move/mkdir/delete/chmod/symlink are refused with error
+  modals; F5 copy becomes extraction.
+
+RENDERING FRAMEWORK
+- Palette: int constants numbered 1..28 in order, used directly as curses color-pair ids:
+  PANEL_BG, PANEL_HEADER_ACTIVE, PANEL_HEADER_INACTIVE, PANEL_DIR, PANEL_EXEC,
+  PANEL_SYMLINK, PANEL_BROKEN, PANEL_ARCHIVE, PANEL_SELECTED, PANEL_CURSOR,
+  PANEL_CURSOR_SEL, PANEL_COLUMN_HDR, MENU_BAR, MENU_HOTKEY, FN_NUM, FN_LABEL, CMD_LINE,
+  DIALOG_BG, DIALOG_TITLE, DIALOG_BUTTON_ACT, DIALOG_INPUT, VIEWER_STATUS, SYNTAX_KEYWORD,
+  SYNTAX_STRING, SYNTAX_COMMENT, SYNTAX_NUMBER, MARK_BLOCK, ERROR_BG.
+- ThemeManager(theme).apply(theme): MONO or no curses colors -> has_colors False; else
+  start_color(), use_default_colors() suppressed, init_pair per role with pair number =
+  Palette constant. CLASSIC fg-on-bg pairs: on panel bg BLUE - PANEL_BG white,
+  HEADER_INACTIVE cyan, DIR white, EXEC green, SYMLINK cyan, BROKEN red, ARCHIVE magenta,
+  SELECTED yellow, COLUMN_HDR yellow, SYNTAX_KEYWORD yellow, SYNTAX_STRING green,
+  SYNTAX_COMMENT cyan, SYNTAX_NUMBER magenta; on CYAN - HEADER_ACTIVE black, CURSOR black,
+  CURSOR_SEL yellow, MENU_BAR black, MENU_HOTKEY yellow, FN_LABEL black,
+  DIALOG_BUTTON_ACT black, DIALOG_INPUT black, VIEWER_STATUS black, MARK_BLOCK white; on
+  BLACK - FN_NUM white, CMD_LINE white; on dialog bg WHITE - DIALOG_BG black, DIALOG_TITLE
+  blue; ERROR_BG white on red. DARK uses the same fg colors on panel bg BLACK except:
+  HEADER_ACTIVE black/green, HEADER_INACTIVE white/black, DIR cyan/black, CURSOR
+  black/white, CURSOR_SEL red/white, MENU_BAR black/white, MENU_HOTKEY red/white, FN_LABEL
+  black/green, DIALOG_BG white/blue (dialog bg BLUE), DIALOG_TITLE yellow/blue,
+  DIALOG_INPUT black/white, VIEWER_STATUS black/green, MARK_BLOCK black/cyan.
+- attr(role, extra=0): without colors, A_REVERSE for CURSOR, CURSOR_SEL, HEADER_ACTIVE,
+  MENU_BAR, FN_LABEL, DIALOG_BUTTON_ACT, VIEWER_STATUS, MARK_BLOCK; A_BOLD for PANEL_DIR,
+  PANEL_SELECTED, DIALOG_TITLE; else just extra. With colors: color_pair(role) | extra.
+- BoxChars(ascii_only): ASCII corners "+", horizontal "-", vertical "|", tee "+", block
+  "#", track ":"; otherwise tl chr(0x250C), tr chr(0x2510), bl chr(0x2514), br
+  chr(0x2518), h chr(0x2500), v chr(0x2502), lt chr(0x251C), rt chr(0x2524),
+  tt chr(0x252C), bt chr(0x2534), block chr(0x2588), track chr(0x2591).
+- Canvas(stdscr, theme, ascii_only): caches win/theme/box and getmaxyx size;
+  refresh_size(); set_ascii() rebuilds BoxChars. draw(y, x, text, attr=0): no-op when
+  y out of range or x >= width; negative x skipped by display width; text clipped with
+  truncate_right to the remaining width; the last screen row reserves the final
+  column; addstr wrapped in contextlib.suppress(curses.error). fill_rect(y, x, h, w,
+  attr, ch=" ") draws ch * w per row. draw_box(y, x, h, w, attr, title="",
+  title_attr=None, fill=False): no-op when h < 2 or w < 2; optional fill; borders from
+  BoxChars; centered title " {t} " (truncate_middle to max(1, w - 4)) at x + max(1,
+  (w - t_width) // 2).
+- read_key(win): getch(); on 27 switch nodelay(True) for one follow-up getch: none -> 27;
+  10/13 -> ("ALT", newline); 0..255 -> ("ALT", chr(code)); other ints pass through.
+- TextInput(initial="", history=None): text/cursor/scroll plus history list and index.
+  handle_key: tuples unhandled; KEY_LEFT/KEY_RIGHT move; KEY_HOME or 1 / KEY_END or 5
+  jump; 21 deletes before the cursor; 11 deletes after; 23 deletes the word left;
+  KEY_BACKSPACE/127/8 and KEY_DC edit; printable chars in 32..0x10FFFF (not 127) insert
+  when chr(key).isprintable(); True when consumed. history_prev/history_next walk the
+  list (past the end clears); push_history(cmd) appends non-empty values differing from
+  the last entry and resets the index. render(canvas, y, x, width, attr,
+  place_cursor=False): scrolls horizontally to keep the cursor visible, draws
+  pad_right(text, width), optionally moves the curses cursor into the field.
+- draw_fn_bar(canvas, labels): bottom screen row; slot width max(6, width // count), last
+  slot absorbs the remainder; number in FN_NUM + A_BOLD, label in FN_LABEL.
+- modal_message(canvas, title, lines, buttons=None, is_error=False) -> int: buttons
+  default ["OK"]; centered box (w = min(width - 4, max(36, widest line + 6, button
+  line + 6, len(title) + 6)); h = min(height - 2, len(lines) + 6)); buttons rendered
+  "[ {label} ]"; Esc/F10 -> -1; Enter/space -> focused index; LEFT/UP/Tab cycle back;
+  RIGHT/DOWN cycle forward; mouse click inside a button selects it; a plain letter
+  matching a button's first letter (case-insensitive) picks it; curs_set(0).
+- modal_input(canvas, title, prompt, initial="", checkboxes=None) -> (str | None,
+  list[bool]): centered box w = min(width - 4, max(48, len(prompt) + 8, len(title) +
+  10)), h = 8 + len(checkboxes); focus ring over the text input, each checkbox "[x]
+  "/"[ ] ", then "[ OK ]" and "[ Cancel ]". Tab/KEY_BTAB cycle; KEY_UP/KEY_DOWN clamp;
+  Enter returns (text, values) from the input or OK focus, toggles a checkbox, or returns
+  (None, values) from Cancel; Esc/F10 -> (None, values); space toggles the focused
+  checkbox or activates OK (text) / Cancel (None); LEFT/RIGHT switch OK/Cancel; the
+  curses cursor shows only in the input.
+
+FILE VIEWER & TEXT EDITOR (FileViewer(canvas, title, data=None, file_path=None))
+- raw bytes from data, else file_path.read_bytes() (read failure becomes an encoded
+  "<Error reading file: {exc}>" line), else b"". Binary when a NUL appears in the first
+  4096 bytes (binary files start in hex mode). Text decode: utf-8 errors=replace,
+  CRLF/CR to LF, drop one trailing empty line, expandtabs(4), never empty.
+- Hex rows: 16 bytes per row: "{offset:08X}: " + two groups of up to 8 space-joined
+  uppercase hex bytes (left-justified to 23, two spaces apart) + " |" + ASCII (printable
+  else ".") + "|".
+- Wrapped rows (wrap on, min width 10) map each chunk to (source line index, text);
+  unwrapped mode shows whole lines with a horizontal offset (LEFT/RIGHT move it by 4;
+  RIGHT only when unwrapped or hex). Status: hex " {title} | {bytes} B | Hex | {pct}%",
+  text " {title} | Ln {cur}/{total} | {bytes} B | Wrap|Unwrap | {pct}%" (pct capped at
+  100). Matching lines highlight with PANEL_SELECTED bold.
+- Keys: Esc/F3/F10/q/Q exit; KEY_RESIZE ignored; UP/k, DOWN/j/Enter scroll; PgUp/b,
+  PgDn/space page; Home/g and End/G (End sets top to 10**9); F2 toggles wrap (resets
+  offset); F4 toggles hex (resets positions); F5 goto prompts "Enter hex offset
+  (0x...) or line number:" in hex mode else "Enter line number:" - a 0x prefix (or hex
+  mode) parses int base 16 when prefixed else base 10, mapping to row offset // 16 in
+  hex mode or line - 1; invalid input raises error modal "Goto" ["Invalid number."];
+  F7 or "/" prompts "Search text:"; n/F17 and N repeat forward/backward
+  (case-insensitive substring over hex rows or lines starting adjacent to the current
+  row); misses show "Search" modal ["Pattern not found: {query}"]; F1 help modal. Fn
+  bar: 1 Help, 2 Wrap, 3 Quit, 4 Hex, 5 Goto, 6 empty, 7 Search, 8 Raw (unbound), 9
+  empty, 10 Quit.
+- TextEditor(canvas, file_path): loads utf-8 (errors=replace) with newline
+  normalization; missing file starts with one
+  empty line; OSError sets read_only with the single line "# Could not open file: {exc}".
+- Undo stack of (lines copy, cy, cx) capped at 100 snapshots (oldest dropped); every edit
+  calls _snapshot() first. _save() mkdir -p parent then atomic_write(file_path,
+  newline-joined lines, encoding="utf-8"); failure shows modal "Save Error".
+- Syntax coloring per visible line via one regex covering hash and // comments, quoted
+  strings, numbers, and identifiers; identifiers in _PY_KEYWORDS use SYNTAX_KEYWORD,
+  numbers SYNTAX_NUMBER, strings SYNTAX_STRING, comments SYNTAX_COMMENT; marked lines
+  render plainly with MARK_BLOCK.
+- Status line " {name} {mod} Ln {y}/{n} Col {x} 0x{ord:02X} {INS|OVR}{ | note}" (mod
+  "[Mod]" or spaces; char ordinal under the cursor else 10; note cleared each render);
+  gutter shows right-aligned line numbers, width max(5, digits + 2), "~" filler past EOF.
+- Keys: F1 help; F2 or 19 (ctrl-S) save; F3 mark block (start, end, then clear); F4
+  replace-all via "Find text:" then "Replace '{q}' with:" reporting "Replaced {n}
+  occurrence(s)"; F5 copy the marked block above the current line; F6 move the block
+  (recomputed insert position, clamped; cursor lands on it); F7 search from "Search
+  text:" wrapping case-insensitively, cursor at the match; F8 delete the marked block
+  or current line; F9/26/21 undo ("Nothing to undo" / "Undid last edit"); KEY_IC
+  toggles overwrite; arrows/PgUp/PgDn/Home(1)/End(5) navigate; Enter splits the line
+  carrying leading whitespace as auto-indent; Tab inserts 4 spaces; backspace and
+  delete join lines; printable chars insert (overwrite replaces) when not read_only.
+  Esc/F10 with unsaved changes asks "Save changes to {name}?" (Yes saves and exits, No
+  exits, Cancel stays).
+
+APP (class MidnightCommander)
+- __init__(stdscr, left_dir, right_dir, config): ThemeManager(config.theme), Canvas, two
+  PanelStates (cwd from args, show_hidden from config), active_side "left", a TextInput
+  command line bound to a shared history list, mouse double-click tracking state;
+  _init_curses(): noecho, cbreak, stdscr.keypad(True), set_escdelay(25) suppressed,
+  mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION) when enabled else 0; rescan_all().
+- rescan_panel(panel, preserve_name=None): scan local or VFS, prune selected to names
+  still present, restore the cursor to the preserved name when found else clamp; scan
+  errors set status_message "Warning: {err}".
+- Layout: menu bar row 0; panels from row 1 to max(5, h - 2); left panel width w // 2;
+  command line row h - 2; function bar row h - 1. Menu bar draws " Left ", " File ",
+  " Command ", " Options ", " Right " at columns 2, 10, 18, 29, 40.
+- render(): menu bar, both panels, then row h - 2 shows either the status message
+  (VIEWER_STATUS attr) or the prompt "{active display_cwd}$ " (truncate_middle to
+  max(8, w // 3)) plus the command line; fn bar labels 1..10: Help, Menu, View, Edit,
+  Copy, RenMov, Mkdir, Delete, PullDn, Quit; cursor in the command line unless a
+  status message shows.
+- _draw_panel skips when w < 12 or h < 6; header shows " {label} " where the label is
+  display_cwd() plus " ({filter_glob})" when a filter is active; INFO and QUICK_VIEW
+  modes delegate and return (both preview the OTHER panel's cursor entry). LISTING
+  modes: list rows = h - 5, then a divider line and a mini-status row. FULL: columns
+  name | size(7, right) | mtime(12) separated by the vertical box char; the header
+  marks the active sort column with arrow "v" (ascending) or "^" (reversed) and a
+  leading "." on Name when sorted by name; sizes render "UP--DIR" (parent), "SUB-DIR"
+  (dirs), else format_size_compact. BRIEF: two columns of width max(8, inner_w // 2),
+  index = scroll + col * list_rows + row, header "Name|Name". LONG: fixed overhead
+  constant 10+1+3+1+8+1+7+1+12+1 (45); columns Name, Size(7 right), Perm(10 via
+  stat.filemode or "----------"), Owner(8, lookup_user), MTime(12). A scrollbar of
+  block/track chars sits on the right border when total > list_rows > 2. Mini status:
+  with a selection "{human bytes} in {n} file(s)" (PANEL_SELECTED bold); else the
+  current entry ("-> {target}", "UP--DIR", or "{name}  {perm}  {user}:{group}"). Quick
+  search renders " Search: {query}_ " on the bottom border while active. Entry colors:
+  the cursor line uses PANEL_CURSOR (PANEL_CURSOR_SEL when tagged, plus bold); tagged
+  non-cursor entries use PANEL_SELECTED bold; otherwise by kind: DIR bold, EXEC bold,
+  SYMLINK, BROKEN, ARCHIVE bold, else the plain panel background.
+- _draw_info_panel: header " Midnight Commander {APP_VERSION}" then the other panel's
+  entry details (Entry/Kind/Size/Mode with octal/Owner/Links/MTime as
+  "%Y-%m-%d %H:%M:%S"/Target) and an os.statvfs block " Filesystem: {cwd}", " Free
+  space: {free} / {total} ({pct}% free)", " Free inodes: {favail} / {files}".
+- _draw_quick_view_panel: no entry or PARENT -> " No file selected"; dir -> " Directory:
+  {name}", " Items: {count}" plus up to the available rows of children (prefix "/" for
+  dirs); regular file -> read at most 4096 bytes (VFS member via read_vfs_bytes else
+  open); binary -> " Binary preview ({size} B):" plus 8-byte rows " {off:04X}: {hex:<23}
+  {asc}"; text -> decoded lines expandtabs(4); read errors -> " Read error: {exc}".
+- change_directory(panel, target, select_name=None): resolve(); a non-directory sets
+  status "Not a directory: {target}"; success clears panel.vfs, sets cwd, resets mode to
+  LISTING, chdir()s the process when the panel is active (OSError suppressed); OSError
+  -> "Cannot enter directory: {exc}".
+- enter_item(): in a VFS: PARENT pops one inner_path level (preserving the popped name)
+  or exits the archive (preserving the archive name); dir-like entries descend; files
+  view. On the filesystem: PARENT -> parent directory (selecting the previous directory
+  name); dir-like -> change_directory; ARCHIVE -> enter VfsLocation with kind "zip" iff
+  the lowercase name ends ".zip" else "tar"; EXEC -> run_shell_command(shlex.quote(
+  str(path)), pause=True); other files open the viewer; navigate_parent() likewise.
+- move_cursor(delta) clamps; toggle_select_current() skips the PARENT entry (just moves
+  down) and advances after tagging; select_group(select) prompts "Enter glob pattern:"
+  (initial "*", cancel on None) and adds/removes matches; invert_selection() flips only
+  non-dir-like entries.
+- run_shell_command(cmd, pause=True): blank ignored; pushes command history; "cd" and
+  "cd ..." handled internally (no argument -> home; relative paths resolve against the
+  active cwd); otherwise def_prog_mode + endwin, print "[{cwd}]$ {cmd}",
+  subprocess.run(cmd, shell=True, cwd=str(active.cwd), text=True), record
+  last_command_output "$ {cmd}" + newline + "(exit code {rc})" (or "Error: {exc}"),
+  optionally "Press Enter to return to Midnight Commander..." + input(); finally
+  reset_prog_mode, refresh, rescan_all.
+- open_subshell(): with config.nosubshell show modal "Command Output" over the lines of
+  last_command_output (or ["Subshell disabled (-u)."]); otherwise run os.environ SHELL
+  (default "/bin/bash") in the active cwd after printing "--- Midnight Commander Subshell
+  (type 'exit' or Ctrl+D to return) ---"; restore + rescan afterwards.
+- action_help(): FileViewer showing a built-in quick reference titled "GNU Midnight
+  Commander (mc.py)" + chr(0x2014) + " Quick Reference" listing all bindings.
+- action_view(): dir-like -> enter_item; VFS member -> viewer over read_vfs_bytes titled
+  "{name} (VFS)" (errors -> modal "View Error"); else viewer over the file path.
+- action_edit(): refuses inside VFS ("Cannot edit files inside read-only VFS
+  archives."); when the cursor is on a directory or PARENT, prompts "Enter filename to
+  create/edit:" and edits (active.cwd / name).resolve(); runs TextEditor then rescan_all.
+- _draw_progress(title, item_name, done, total): centered 7-row box, bar width
+  min(w - 6, 56) drawn "[{# filled}{- rest}] {pct:3d}%" (100 when total <= 0).
+- _copy_or_move(is_move): targets from active.target_entries(); moving out of a VFS or
+  targeting a VFS panel is refused with an error modal. Dialog title "Copy"/"Move",
+  prompt "{action} '{name}' to:" or "{action} {n} item(s) to:", initial
+  str(inactive.cwd) (single move: str(inactive.cwd / name)), checkboxes
+  "Preserve attributes" (on) and "Follow symlinks" (off). From a VFS: extraction loop
+  with "Extracting" progress and per-entry "Extract Error" modals. Filesystem: a
+  single target onto a non-directory destination keeps that exact path (mkdir
+  parents); otherwise destinations are dest / name (mkdir dest); the same resolved
+  path is skipped; existing targets prompt "File Exists" (Overwrite/Skip/All/None/
+  Abort: Skip continues, All/None set session policy, Abort/Escape ends the loop);
+  per-item progress "{Copy|Move}ing". Move unlinks an existing non-dir destination
+  then shutil.move. Copy: dirs via shutil.copytree(symlinks=not follow_symlinks,
+  dirs_exist_ok=True); symlinks with follow off recreated via os.symlink(
+  os.readlink(src)); copy2 when preserving attributes else copyfile. Per-entry
+  failures show "{action} Error" modals; afterwards clear selection and rescan_all.
+- action_mkdir(): refused in VFS; prompt "Enter directory name:"; mkdir(parents=True,
+  exist_ok=False) under active cwd then rescan selecting the first path component;
+  OSError -> "Mkdir Error" modal.
+- action_delete(): refused in VFS; with confirm_delete asks "Delete '{name}'?" /
+  "Delete {n} selected item(s)?" (Yes/No); per-item "Deleting" progress; symlinks and
+  non-dirs unlink, directories shutil.rmtree; OSError -> "Delete Error"; then clear
+  the selection and rescan.
+- action_hotlist(): dialog "Directory Hotlist" (width min(w - 4, 72)) listing
+  " {label:<16} {path}" with footer "Enter: Jump | a: Add current | d: Delete | Esc:
+  Close"; up/down move; Enter jumps; a/A prompts "Bookmark label:" (initial cwd name
+  or "/") and saves; d/D/KEY_DC removes and saves; Esc/q/F10 close.
+- action_find_file(): prompts "Start directory:" (initial active cwd), "Filename glob
+  pattern:" ("*"), "Content regex (optional):" (""); non-empty regex compiles with
+  re.IGNORECASE (errors -> "Regex Error"); os.walk pruning directory names starting
+  with ".git"; names must fnmatch; content search only for files <= 2 MiB read utf-8
+  errors=ignore; results capped at 500; none -> "No matching files found."; browser
+  "Find File ({n} match(es))" (min(w - 4, 90) x min(h - 4, 24)) listing shorten_home
+  paths; Enter -> change_directory(active, parent, select_name=chosen.name); F3
+  viewer; F4 editor; Esc/F10 close.
+- action_chmod(): refused in VFS; interactive dialog over the current entry with nine
+  checkboxes ordered Owner/Group/Other x Read/Write/Exec labeled like "Owner Read
+  (u+r)"; live "Octal mode: 0o{:03o}"; Apply performs os.chmod then rescan; Cancel/Esc
+  exits; errors -> "Chmod Error".
+- action_symlink(): refused in VFS; prompts "Existing target path:" (initial current
+  path) then "Symlink path (in inactive panel or relative):" (initial str(inactive.cwd /
+  Path(target).name)); os.symlink then rescan; OSError -> "Symlink Error".
+- action_compare_dirs(): maps entries by name (excluding PARENT); clears both
+  selections; selects in each panel the files (not dir-like) missing on the other side,
+  differing in size, or newer by more than 2 seconds; status "Compared: {l} left, {r}
+  right".
+- action_user_menu(): options "1  Create .tar.gz archive from tagged/current item", "2
+  Compute SHA-256 checksum of current file", "3  Show disk usage (du -sh) of current
+  item", "4  Compare directories across panels", "5  Touch / create empty file"; digits
+  1-5 or Enter select. 1: prompt "Archive filename:" (initial "{name}.tar.gz") then
+  tarfile.open(path, "w:gz").add(target, arcname=name) per target. 2: sha256 of a VFS
+  member or 65536-byte chunks; modal "SHA-256 Checksum" [name, digest]. 3: walk
+  counting files and lstat sizes; modal "Disk Usage" [path, files, human bytes +
+  comma-grouped byte count]. 4: compare dirs. 5: prompt "Filename:" then Path.touch +
+  rescan.
+- open_pulldown_menu(initial_col=0): five menus at columns Left 2 / File 10 / Command
+  18 / Options 29 / Right 40. Panel menus: "Listing: Full/Brief/Long", "Mode: Info",
+  "Mode: Quick View", "Sort: Name/Extension/Size/Modify time", "Filter...", "Rescan
+  Ctrl+R". File: View F3, Edit F4, Copy F5, Rename/Move F6, Mkdir F7, Delete F8,
+  Symlink Ctrl+X s, Chmod Ctrl+X c, Select group +, Unselect group -, Invert sel *,
+  Quit F10. Command: User menu F2, Find file Alt+?, Hotlist Ctrl+backslash, Compare
+  dirs Ctrl+X d, Swap panels Ctrl+U, Subshell Ctrl+O. Options: checkbox toggles for
+  Show hidden / Confirm delete / Confirm overwrite / ASCII box lines plus Theme cycle
+  CLASSIC -> DARK -> MONO. Re-selecting a sort toggles reverse; Filter prompts "Show
+  files matching:" (empty becomes "*"). LEFT/RIGHT rotate menus, UP/DOWN move, Enter
+  runs and closes, Esc/F9/F10 close.
+- swap_panels(): swap the two PanelState objects, rewrite their side fields, flip
+  active_side. request_quit(): when confirm_exit ask "Exit Midnight Commander?"
+  (Yes/No); sets running False.
+- handle_ctrl_x(): shows status "Ctrl-X ...", reads one more key: c chmod, d compare
+  dirs, s symlink, i toggles INFO mode on the inactive panel, q toggles QUICK_VIEW on it.
+- handle_mouse(): row 0 hits open the pull-down menu for hit ranges [(2,7), (10,15),
+  (18,26), (29,37), (40,46)]; the bottom row maps to function keys via slot width
+  max(6, w // 10) (index min(9, mx // slot_w) + 1; 9 opens the pull-down menu); wheel
+  BUTTON4 scrolls -3, BUTTON5 (getattr fallback 0x200000) +3; a click inside a panel
+  list makes it active, computes the entry index (BRIEF resolves the column via
+  col_w = max(8, inner_w // 2)), moves the cursor, and enter_item() on double click
+  (BUTTON1_DOUBLE_CLICKED or a repeat click on the same side+index within 0.45 s).
+- handle_quick_search_key(): Esc/Enter end the search (clearing it); backspace pops;
+  printable chars append and jump to the first entry whose lowercase name starts with
+  the query, else the first containing it; any other key ends and dispatches normally.
+- dispatch_key(key): ALT chords: s quick search; ? find file; . toggle hidden files
+  (both panels + rescan); c quick cd prompt "Change directory to:"; i/o point the
+  inactive panel at the active cwd / current dir-like entry (non-VFS); p/n walk command
+  history; ALT-Enter inserts the current entry name + " " at the command line cursor.
+  Plain: KEY_RESIZE ignored; KEY_MOUSE handled; Tab(9) switches the active side (chdir
+  to its cwd when not VFS); UP/DOWN move 1; PGUP/PGDN move page = max(1, panel_h - 5);
+  HOME/END (command line empty) jump the cursor; LEFT/RIGHT edit the command line when
+  it has text, else page-move in BRIEF mode; Enter runs a non-blank command line
+  (cleared first) else enter_item(); BACKSPACE/127/8 edits the command line when it has
+  text else navigate_parent(); KEY_IC/20 tags; 19 ctrl-S quick search; 18 ctrl-R rescan
+  ("Rescanned panels"); 21 ctrl-U swap (command line empty); 15 ctrl-O subshell; 28
+  ctrl-backslash hotlist; 24 ctrl-X chord prefix; F1 help, F2 user menu, F3 view, F4
+  edit, F5 copy, F6 move, F7 mkdir, F8 delete, F9 pull-down, F10 quit; "+"/"-"/"*"
+  (command line empty) select / unselect / invert; else the command line TextInput.
+- run(): loop render() -> read_key(stdscr) -> dispatch_key(key) while running; returns
+  active.cwd. Entry wiring: "if __name__ == '__main__':" raises SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Unreadable/undecodable names: safe_str maps surrogate escapes and control bytes to
+  "?"; viewer and editor decode with errors=replace; the editor falls back to read-only.
+- Terminal limits: panels vanish below 12 columns / 6 rows; Canvas.draw never writes the
+  bottom-right cell; all curses errors from addstr/curs_set/mousemask/getmouse are
+  suppressed.
+- Zip-slip: extraction checks each resolved output path stays under the resolved
+  destination. Broken symlinks classify as BROKEN_LINK ("!"); symlinked directories are
+  dir-like ("~") and traversed on the filesystem, not via VFS.
+- Signals: KeyboardInterrupt during the curses session exits 130 with termios restored;
+  VFS archives open lazily and VFS scan exceptions become panel warnings.
+- Persistence: only the hotlist JSON (~/.config/mc_py/hotlist.json) and -P output; both
+  via atomic_write; editor saves and tar extraction too. Performance: os.scandir
+  scanning reusing DirEntry stats; lru_cache(256) uid/gid lookups; viewer/editor hold
+  whole files in memory. Deterministic listings (parents, dirs, files; stable name
+  tiebreakers). Esc delay 25 ms (set_escdelay + ESCDELAY env default). No Windows
+  (pwd/grp/termios/statvfs); Python 3.11+ (StrEnum), targeting 3.14 per MIN_PYTHON."""
+
 from __future__ import annotations
 import argparse
 import contextlib

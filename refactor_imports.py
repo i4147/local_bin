@@ -1,15 +1,290 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Refactor qualified Python imports into direct attribute imports.
+r"""PROMPT: refactor_imports.py - an import-refactoring CLI (libcst).
 
-By default this tool rewrites files **in place**.
-With no positional paths it recursively processes Python files under
-the current directory.
-Typer is used when available; otherwise the script falls back to
-argparse.
+PURPOSE & SCOPE
+- Implement a single-file CLI (shebang "#!/data/data/com.termux/files/usr/bin/env
+  python") that rewrites qualified Python imports into direct attribute imports:
+  when a dotted import such as "import os.path" is only ever used through deeper
+  attribute reads (os.path.join), it replaces the binding with a direct
+  from-import ("from os.path import join as _join") and rewrites the uses,
+  iterating to a fixpoint. Files are rewritten in place by default.
+- With no positional paths it recursively processes Python files under the current
+  directory. PROG = Path(sys.argv[0]).name or "refactor-imports"; VERSION = "2.0.0".
+- Hard dependency: libcst (cst, cst.matchers as m, libcst.helpers.
+  get_full_name_for_node, libcst.metadata as md). A missing libcst raises
+  SystemExit with "{PROG}: libcst is required; install it with 'python -m pip
+  install libcst' ({exc})". loguru is configured at import (logger.remove();
+  logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format
+  "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}
+  </level>")) but never called.
+- The CLI carries vestigial Typer-era backend flags; the implementation always
+  parses with argparse (see CLI SURFACE).
 
-"""
+CLI SURFACE (build_argparse_parser(); argparse only, allow_abbrev=False,
+formatter_class=argparse.RawDescriptionHelpFormatter)
+- description: "Rewrite Python imports in place; with no paths, scan '.'
+  recursively."
+- epilog (dedented text, every line shifted two spaces right here):
+  examples:
+    {PROG}                         # rewrite every .py file under . recursively
+    {PROG} src tests               # rewrite files and directories recursively
+    {PROG} --diff -U 5 src         # preview a unified diff, no writes
+    {PROG} --check .               # exit 1 if any file needs changes
+    {PROG} --stdout app.py         # print one refactored file, no writes
+    {PROG} --parser argparse       # force argparse even when Typer is installed
+
+  explicit files are processed regardless of --ext; --ext and --exclude apply to
+  directory discovery. Typer is used when installed, otherwise argparse is used.
+- files: nargs="*", type=Path, metavar="FILE_OR_DIR".
+- --version/-V: store_true (handled manually: print "{PROG} {VERSION}", exit 0).
+- Mutually exclusive mode group (dest="mode", store_const, default Mode.write):
+  --write/-w -> write; --dry-run/--no-write/-n -> dry_run; --diff/-d -> diff;
+  --check/-c -> check; -s/--stdout -> stdout.
+- -o/--color: type=Color, choices=tuple(Color), default auto (auto/always/never).
+- --context/-U: type=nonnegative_int, default 3, metavar="N".
+- --conservative/-C: store_true (only unique standalone top-level imports with
+  later uses; skip files with star imports).
+- -S/--skip: append, metavar="NAME" (do not bind this module/attribute directly;
+  repeatable/comma-separated, e.g. sys.stderr).
+- --keep-imports/-k: store_true (retain module bindings, e.g. for re-exports).
+- -i/--include-from-imports: store_true (assume absolute from-imported objects are
+  submodules; unsafe for classes/functions).
+- -e/--ext/-E/--extension: append, metavar="EXT" (directory-discovery extension,
+  default .py; add .pyi for stubs).
+- -x/--exclude: append, metavar="GLOB".
+- -N/--no-default-excludes: store_true.
+- --follow-symlinks/-L: store_true (loop-protected).
+- --jobs/--workers/-j: type=positive_int, default 1, metavar="N".
+- -m/--max-passes: type=positive_int, default 100, metavar="N".
+- --quiet/-q and --verbose/-v: store_true.
+- Argument group "CLI backend": -p/--parser (dest="parser_backend",
+  type=ParserBackend, choices auto/typer/argparse, default auto, metavar
+  "BACKEND"); -t/--typer (store_const typer); -a/--argparse/-O/--no-typer
+  (store_const argparse). These only affect the recorded requested backend that
+  the verbose note reports; run_cli always invokes the argparse parser.
+- argparse types: nonnegative_int / positive_int raise argparse.ArgumentTypeError
+  "expected an integer" / "must be >= 0" / "must be >= 1".
+
+FUNCTIONAL REQUIREMENTS
+- Modes: write (default; rewrite in place), dry_run (report what would change),
+  diff (unified diff, no writes), check (exit 1 if any file would change),
+  stdout (print the refactored bytes of exactly one file).
+- Validation in build_options (raises UsageError, surfaced via parser.error):
+  "--context must be >= 0"; "--jobs/--workers must be >= 1"; "--max-passes must
+  be >= 1"; "--quiet and --verbose are mutually exclusive".
+- Option normalization: flatten_values splits every repeatable option value on
+  commas, strips and order-dedupes; extensions are lowercased, dot-prefixed and
+  deduped (empty -> (".py",)); excludes = DEFAULT_EXCLUDES (dropped with -N)
+  followed by user globs, order-deduped; skip uses flatten_values unchanged.
+- Discovery (discover/collect_paths): no paths -> os.walk(".") ; each path: a
+  directory is walked (os.walk with followlinks per --follow-symlinks, an onerror
+  callback collecting "{target}: {strerror}" problems), a file is used directly
+  (unreadable files are reported as "{path}: file is not readable"), anything
+  else reports "{path}: no such file or directory". With --follow-symlinks,
+  directories are deduplicated by (st_dev, st_ino) for loop protection. Excluded
+  directories are pruned from dirnames; files need a matching extension
+  (case-insensitive) and must not be excluded; both lists are processed sorted and
+  results sorted by posix path. Inputs are deduplicated by resolved path
+  (lowercased on Windows). Explicit files bypass extension and exclude filters.
+- Excluder: patterns normalized (strip, backslashes to "/", leading "./" removed,
+  trailing "/" removed, empty and "." dropped, deduped); a relative path is
+  excluded when fnmatchcase matches the path, "/"+path, pattern+"/*", or any
+  single component.
+- run(options) -> int: verbose note "backend={backend} (requested={requested}),
+  mode={mode}"; report discovery problems ("{PROG}: {problem}" on stderr);
+  --stdout requires exactly one input file ("--stdout requires exactly one input
+  file ({n} selected)") and no errors; no files -> note "no Python files found"
+  and exit 2 when there were errors else 0; note "selected {n} file(s)";
+  process files (process_all); per result: errors are reported as "{PROG}:
+  {path}: {error}" plus "File not written." in write mode; stdout writes the
+  candidate bytes (BrokenPipeError propagates; OSError/ValueError -> "error
+  displaying result: {exc}"); write mode atomically writes changed files ("error
+  writing file: {exc}" on failure), noting "Updated: {path}" or verbose-only
+  "Unchanged: {path}"; diff mode emits diffs for changed files; check notes
+  "Would reformat: {path}" for changed files; dry_run notes "Would update:
+  {path}" (verbose-only "Would leave unchanged: {path}"); an unhandled mode
+  raises AssertionError "unhandled mode: {mode}". Exit codes: 2 when any error,
+  1 when check mode found changes, else 0.
+- Notes are suppressed by --quiet; verbose_only notes need --verbose; everything
+  goes to stderr with the "{PROG}: " prefix.
+- Diffs (emit_diff): difflib.unified_diff with fromfile str(path), tofile
+  "{path} (refactored)", n=options.context; the two header lines are cyan, "+"
+  lines green, "-" lines red, "@@" lines cyan (ANSI SGR via chr(27), codes 36/32/
+  31/0); each line is written newline-terminated even when the source lacked one,
+  appending a backslash + "No newline at end of file" marker line; color is
+  enabled per color_enabled (always/never; NO_COLOR disables; FORCE_COLOR other
+  than "0" forces; TERM=dumb disables; else stdout isatty, OSError-safe).
+- Entry chain: run_cli(argv=None) takes sys.argv[1:] by default, computes the
+  requested backend by scanning argv before "--" for --argparse/--no-typer,
+  --typer, --parser VALUE or --parser=VALUE, then always calls run_argparse(args,
+  backend=ParserBackend.argparse, requested=requested); SystemExit is converted
+  by system_exit_code (None -> 0, int -> itself, other -> printed to stderr, 1).
+  main(argv=None) wraps run_cli: KeyboardInterrupt prints "{PROG}: interrupted"
+  and returns 130; BrokenPipeError silences stdout (dup2 of devnull onto the
+  stdout fd, best-effort) and returns 0. "if __name__ == '__main__': raise
+  SystemExit(main())".
+
+PUBLIC INTERFACE (module top level; exact)
+- Constants: PROG, VERSION, DEFAULT_EXTENSIONS=(".py",), DEFAULT_EXCLUDES=
+  (".git", ".hg", ".svn", ".bzr", ".tox", ".nox", ".venv", "venv", "env", ".env",
+  "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".hypothesis",
+  ".idea", ".vscode", "build", "dist", "node_modules", "site-packages",
+  "*.egg-info", "*.egg", ".eggs"), ANSI_RESET/GREEN/RED/CYAN (chr(27)+"[0m"/
+  "[32m"/"[31m"/"[36m"), DEFAULT = cst.MaybeSentinel.DEFAULT.
+- Type aliases: Import = cst.Import | cst.ImportFrom; Line =
+  cst.SimpleStatementLine | cst.SimpleStatementSuite; Small =
+  cst.BaseSmallStatement; Parents = Mapping[cst.CSTNode, cst.CSTNode].
+- class UsageError(Exception); str-Enums Color (auto/always/never), ParserBackend
+  (auto/typer/argparse) and Mode (write/dry_run/diff/check/stdout), each with
+  __str__ returning the value.
+- @dataclass(frozen=True, slots=True) Options: paths: tuple[Path, ...] = ();
+  mode=Mode.write; color=Color.auto; context=3; conservative=False; skip=();
+  keep_imports=False; include_from_imports=False; extensions=DEFAULT_EXTENSIONS;
+  exclude=DEFAULT_EXCLUDES; follow_symlinks=False; jobs=1; max_passes=100;
+  quiet=False; verbose=False; backend=ParserBackend.auto;
+  requested_backend=ParserBackend.auto.
+- @dataclass(frozen=True, slots=True) FileResult: path: Path; changed=False;
+  before=""; after=""; candidate=b""; encoding="utf-8"; error: str | None = None.
+- Core: def refactor_imports(source: str, *, include_from_imports: bool = False,
+  keep_imports: bool = False, conservative: bool = False, skip: Collection[str]
+  = (), max_passes: int = 100) -> str; class Planner(wrapper: md.MetadataWrapper,
+  keep_imports: bool, skip: Collection[str], conservative: bool) with
+  plan_alias(stmt: Import, alias: cst.ImportAlias, path: str, legacy:
+  Mapping[str, str]) -> tuple[bool, cst.ImportFrom | None] | None and
+  plan(include_from_imports: bool) -> None; class Rewrite(cst.CSTTransformer)
+  taking a Planner.
+- Helpers (exact signatures): fresh(attribute: str, occupied: set[str]) -> str;
+  successors(parents: Parents) -> dict[Small, Small]; legacy_names(stmt: Import,
+  paths: set[str], following: Mapping[Small, Small]) -> dict[str, dict[str, str]];
+  standalone(stmt: Import, parents: Parents) -> bool; imported_paths(stmt:
+  Import, include_from: bool) -> list[tuple[cst.ImportAlias, str]];
+  syntax_sensitive(node: cst.Attribute, parents: Parents) -> bool;
+  flatten_values(values: Sequence[str] | None) -> tuple[str, ...];
+  normalize_extensions(values: Sequence[str]) -> tuple[str, ...]; normalize_paths(
+  files: Sequence[Path] | Path | None) -> tuple[Path, ...]; normalize_pattern(
+  pattern: str) -> str; resolve_mode(*, write: bool, dry_run: bool, diff: bool,
+  check: bool, stdout: bool) -> Mode (mutual-exclusion check kept as a public
+  helper; the argparse group already enforces it); build_options(*, files, mode,
+  color, context, conservative, skip, keep_imports, include_from_imports,
+  extensions, exclude, no_default_excludes, follow_symlinks, jobs, max_passes,
+  quiet, verbose, backend, requested_backend) -> Options; class Excluder with
+  __init__(patterns: Sequence[str]) and excluded(relative: str) -> bool;
+  color_enabled(color: Color) -> bool; stdout_buffer() -> BinaryIO | None;
+  write_stdout_text(text: str) -> None; write_stdout_bytes(data: bytes,
+  encoding: str) -> None; flush_stdout() -> None; emit_diff(...);
+  validate_python(source: str | bytes, filename: str | Path, *, stage: str =
+  "Output") -> None; fsync_directory(directory: Path) -> None; atomic_write(
+  path: Path, data: bytes) -> None; process_file(path: Path, options: Options)
+  -> FileResult; process_all(paths: Sequence[Path], options: Options) ->
+  list[FileResult]; directory_key(path: Path) -> tuple[int, int] | None;
+  discover(root: Path, options: Options) -> tuple[list[Path], list[str]];
+  collect_paths(options: Options) -> tuple[list[Path], list[str]]; note(options,
+  message, *, verbose_only=False); report_problem(message); report_file_error(
+  path, error, options); run(options: Options) -> int; nonnegative_int(value:
+  str) -> int; positive_int(value: str) -> int; build_argparse_parser() ->
+  argparse.ArgumentParser; run_argparse(args, *, backend, requested) -> int;
+  before_separator(argv) -> list[str]; requested_backend(argv) -> ParserBackend;
+  system_exit_code(exc: SystemExit) -> int; silence_broken_pipe() -> None;
+  run_cli(argv=None) -> int; main(argv=None) -> int.
+
+ARCHITECTURE & ALGORITHMS
+- refactor_imports(source, ...): max_passes < 1 raises ValueError "max_passes must
+  be >= 1"; remembers whether the source ends with a newline; one transform pass
+  parses with cst.parse_module inside a MetadataWrapper(unsafe_skip_copy=True),
+  runs Planner.plan, and (when anything is planned) visits with Rewrite, restoring
+  the trailing-newline flag; passes repeat until a pass changes nothing, at most
+  max_passes times, after which one extra no-op pass is allowed - a further real
+  change raises RuntimeError "refactoring did not converge after {max_passes}
+  passes".
+- Planner resolves ParentNodeProvider, ScopeProvider, ExpressionContextProvider
+  and (conservative only) PositionProvider. It precomputes: the successor map of
+  small statements; occupied = every cst.Name value; pinned = identifiers from
+  "# type:" comments plus identifier-valued string literals in statements that
+  mention __all__, globals, locals or vars; ambiguous = names used in NameItem,
+  MatchAs, MatchStar or MatchMapping patterns; star_scopes = scopes containing
+  "from x import *"; blocked = the skip set plus every name that a non-LOAD
+  attribute access (e.g. an assignment target) binds through an import.
+- plan(): with conservative and any star scope, does nothing. Candidates are all
+  Import/ImportFrom statements (conservative: only standalone top-level
+  single-statement import lines). Statements containing "#" in their source text
+  are skipped. Each alias contributes a dotted path (plain imports: the alias
+  name; from-imports only with --include-from-imports: module + "." + name, never
+  relative or __future__). Aliases whose asname starts with "_" are skipped;
+  conservative additionally requires the path to be imported exactly once in the
+  file.
+- plan_alias(stmt, alias, path, legacy): bails (None) when the alias's scope is
+  unknown, lies in a star-import scope, the path is __future__, the root name is
+  ambiguous, the root or full spelling has no or multiple assignments, the
+  spelling's single binding is not this import statement, or the path is blocked
+  (equal to or under a blocked name). keep is forced when --keep-imports, the
+  root is pinned, the scope is a class scope, or the alias is an explicit
+  re-export (asname == name), or any parent prefix of the spelling is still
+  referenced. Each reference of the binding must be a pure LOAD of an Attribute
+  whose value is the referenced name, with exactly one referent, consistent root
+  assignments, a source line after the import line (conservative), an unblocked
+  "path.attr", no private-mangling/f-string/match syntax sensitivity, and no "#"
+  in its source text - any violation forces keep. Otherwise each accessed
+  attribute becomes a from-import alias: an existing generated underscore alias
+  from a following peer from-import of the same module is reused when its binding
+  is unambiguous; else fresh() mints "_attr", "_attr_2", ... The result is
+  (keep, cst.ImportFrom(cst.parse_expression(path), aliases)) or None.
+- legacy_names: a chain of following from-import statements whose aliases all
+  match the generated-name pattern (underscore + original name, optionally "_N"
+  with digits) from one of the rewritten modules maps field -> existing local.
+- Rewrite(CSTTransformer): replaces each planned Attribute read with the minted
+  Name (preserving any parentheses); rebuilds each touched import line so every
+  planned small statement becomes its own SimpleStatementLine (semicolons reset
+  to the sentinel default; the last statement keeps the original trailing
+  whitespace and comment); a line whose statements all disappear is removed,
+  carrying its leading lines (and trailing comment, as an EmptyLine) to the next
+  statement in the same parent; a rewritten one-line suite becomes an
+  IndentedBlock.
+- process_file(path, options): read bytes; validate with compile(..., "exec",
+  dont_inherit=True) (stage "Input"); detect the encoding (tokenize) and decode;
+  refactor; candidate = original bytes when unchanged else the refactored text
+  re-encoded with the same encoding; changed files are re-validated (stage
+  "Refactored output"); any exception becomes FileResult.error "{ExcType}: {exc}".
+  validate_python raises ValueError "{stage} validation failed at line {n},
+  column {c}: {msg}" (location parts only when positive).
+- process_all: serial when jobs == 1 or a single file; otherwise a
+  ThreadPoolExecutor (thread_name_prefix="refactor", workers = min(jobs, files))
+  mapping process_file.
+- atomic_write: resolve(strict=True); NamedTemporaryFile in the target directory
+  (delete=False); short writes raise OSError "Incomplete write to temporary
+  file"; flush + fsync; chmod to the original mode; os.replace; then
+  fsync_directory (best-effort open O_RDONLY|O_DIRECTORY + fsync); the temp file
+  is unlinked on any failure.
+
+EDGE CASES & ERROR HANDLING
+- Explicit file inputs bypass extension/exclude filtering; unreadable, missing or
+  unwritable paths are reported per file and force exit code 2 without aborting
+  the run.
+- Symlinked directories are not followed by default; with --follow-symlinks,
+  (device, inode) dedupe prevents cycles; file-level symlinks are processed like
+  files.
+- Star imports, "# type:" pins, __all__/globals/locals/vars string mentions,
+  private-name mangling (leading double underscore without trailing double
+  underscore), f-string expressions with "=", match-pattern contexts, class
+  scopes, explicit re-exports, aliased-underscore bindings, comments inside
+  touched statements, and any skip name (or its children) all suppress rewriting.
+- Non-converging refactors raise RuntimeError after max_passes (+1 probe) passes
+  and are reported as per-file errors.
+- Output keeps the file's original encoding (BOM/PEP 263 via tokenize) and
+  trailing-newline state; both input and output must compile.
+- BrokenPipeError on stdout propagates out of run to main, which silences the fd
+  and exits 0; Ctrl-C exits 130.
+- Windows: input dedupe lowercases resolved paths; path patterns accept "/" and
+  "\".
+
+NON-FUNCTIONAL
+- Determinism: sorted discovery and processing, stable name minting, fixpoint
+  iteration; identical inputs produce identical outputs.
+- Safety: two-stage compile validation, atomic writes with fsync of file and
+  directory, per-file error isolation, no writes in dry-run/diff/check/stdout
+  modes.
+- Performance: thread pool for multi-file runs, single libcst parse per pass,
+  metadata resolved once per pass; conservative mode short-circuits early."""
 
 from __future__ import annotations
 import argparse

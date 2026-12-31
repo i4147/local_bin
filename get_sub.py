@@ -1,9 +1,244 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-download subtitles easily
+r"""PROMPT: get_sub.py -- an interactive CLI that searches Chinese
+subtitle sites (zimuku, zimuzu) for a video file or directory of videos, scores and picks the
+best subtitle (or lets the user choose), extracts it from zip/rar/7z archives, and saves it
+next to the video with an optional Plex-style language tag.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (Termux shebang) built on requests + loguru, with lazy imports
+  of guessit, BeautifulSoup (bs4), rarfile, zipfile, and tempfile.
+- Flow: identify videos -> build search keywords (guessit metadata) -> scrape the configured
+  downloader sites -> rank subtitle candidates -> choose (auto-guess or interactive) ->
+  download -> extract from archive if needed -> write "<video name><identifier><ext>" beside
+  the video (or into a specified store path).
+- Interactive TTY behavior throughout: numbered menus on stdout, prompts read via input().
+
+MODULE CONSTANTS
+- __version__ = "0.0.0".
+- SUB_FORMATS = [".ass", ".srt", ".ssa", ".sub", ".sup"]; ARCHIVE_TYPES = [".zip", ".rar",
+  ".7z"].
+- VIDEO_FORMATS = [".webm", ".mkv", ".flv", ".vob", ".ogv", ".ogg", ".drc", ".gif", ".gifv",
+  ".mng", ".avi", ".mov", ".qt", ".wmv", ".yuv", ".rm", ".rmvb", ".asf", ".amv", ".mp4",
+  ".m4p", ".m4v", ".mpg", ".mp2", ".mpeg", ".mpe", ".mpv", ".m2v", ".svi", ".3gp", ".3g2",
+  ".mxf", ".roq", ".nsv", ".f4v", ".f4p", ".f4a", ".f4b"].
+- At import: loguru logger.remove() then logger.add(sys.stderr, level from $LOGURU_LEVEL
+  default "INFO", format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>").
+
+PUBLIC INTERFACE - CLASSES
+- class ProgressBar: __init__(self, prefix_info: str, title: str = "", total: int = 0,
+  count_time: int = 0); refresh(cur_len: int) prints f"{prefix_info} '{title}'...  {cur_len /
+  total * 100:.2f}%" with "\r" (final update uses "\n"), shrinking the title by 4 chars
+  (appending "...") while the line exceeds terminal width minus 20 (shutil.get_terminal_size);
+  point_wait(end: bool = False) cycles 1-3 dots: f"{prefix_info} '{title}'{dots}".
+- class P7ZIP: minimal zipfile-like wrapper shelling out to the "7z" binary.
+  __init__(self, file: BytesIO) reads all bytes then calls namelist(); _parse_list_output(
+  output: str) -> list[str] splits on the column-header regex r"\s+Date\s+Time\s+Attr\s+Size
+  \s+Compressed\s+Name\s+", takes the last chunk, skips the first line, stops at lines
+  starting "-----", splits fields on whitespace, keeps parts[-1] only when it contains a
+  directory component (Path(name).name != name); namelist() -> list[str] writes the bytes to
+  a temp dir as "archive.7z", runs "7z l <path>" (shell), raises ValueError(stderr) on
+  nonzero status; read(name: str) -> bytes runs "7z e <archive> -o<tmpdir> <name>" and reads
+  back Path(name).name from the temp dir.
+- class Video: classmethod sub_exists(video_name: str, store_path: str, identifier: str)
+  -> bool checks any of name+identifier+SUB_FORMATS exists in store_path; __init__(self,
+  video_path: str | Path, sub_store_path: str = "", identifier: str = "") splits
+  name/extension, sets path (absolute parent), sub_store_path (absolute when given else the
+  video directory), has_subtitle, extracted_name = extract_name(name), info = guessit(
+  extracted_name + type); delete_existed_subtitles() removes every existing
+  name+identifier+SUB_FORMATS file in the store path.
+- class Downloader (base): class attrs name "", choice_prefix "", header = {"User-Agent":
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_9_5) AppleWebKit 537.36 (KHTML, like Gecko)
+  Chrome", "Accept-Language": "zh-CN,zh;q=0.8", "Accept": "text/html,application/xhtml+xml,
+  application/xml;q=0.9,image/webp,*/*;q=0.8"}, service_short_names = {"amazon prime":
+  "amzn"}; classmethod get_keywords(cls, video: Video) -> list[str] builds URL-quoted
+  keywords: title; f"s{season:02d}" when season; year only for type "movie"; f"e{episode:
+  02d}"; source with "-" removed; release_group; mapped short streaming-service name;
+  str(screen_size); get_subtitles / download_file raise NotImplementedError.
+- class ZimukuDownloader(Downloader): name "zimuku", choice_prefix "[ZIMUKU]", site_url
+  "http://www.zimuku.la", search_url "http://www.zimuku.la/search?q="; get_keywords returns
+  [title, f"s{season:02d}"] for episodes else the base keywords; _parse_episode_page(
+  session, link, info, match_episode: bool = True) scrapes div.subs.box.clearfix -> tbody
+  rows: name = extract_name(a.text, en=True), score via compute_subtitle_score (skip -1),
+  language bits from td.tac.lang img src attributes ("uk" +1, "hongkong" +2, "china" +4,
+  "jollyroger" +8), follows the sub page -> a#down1 href -> download page -> a[rel=nofollow]
+  href (both joined against site_url) for the real archive link, stores {"link", "lan",
+  "session": copy.deepcopy(session) with headers["Referer"] = link, "score"} under key
+  "[ZIMUKU]" + name; _parse_shooter_episode_page(session, title, link) scrapes
+  ul.subinfo -> first li: language bits 1/2/4/8 when the text contains the single CJK chars
+  for english/traditional/simplified/bilingual (U+82F1 / U+7E41 / U+7B80 / U+53CC U+8BED,
+  tested in that elif order), takes a#down1 href; get_subtitles(video, sub_num: int = 10)
+  progressively shortens the keyword list (joined with "." from len(keywords) down to 2
+  terms), follows JS redirect pages matching r"url\s*=\s*'([^']*)'\s*\+\s*url" (parts
+  reversed and joined, resolved against site_url), skips pages containing the CJK "no
+  matching subtitles" marker (U+641C U+7D22 U+4E0D U+5230 U+76F8 U+5173 U+5B57 U+5E55),
+  scrapes div.item entries (episode season must match: season parsed from the CJK season
+  wrapper regex f"{U+7B2C}(.*){U+5B63}" in the title, falling back to guessit of the
+  td.first link title, both converted with num_to_cn) and div.persub entries (h1 text after
+  the last "/", scored, shooter pages), raises ValueError("zimuku downloader needs
+  updates") for unrecognized layouts, stops once sub_num results collected, returns an
+  OrderedDict sorted by score descending truncated to sub_num.
+- class ZimuzuDownloader(Downloader): name "zimuzu", choice_prefix "[ZIMUZU]", site_url
+  "http://www.rrys2020.com", search_url "http://www.rrys2020.com/search?keyword={0}&
+  type=subtitle"; get_subtitles(video, sub_num: int = 5) joins keywords with " ", searches,
+  and when div.article-tab text does not contain the CJK pair U+5B57 U+5E55 followed by
+  "(0)": for each div.search-item takes strong.list_title text as "[ZIMUZU]" + title
+  (skipping entries containing U+7F8E U+5267 U+5B57 U+5E55, the US-series marker, for
+  movies), link from the first a,
+  language bits (U+82F1 U+6587 *1, U+7E41 U+4F53 *2, U+7B80 U+4F53 *4,
+  U+4E2D U+82F1 *8), {"lan", "link", "session": None}; retries with progressively
+  shorter keywords (removing the last keyword from the joined string and list) until one
+  keyword remains; if the first entry has lan < 8 the dict is re-sorted by lan descending;
+  download_file(file_name, sub_url, session=None) fetches the page, takes the first a in
+  div.subtitle-links, builds the AJAX url "http://got002.com/api/v1/static/subtitle/
+  detail?" + download_link.rsplit("?", 1)[-1] with Referer set to the download link, parses
+  json ["data"]["info"]["file"] as the real link, streams it (1024-byte chunks; ProgressBar
+  refresh when content-length exists, else point_wait animation), detects the datatype from
+  "rar"/"zip"/"7z" in the link (then in file_name) else "Unknown", returns (datatype, data,
+  "") and (None, None, "") on requests.Timeout.
+- class DownloaderManager: downloaders = (ZimukuDownloader(), ZimuzuDownloader());
+  downloader_names from class .name; classmethods get_downloader_by_name(name) and
+  get_downloader_by_choice_prefix(choice_prefix) -> Downloader | None.
+- class GetSubtitles: orchestrator (below).
+
+PUBLIC INTERFACE - FUNCTIONS (exact signatures)
+- num_to_cn(number: str) -> str: asserts a 1..99 digit string; single digits map 1..9 through
+  U+4E00..U+4E5D in order; teens are U+5341 alone; other two-digit numbers are
+  trans_map[tens] + U+5341 + (units digit unless 0).
+- extract_name(name: str, en: bool = False) -> str: splits off the extension; finds CJK
+  char positions (regex covering U+4E00-U+9FFF) and ASCII letter positions; targets
+  English when en or the CJK count <= the letter count, else CJK; returns "" with no
+  targets; when the other script ends before the target starts, keeps the tail (or head)
+  accordingly; otherwise finds the longest contiguous target run not interrupted by the
+  other script; result stripped plus the original suffix.
+- _print_and_choose(items: list[str]) -> int: prints "%3s) %s" rows, prompts " choose: "
+  (with a preceding blank print), retries on ValueError (" only numbers accepted") and
+  out-of-range indices ("choice %d not within the range").
+- choose_archive(sub_dict: dict[str, Any], sub_num: int = 5, query: bool = True)
+  -> tuple[bool, Any]: without query returns the first key; otherwise the menu is
+  ["Exit. Not downloading any subtitles."] plus up to sub_num entries; each entry shows
+  bracketed CJK tags for the lan bitmask bits 4/2/1/8 (simplified U+3010 U+7B80 U+3011,
+  traditional U+3010 U+7E41 U+3011, english U+3010 U+82F1 U+3011, bilingual U+3010 U+53CC
+  U+3011; absent tags are 6 spaces) then two spaces and the key; choice 0 -> (True, []);
+  else (False, key at choice - 1).
+- choose_subtitle(subtitles: list[str]) -> str: menu items display each name re-decoded
+  cp437 -> gbk when possible (suppressed on failure); returns the ORIGINAL subtitle string
+  at the chosen index.
+- compute_subtitle_score(video_detail: dict[str, Any], subname: str, match_episode: bool =
+  True) -> int: guessit-based scoring (below); -1 means hard reject.
+- guess_subtitle(sublist: list[str], video_detail: dict[str, Any]) -> tuple[bool, str |
+  None]: filters to SUB_FORMATS entries, scores each (name first re-decoded cp437 -> gbk
+  when possible), returns (True, best) only when the max score is > 0.
+- get_file_list(data: bytes, datatype: str) -> dict[str, Any]: opens the bytes as .7z
+  (P7ZIP, falling back to .zip on failure), .zip (zipfile, falling back to .rar on
+  failure), or .rar (rarfile.RarFile); maps every SUB_FORMATS entry to its handler and
+  recurses into nested ARCHIVE_TYPES entries.
+- run_command(cmd: str) -> tuple[str, str, int]: subprocess.Popen(shell=True) with stdout/
+  stderr PIPE, communicate, decode; returns (output, error, returncode).
+- _build_parser() -> argparse.ArgumentParser; main() -> None; guard "if __name__ ==
+  '__main__': raise SystemExit(main())".
+
+SCORING RULES (compute_subtitle_score)
+- Lowercase both sides; run guessit on the subtitle name. Video detail keys come from
+  Video.info: title, season, episode, year, type (str() applied to each).
+- type "movie": year match +1; title match +1; different non-empty subtitle title -> -1.
+- Same title (episode case): season mismatch, or episode mismatch with match_episode, ->
+  -1; else +1.
+- Season and episode both match but subtitle title non-empty -> -1.
+- Anything else -> -1.
+- Language bonuses: U+7B80 U+4F53 (simplified), "chs", or ".gb." in the name -> +2;
+  U+7E41 U+4F53 / "cht" / ".big5." -> no bonus; "chs.eng" or "chs&eng" -> +2; any of
+  U+4E2D U+82F1, U+7B80 U+82F1, U+53CC U+8BED, or U+7B80 U+4F53 + "&" + U+82F1 U+6587
+  -> +4; "ass" or
+  "ssa" in the name -> +2; "srt" -> +1.
+
+GetSubtitles ORCHESTRATOR
+- __init__(self, name: str, query: bool, single: bool, more: bool, both: bool, over: bool,
+  plex: bool, debug: bool, sub_num: str | None, downloader: str | None, sub_path: str):
+  sub_num int(... or 5); unknown --downloader prints "\nNO SUCH DOWNLOADER:", "PLEASE CHOOSE
+  FROM", the names, then sys.exit(1); sub_identifier = ".zh" with --plex else ""; store
+  path has quotes stripped and must be an existing dir (invalid non-empty path prints
+  "store path is invalid: <path>" and resets to ""; valid prints "subtitles will be saved
+  to: <path>"); failed_list accumulates per-video failures.
+- get_videos(raw_path: str) -> list[Video]: quotes stripped; a directory is os.walk'ed for
+  VIDEO_FORMATS files; an absolute path is used when it is a video; anything else is
+  treated as a bare filename stored in the store path (or cwd when unset).
+- get_search_results(video: Video) -> dict[str, Any]: queries each configured downloader's
+  get_subtitles(video, sub_num); ValueError prints "error: <e>"; requests Timeout /
+  ConnectionError prints "connect timeout, search next site." (the last downloader prints
+  "PLEASE CHECK YOUR NETWORK STATUS" and sys.exit(0)); stops early at sub_num results.
+- process_archive(video, archive_data: bytes, datatype: str): rejects non-ARCHIVE_TYPES
+  ("unsupported file type <t>"), empty listings ("no subtitle in this archive"), and failed
+  auto-guess ("no guess result in auto mode"); --single switches to interactive
+  choose_subtitle; --both additionally extracts the sibling subtitle with the other of
+  .ass/.srt when present ("no <ext> subtitles in this archive" otherwise); deletes existing
+  subtitles then writes each pick as "<video name><identifier><ext>" into the store path.
+- process_subtitle(video, sub_data: bytes, datatype: str): writes the raw subtitle bytes
+  directly as "<video name><identifier><datatype>".
+- process_result(video, chosen_sub: str, link: str, session): resolves the downloader by
+  the "[...]" choice prefix (up to and including the first "]"), downloads, dispatches to
+  process_archive / process_subtitle, prints "\nExtracted: <name>" per extracted file
+  (names re-decoded cp437 -> gbk when possible; a UnicodeDecodeError prints the gbk bytes),
+  and with --more saves the original archive as "<chosen_sub><datatype>" in the store path
+  ("save original file.").
+- process_video(video): loops choose_archive until an extraction succeeds or the dict is
+  exhausted / the user exits; each attempt pops the chosen entry after processing (errors
+  printed as "error: <e>"); returns ("", extract_subs) or ("no search results. ", []).
+- start() -> dict: prints "- Video:", "- Video Path:", "- Subtitles Store Path:" headers;
+  skips videos with existing subtitles unless --over ("subtitle already exists, add '-o' to
+  replace it."); catches rarfile.RarCannotExec ("Unrar not installed?"), and any Exception
+  into the error plus traceback (traceback shown only with --debug); auto-mode failures get
+  " failed to guess one subtitle,use '-q' to try query mode."; non-debug errors append
+  "add --debug to get more info of the error"; failures accumulate into failed_list
+  ({"name", "path", "error", "trace_back"}) and print as "ERROR:<e>"; prints a "FAILED
+  LIST" section ("%2s. name: %s", "%3s path: %s", "%3s info: %s", optional "%3s
+  TRACE_BACK: %s") and the summary f"\ntotal: {t}  success: {s}  fail: {f}\n"; returns
+  {"total", "success", "fail", "fail_videos"}.
+
+CLI SURFACE (_build_parser; description "download subtitles easily")
+- Positional name: "the video's name or full path or a dir with videos".
+- -p/--directory (default ""): "set specified subtitle download path".
+- -q/--query (store_true): "show search results and choose one to download".
+- -s/--single (store_true): "show subtitles in the compacted file and choose one to
+  download".
+- -o/--over (store_true): "replace the subtitle already exists".
+- -m/--more (store_true): "save original download file.".
+- -n/--number (default None): "set max number of subtitles to be choosen when in query
+  mode".
+- -b/--both (store_true): "save .srt and .ass subtitles at the same time if two types
+  exist in the same archive".
+- -d/--downloader (default None): "choose downloader from zimuku, zimuzu" (dynamic help
+  from DownloaderManager.downloader_names).
+- -D/--debug (store_true): "show more info of the error".
+- -P/--plex (store_true): "add .zh to the subtitle's name for plex to recognize".
+- main(): with --over prints "\nThe script will replace the old subtitles if
+  exist...\n" then constructs GetSubtitles(args.name, args.query, args.single, args.more,
+  args.both, args.over, args.plex, args.debug, sub_num=args.number,
+  downloader=args.downloader, sub_path=args.directory) and calls start().
+
+EDGE CASES & ERROR HANDLING
+- Archive filenames are mojibake-corrected cp437 -> gbk wherever displayed or scored.
+- .7z archives fall back to the zip parser when the 7z tool fails; .zip falls back to
+  rarfile; nested archives inside archives are expanded recursively.
+- Existing subtitles are never overwritten unless -o; deleting them first uses the
+  identifier-aware names.
+- Network failures move on to the next site; exhausting the last site exits 0 with the
+  network message.
+- Extract failures never abort the whole run: they are recorded and shown in the FAILED
+  LIST with an optional traceback.
+- guessit is the authority for titles/seasons/episodes/years; CJK-aware name extraction
+  (extract_name) feeds it cleaned names.
+
+NON-FUNCTIONAL
+- Downloads stream in 1024-byte chunks with a terminal-width-aware progress bar; the 7z
+  path shells out to the system "7z" binary via run_command (shell=True).
+- Sessions are per-site requests.Session objects with browser-like headers; zimuku
+  download sessions are deep-copied per candidate with a Referer header.
+- Ordering: search results sorted by score (zimuku) or language bits (zimuzu); OrderedDict
+  used for stable presentation.
+- Portability: Termux shebang; unrar/7z external tools are optional and their absence is
+  reported, not fatal to the module import."""
 
 from __future__ import annotations
 import argparse

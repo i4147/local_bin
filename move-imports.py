@@ -1,4 +1,196 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: move-imports.py, a Python import lazifier/hoister CLI.
+
+PURPOSE & SCOPE
+- Implement a refactoring CLI that moves eligible top-level Python imports into the
+  function/method/class scopes that actually use them (lazy imports), optionally moves
+  annotation-only imports into an 'if TYPE_CHECKING:' block, and can undo the transformation
+  (restore backups, or hoist function/class-level imports back to the module header).
+- Analysis is done on the ast; rewriting is done with libcst so comments and formatting are
+  preserved; every rewrite is compile() verified before it is returned or written.
+- libcst is a hard dependency: on ImportError print
+  "Error: this tool requires the 'libcst' package.\nInstall it with: pip install libcst" to
+  stderr and exit 1 at import time.
+
+CLI SURFACE (exact; prog "move_imports.py"; description is the literal multi-line string
+"Move eligible top-level Python imports into lazy function/method imports. Files are updated
+in place by default; pass --diff / --dry-run / --check to preview without writing.")
+- targets: nargs="*", type=Path, help "One or more .py files or directories (default: current
+  directory)." Empty defaults to [Path()] (cwd).
+- -b/--backup: create "<file>.py.bak" backups (shutil.copy2) before writing.
+- -d/--diff: print a colored unified diff (implies no write).
+- -n/--dry-run: preview without modifying files (implies no write).
+- -c/--check: "Exit 1 if any file would change, 0 otherwise. Never writes."
+- -u/--undo: restore from <file>.bak if present, or hoist local imports with --force.
+- -f/--force: with --undo, hoist all function/class-level imports to the file header.
+- -t/--type-checking: move annotation-only imports into an 'if TYPE_CHECKING:' block.
+- -e/--exclude DIR: action append, default [] - extra directory names to skip (repeatable),
+  unioned with DEFAULT_EXCLUDED_DIRS.
+- -j/--jobs N: int, default 0 - worker processes (0 = auto: min(files, cpu_count) for
+  multi-file runs, else 1).
+- Exit codes: 0 ok (including "no .py files found" after a stderr note); 1 when --check found
+  changes; 2 for target validation errors or any per-file error.
+
+ANALYSIS SEMANTICS (which imports move)
+- Parse with ast; run ScopeAnalyzer (an ast.NodeVisitor) building ScopeNode trees for module /
+  function / class scopes; lambdas and comprehensions open nested "function" scopes (the first
+  comprehension iterable is evaluated in the enclosing scope). Each scope tracks local_defs,
+  global_or_nonlocal, runtime_refs, annotation_refs and eager_header_refs. Name loads record
+  runtime refs (annotation refs while visiting annotations); Store/Del record defs; import
+  statements record their bound names as defs; except-handler names are defs; global/nonlocal
+  names are tracked so shadowing scopes are recognized.
+- Eager contexts (recorded as eager_header_refs, forcing the import to stay top-level):
+  decorators, function default values, class bases and metaclass keywords, and ALL annotations
+  when inside a class scope or when deferred annotations are disabled; function annotations are
+  deferred (annotation refs) by default.
+- Per top-level import statement, skip (keep in place, with a "[skip]" note) when: it is a
+  wildcard import; its module is literally "future"; the statement text contains a comment with
+  type:/noqa/pragma/pylint/pyright (tokenize-based, TokenError counts as special) or the
+  previous line is a comment (not "#!"); one statement binds the same root name twice; the
+  module is in SIDE_EFFECT_MODULES (__future__, antigravity, this, site, faulthandler,
+  readline, rlcompleter, gevent.monkey, eventlet.monkey_patch, dotenv, colorama, pytest,
+  unittest - matched exactly or as a dotted prefix); the bound name is listed in a top-level
+  __all__ = [...] literal; the bound name is imported more than once at top level or rebound
+  later (any Store/Del of the name or a def/class named so in subsequent top-level statements);
+  or classification says "unused".
+- _classify_binding_usage over the scope tree returns: "eager" (module-level runtime/eager use,
+  or any eager use anywhere, or use inside a lambda/comprehension expression scope, or any use
+  in class bodies other than inside methods) -> keep; "unused" -> keep + note; "type_only"
+  (only annotation references) -> TYPE_CHECKING block when enabled (unless the bound name is
+  itself TYPE_CHECKING), else insert into the annotated scopes; "lazy_scopes" (runtime use only
+  inside real function/method scopes) -> insert into those scopes. Child scopes that locally
+  rebind the name (without global/nonlocal) are excluded; uses propagate up through
+  _gather_descendant_refs.
+- Output TransformPlan: remove_imports (start linenos to delete), keep_imports (lineno -> bound
+  names to keep, statement partially rewritten), scope_insertions (target def/class lineno ->
+  rendered import strings, dedup order-preserving), type_checking_imports, and
+  add_type_checking_import (True when TYPE_CHECKING is not already imported/defined at top
+  level and a block must be created).
+
+REWRITING SEMANTICS (libcst)
+- _apply_plan: cst.parse_module, MetadataWrapper + PositionProvider, then a CSTTransformer:
+  top-level Import/ImportFrom statements whose start line is in remove_imports become
+  RemovalSentinel; those in keep_imports keep only aliases whose bound name survives (removed
+  entirely when empty); emptied SimpleStatementLines are removed; function/class defs whose
+  name-start line matches scope_insertions get the parsed import statements inserted at the top
+  of their body - after a leading docstring for IndentedBlock bodies, or by converting a
+  SimpleStatementSuite into an IndentedBlock - deduped against imports already bound in that
+  body; at module level the TYPE_CHECKING imports go into an existing 'if TYPE_CHECKING:' block
+  (appended, deduped) or a newly created one (text "from typing import TYPE_CHECKING" when
+  needed, "if TYPE_CHECKING:" plus 4-space indented imports) inserted after the last top-level
+  import statement, else after the module docstring, else at the top.
+- lazify_source(source, filename="", *, enable_type_checking: bool = False) ->
+  tuple[str, list[str]]: ast.parse, splitlines; empty source returns (source, []); build the
+  plan; noop plans return the source unchanged plus skip notes; otherwise rewrite via libcst
+  and compile() the result (SyntaxError must never escape silently) before returning
+  (new_source, skip_notes).
+- undo_to_header(source, filename="") -> str: collect rendered forms ("import x [as y]" /
+  "from m import n [as y]", relative dots preserved) of existing top-level imports; a
+  transformer removes every Import/ImportFrom at function/class nesting depth > 0, collecting
+  the rendered forms not already at top level (deduped, order-preserving); emptied lines are
+  removed; hoisted statements are inserted after the module docstring and any __future__
+  imports; compile() the result before returning.
+
+FILE WORKER (process_file_worker(target: Path, opts: FileOptions) -> FileOutcome)
+- Read UTF-8 (OSError -> error outcome "Error: Could not read {target}: {exc}"). Backup path is
+  target.with_suffix(target.suffix + ".bak"). preview_mode = diff or dry_run or check; writes
+  happen only outside preview mode.
+- Undo mode: when the backup exists and not --force, restore it (optionally diffing; when
+  writing, write the restored text, unlink the backup and note "Restored {target} from
+  {backup}"). Without a backup and without --force: single-file runs error with "Error: No
+  backup found at {backup}. Pass --undo --force to hoist all function/class-level imports to
+  the head of the file."; batch runs silently no-op. With --force, run undo_to_header
+  (SyntaxError -> "Error: Syntax error while parsing {target}: {exc}").
+- Lazify mode: lazify_source (SyntaxError -> "Error: Syntax error in {target}: {exc}");
+  --check appends "{target}: top-level imports can be lazified." to stderr when changed and
+  returns early (still honoring --diff); --diff appends format_colored_diff; --dry-run (single
+  file, no diff) prints the updated source and the "[skip] {note}" lines (batch runs prefix
+  notes with "{target}: "); the write path re-compiles the result and refuses with
+  "Error: Refusing to write {target}; result failed to compile: {exc}", then optionally backs
+  up and writes. Single-file non-diff runs with no changes still print the (unchanged) source
+  to stdout; unchanged batch runs print nothing.
+- format_colored_diff(old, new, path, use_color=True) -> str: difflib.unified_diff with
+  fromfile "a/{path}" and tofile "b/{path}"; "---"/"+++" bold, "@@" cyan, "+" green, "-" red
+  (ANSI_RED "\033[31m", ANSI_GREEN "\033[32m", ANSI_CYAN "\033[36m", ANSI_BOLD "\033[1m",
+  ANSI_RESET "\033[0m"); plain when color is off.
+
+DISCOVERY & DRIVER
+- discover_python_files(targets: list[Path], excluded_dirs: set[str]) -> list[Path]: explicit
+  .py files plus recursive Path.walk over directories pruning excluded and any dot-prefixed
+  directory names; only files ending ".py"; sorted, deduplicated.
+- main(argv: list[str] | None = None) -> int: warn "Warning: designed for Python 3.14+
+  (running {version})." to stderr when sys.version_info < (3, 14); parse; validate targets
+  ("Error: Path not found: {t}", "Error: Target file must end with .py: {t}", "Error: Target
+  must be a .py file or directory: {t}" -> exit 2); "No .py files found under {targets}" ->
+  stderr, return 0; is_batch = multiple targets or any directory; use_color =
+  sys.stdout.isatty(); run workers serially for 1 file/worker, else a ProcessPoolExecutor
+  drained via as_completed; sort outcomes by path; write each outcome's stdout_text to stdout
+  and stderr_lines to stderr; batch summary to stderr: "Scanned {n} file(s) across {w}
+  worker(s): {c} {verb}, {e} error(s)." with verb "would change" under dry-run/check/diff else
+  "updated". Exit 2 when any error, else 1 when --check and changes, else 0.
+- 'if __name__ == "__main__": raise SystemExit(main())'.
+
+PUBLIC INTERFACE (top-level names to pin exactly)
+- Constants: SIDE_EFFECT_MODULES: frozenset[str]; DEFAULT_EXCLUDED_DIRS: frozenset[str]
+  (.git .hg .svn .venv venv .env env __pycache__ .mypy_cache .pytest_cache .ruff_cache .tox
+  .nox build dist node_modules site-packages); ANSI_RED/GREEN/CYAN/BOLD/RESET.
+- @dataclass(frozen=True) ImportBinding(bound_name: str, stmt_index: int, is_from: bool,
+  module: str | None, orig_name: str, asname: str | None, lineno: int, end_lineno: int) with
+  render() -> "from {module} import {orig}[ as {asname}]" or "import {orig}[ as {asname}]".
+- @dataclass(frozen=True) FileOptions(is_batch, backup, diff, dry_run, check, undo, force,
+  type_checking, use_color: bool); @dataclass(frozen=True) FileOutcome(path: Path, changed:
+  bool, had_error: bool, stdout_text: str = "", stderr_lines: tuple[str, ...] = ()).
+- @dataclass ScopeNode(kind: Literal["module", "function", "class"], node: ast.AST, parent,
+  children, local_defs, global_or_nonlocal, runtime_refs, annotation_refs, eager_header_refs).
+- @dataclass TransformPlan(remove_imports: set[int], keep_imports: dict[int, set[str]],
+  scope_insertions: dict[int, list[str]], type_checking_imports: list[str],
+  add_type_checking_import: bool = False, skip_notes: list[str]) with is_noop().
+- class ScopeAnalyzer(ast.NodeVisitor) with __init__(deferred_annotations: bool = True) and
+  the visit_Methods for Module/FunctionDef/AsyncFunctionDef/ClassDef/Lambda/Name/Global/
+  Nonlocal/Import/ImportFrom/ExceptHandler/AnnAssign/TypeAlias/ListComp/SetComp/GeneratorExp/
+  DictComp (comprehension scopes: first iterable eager, targets/ifs/elts inside the scope).
+- Helpers: _has_leading_comment(lines, start_lineno); _statement_has_special_comments(
+  source_slice); _is_module_rebound_later(tree, name, after_stmt_idx);
+  _gather_descendant_refs(scope, name) -> (runtime, annotation, eager); _can_receive_imports(
+  scope) (True only for real FunctionDef/AsyncFunctionDef/ClassDef nodes);
+  _classify_binding_usage(module_scope, name) -> (kind, target_scopes);
+  _extract_bindings(stmt, idx, start_ln, end_ln) -> list[ImportBinding]; _analyze_source(tree,
+  lines, enable_type_checking) -> TransformPlan.
+- libcst helpers: _dotted_name_str(node); _bound_name_from_alias(alias);
+  _render_import_small_statement(node); _bound_names_from_rendered(import_str);
+  _existing_bound_names_in_body(body); _is_docstring_stmt(stmt);
+  _insert_imports_into_body(body, import_stmts); _is_type_checking_block(stmt);
+  _find_tc_insert_position(module).
+- class _LazyImportTransformer(cst.CSTTransformer) (METADATA_DEPENDENCIES =
+  (PositionProvider,)); _apply_plan(source, plan) -> str.
+- class _UndoTransformer(cst.CSTTransformer); _find_header_insert_position(module);
+  undo_to_header(source: str, filename: str = "") -> str.
+- format_colored_diff(old: str, new: str, path: Path, use_color: bool = True) -> str;
+  discover_python_files(targets, excluded_dirs) -> list[Path];
+  lazify_source(source: str, filename: str = "", *, enable_type_checking: bool = False) ->
+  tuple[str, list[str]]; process_file_worker(target: Path, opts: FileOptions) -> FileOutcome;
+  parse_args(argv: list[str]) -> argparse.Namespace; main(argv) -> int.
+
+EDGE CASES & ERROR HANDLING
+- A statement importing the same root name twice is skipped whole; 'from __future__ import
+  annotations' survives via the side-effect module list (the explicit silent skip only
+  matches a module literally named "future" - preserve this).
+- Imports used at module level, in decorators/defaults/bases, in class bodies (outside
+  methods), in lambdas or comprehensions are never moved.
+- TYPE_CHECKING itself is never re-imported into its own block; the block append path dedupes
+  by bound names; single-line bodies are promoted to indented blocks.
+- Undo restores then deletes the backup; --undo --force without a backup hoists; hoisting
+  dedupes against existing header imports and lands after docstring/__future__.
+- All rewrites are compile() checked twice (inside the transform entrypoints and again in the
+  worker before writing); failures refuse the write and surface as per-file errors (exit 2).
+- Multiprocessing workers receive (Path, FileOptions) tuples and must be picklable/top-level.
+
+NON-FUNCTIONAL
+- Preserve the Termux shebang '#!/data/data/com.termux/files/usr/bin/env python' as line 1.
+- Python 3.11+ syntax with 'from __future__ import annotations'; libcst for lossless
+  formatting-preserving rewrites, ast only for analysis; deterministic output (sorted
+  discovery, sorted outcomes); plain write_text for in-place updates (backup only with -b)."""
+
 from __future__ import annotations
 import argparse
 import ast

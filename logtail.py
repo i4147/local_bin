@@ -1,9 +1,166 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Filter and follow structured log files.
+"""PROMPT: logtail.py implements "logtail", a CLI that filters and
+optionally follows structured log files (JSON objects or logfmt key=value lines) with a
+predicate language (--where), time-window filtering (--since), field deduplication, output
+rate limiting, rotation/truncation handling, and JSON Lines or colorized text output.
 
-"""
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI in a Linux/Termux bin repo; first line is the Termux env-python
+  shebang (hash-bang followed by /data/data/com.termux/files/usr/bin/env python); begins with
+  "from __future__ import annotations".
+- Stdlib only: argparse, ast, collections.OrderedDict, contextlib, dataclasses, datetime,
+  json, os, pathlib.Path, re, shlex, sys, time, typing (Any, BinaryIO). No third-party
+  dependencies.
+
+FUNCTIONAL REQUIREMENTS
+- CLI (build_parser, prog "logtail", description "Filter structured logs from files,
+  optionally following rotation.", epilog "Example: logtail --follow api.log worker.log
+  --where 'level=ERROR and duration_ms>500' --dedupe message --rate 20/s --since 10m
+  --json"): -f/--follow (store_true, help "follow files by name, retry missing files, and
+  handle rotation"); positional files (nargs="*", metavar FILE, help "log files to read
+  (default: current directory, recursive)"); -w/--where (metavar EXPR, help "predicate,
+  e.g. 'level=ERROR and duration_ms>500'"); -d/--dedupe (metavar FIELD, help "suppress
+  repeated values of this field (falls back to the full line)"); -r/--rate (type=parse_rate,
+  metavar N/UNIT, help "maximum output rate, e.g. 20/s, 100/m, or 1000/h"); -s/--since
+  (type=parse_duration, metavar DURATION, help "emit records with timestamps within this
+  lookback, e.g. 10m or 2h"); -j/--json (store_true, dest json_output, help "write JSON
+  Lines containing source and parsed record").
+- File selection (collect_log_files): no arguments means a recursive walk of "." ; the exact
+  argument list ["-"] (or a "-" among arguments) is passed through as a literal path entry;
+  directories are walked with os.walk (hidden dot-directories skipped, names sorted) keeping
+  files whose lowercased name ends with one of LOG_EXTENSIONS = (".log", ".out", ".err");
+  plain files pass through; missing paths print "warning: path not found: {item}" to stderr;
+  duplicates collapse on os.path.realpath. An empty result triggers parser.error("no log
+  files found").
+- Record parsing (parse_record): a line stripped of whitespace that starts with "{" is
+  json.loads-ed and returned when it yields a dict; otherwise the line is shlex.split (plain
+  split on ValueError) and every token containing "=" contributes key=value (split on the
+  first "="); a non-empty result is returned; anything else yields {"message": <original
+  unstripped line>}.
+- Predicate language (--where): tokens are the keywords and/or/not (word-bounded,
+  case-insensitive), operators ==, !=, >=, <=, =, >, <, parentheses, single- or
+  double-quoted strings with backslash escapes, optional-sign decimal numbers (int or float
+  by the presence of "."), and identifiers matching [A-Za-z_][A-Za-z0-9_.-]*. Grammar (no
+  operator precedence beyond or < and < not): or-expression of and-expressions of
+  optionally-negated comparisons; a comparison is a value optionally followed by an operator
+  and a second value (bare value -> truthiness test); a value is a parenthesized expression,
+  a string literal (decoded with ast.literal_eval), a number, an identifier, or the
+  case-insensitive literals true/false/null/none; any other token raises
+  PredicateSyntaxError ("expected a value, got {token!r}", "unexpected token: {value!r}",
+  "unexpected end of expression", "the --where expression is empty", "unexpected character
+  at position {n}: {char!r}", "missing closing parenthesis", "invalid string literal:
+  {token!r}"). Parse failures make main call parser.error("invalid --where expression:
+  {exc}").
+- Predicate evaluation: identifiers are field references resolved through dotted paths on
+  the record (missing -> a sentinel); on the right-hand side of a comparison a missing
+  identifier falls back to its own text as a string literal (so level=ERROR works);
+  comparisons coerce a numeric-looking string when the other side is an int/float
+  (non-bool); a missing field on either side fails the comparison; ordering comparisons that
+  raise TypeError are false; "=" and "==" are equality; and/or/not short-circuit; truthiness
+  fails for missing fields.
+- Time filtering (--since): parse_duration accepts "10s", "5m", "2h", "1d" (case-insensitive
+  number+unit with optional whitespace; anything else raises ArgumentTypeError "duration
+  must look like 10s, 5m, 2h, or 1d"); units are s=1, m=60, h=3600, d=86400 seconds. The
+  cutoff is now(UTC) minus the duration. A record's timestamp is the first present of the
+  fields @timestamp, timestamp, time, datetime, ts (dotted lookup): numbers are epoch
+  seconds, or milliseconds when the absolute value exceeds 100000000000 (converted to a UTC
+  datetime); strings go through datetime.fromisoformat (naive values assumed UTC, then
+  normalized to UTC); unparsable or absent timestamps (and any --since filter) drop the
+  line. parse_rate accepts "20/s", "100/m", "1000/h" (ArgumentTypeError "rate must look
+  like 20/s, 100/m, or 1000/h"; non-positive amounts raise "rate must be greater than
+  zero") and returns events per second.
+- Deduplication (--dedupe FIELD): a bounded OrderedDict (capacity 100000, LRU eviction) of
+  json.dumps(field value, sort_keys=True, ensure_ascii=False, default=str) keys; a missing
+  field falls back to the raw line; repeats are suppressed and refreshed.
+- Rate limiting (--rate): a shared token bucket with capacity max(1, rate) tokens, refilled
+  continuously at the given rate (time.monotonic based); each emitted line acquires one
+  token, sleeping when empty, permitting an initial burst of one second of rate.
+- Emission (emit_line): applies cutoff, predicate, dedupe and rate in that order. --json
+  prints {"source": path, "record": record} via json.dumps(..., ensure_ascii=False,
+  default=str) with flush. Text output prints the raw line, prefixed "{path}: " when more
+  than one file is being read (show_source); color (only when not --json, stdout is a tty
+  and NO_COLOR is unset) wraps the text in an ANSI escape based on the uppercased
+  level/severity field: ERROR -> red (escape [31m), FATAL and CRITICAL -> bold red ([1;31m),
+  WARN and WARNING -> yellow ([33m), INFO -> green ([32m), DEBUG -> cyan ([36m), TRACE ->
+  bright black ([90m), each closed with the reset escape [0m (escapes are the ESC character
+  chr(27) followed by the bracket sequences above).
+- One-shot mode (default): each file is opened in binary unbuffered mode from the start and
+  read in 64 KiB chunks; bytes are split on newline (a trailing carriage return is dropped),
+  keeping an incomplete tail as a partial buffer; EOF is detected by comparing the file size
+  from fstat with the tell() offset; a final unterminated partial line is still emitted;
+  unreadable files print "logtail: cannot open {path}: {exc}" (and read errors
+  "logtail: read failed for {path}: {exc}") to stderr and are marked finished. Exit code is
+  1 when any input path did not exist, else 0; BrokenPipeError exits 0.
+- Follow mode (-f): files are initially opened from the end only when no --since cutoff is
+  active (a cutoff requires reading existing content); the poll loop (0.2 s sleep) reopens
+  missing files by name (retry), reads new bytes, detects truncation (current size below the
+  read offset -> seek to 0 and drop the partial line) and rotation (path (st_dev, st_ino)
+  identity differs from the open descriptor and no lines were read -> emit the final partial
+  line, close, reopen the new file from the start). Ctrl-C (KeyboardInterrupt) exits 0.
+- __main__ guard: raise SystemExit(main()).
+
+PUBLIC INTERFACE
+- _TOKEN_RE: the verbose, case-insensitive tokenizer regex described above.
+- class PredicateSyntaxError(ValueError); @dataclass(frozen=True) Token(kind: str, value:
+  str); _MISSING sentinel object.
+- def tokenize(expression: str) -> list[Token].
+- class PredicateParser: __init__(self, expression: str) -> None; parse(self) -> Any
+  (returns nested tuples ("or"|"and"|"not"|("compare", op, left, right)|("truthy", left)|
+  ("expression", node)|("literal", value)|("field", name))); _peek(self, kind: str | None =
+  None, value: str | None = None) -> bool; _take(self) -> Token; _parse_or; _parse_and;
+  _parse_not; _parse_comparison; _parse_value (all -> Any).
+- def lookup_field(record: dict[str, Any], name: str) -> Any; eval_value(node: Any, record:
+  dict[str, Any], *, rhs: bool = False) -> Any; comparable_pair(left: Any, right: Any) ->
+  tuple[Any, Any] | None; eval_predicate(node: Any, record: dict[str, Any]) -> bool.
+- def parse_record(line: str) -> dict[str, Any]; parse_duration(value: str) -> timedelta;
+  parse_rate(value: str) -> float; parse_timestamp(record: dict[str, Any]) -> datetime |
+  None; _TIMESTAMP_FIELDS: tuple[str, ...].
+- class Deduplicator: __init__(self, field: str, capacity: int = 100_000) -> None;
+  is_duplicate(self, record: dict[str, Any], raw_line: str) -> bool.
+- class TokenBucket: __init__(self, rate_per_second: float) -> None; acquire(self) -> None.
+- def identity_from_stat(stat_result: os.stat_result) -> tuple[int, int]; @dataclass
+  FileState(path: str, handle: BinaryIO | None = None, identity: tuple[int, int] | None =
+  None, partial: bytes = b"", finished: bool = False); open_file(state: FileState, *,
+  from_end: bool) -> bool; close_file(state: FileState) -> None; read_available(state:
+  FileState, chunk_size: int = 64 * 1024) -> list[str]; emit_line(path: str, line: str, *,
+  predicate: Any, cutoff: datetime | None, deduplicator: Deduplicator | None, bucket:
+  TokenBucket | None, json_output: bool, color: bool, show_source: bool) -> None;
+  process_file_once(state: FileState, *, predicate: Any, cutoff: datetime | None,
+  deduplicator: Deduplicator | None, bucket: TokenBucket | None, json_output: bool, color:
+  bool, show_source: bool) -> None; follow_files(states: list[FileState], *,
+  initial_from_end: bool, predicate: Any, cutoff: datetime | None, deduplicator:
+  Deduplicator | None, bucket: TokenBucket | None, json_output: bool, color: bool,
+  show_source: bool, poll_interval: float = 0.2) -> None.
+- build_parser() -> argparse.ArgumentParser; LOG_EXTENSIONS = (".log", ".out", ".err");
+  collect_log_files(raw) -> list[str]; main(argv: list[str] | None = None) -> int.
+
+ARCHITECTURE & ALGORITHMS
+- The predicate is parsed once into a tuple-based AST and evaluated per record; no eval() of
+  user input (string literals go through ast.literal_eval only).
+- Following is poll-based (never inotify), path-identity based ((st_dev, st_ino)) so
+  rename-rotation is detected without reading the replacement twice, with explicit
+  truncation recovery.
+- All file I/O is binary with manual newline splitting and a per-file partial buffer, so
+  partial UTF-8 sequences survive chunk boundaries (decode uses errors="replace").
+- Output is flushed per line, making the tool pipe-friendly.
+
+EDGE CASES & ERROR HANDLING
+- Missing/unreadable files never abort the run: warnings go to stderr, one-shot mode exits 1
+  when a file was missing, follow mode keeps retrying by name.
+- Non-JSON, non-logfmt lines become {"message": line} so predicates and JSON output still
+  work.
+- Malformed --where, --since and --rate values are argparse errors (exit 2 via
+  parser.error); NO_COLOR disables color; color is off when piping or with --json.
+- Timestamps that cannot be parsed drop the record only when a --since cutoff is active.
+- A duplicate-evicting dedupe and a sleeping token bucket bound memory and output volume on
+  busy logs.
+
+NON-FUNCTIONAL
+- Streaming: constant memory per file (64 KiB chunks, bounded dedupe set); no file is fully
+  loaded.
+- Deterministic parsing; output ordering follows file read order and poll iteration order.
+- Line-buffered, flush-per-line stdout; progress/error messages on stderr only."""
 
 from __future__ import annotations
 import argparse

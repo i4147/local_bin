@@ -1,105 +1,292 @@
 #!/data/data/com.termux/files/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-turbo-text-editor — a single-file Turbo-style text editor for Linux.
+r"""PROMPT: turbo-text-editor.py, a single-file, stdlib-only Turbo-style
+(Borland blue) curses text editor for Linux/Termux with multiple buffers, drop-down menus, block
+commands, search/replace, undo/redo and CJK-aware display math.
 
-A self-contained, dependency-free (standard library only) terminal
-text editor in the spirit of Borland's Turbo editors (Turbo Pascal /
-Turbo C / Turbo Vision): a blue color scheme, a drop-down menu bar,
-block commands, and the classic F-key bindings.
+PURPOSE & SCOPE
+- Implement a terminal text editor named turbo-text-editor (__version__ = "1.0.0", APP_NAME =
+"turbo-text-editor") that runs entirely on the curses module; it never spawns processes and has
+no third-party dependencies (Python 3.11+).
+- Line 1 is the Termux shebang "#!/data/data/com.termux/files/usr/bin/env python"; line 2 is the
+coding cookie "# -*- coding: utf-8 -*-"; the module docstring follows them.
+- The module must stay importable as a library: Buffer and the width helpers are pure Python with
+no curses dependency and are unit-testable; export __all__ = ["Buffer", "char_width",
+"line_width", "main", "visual_col"].
 
-Environment: Linux, Python 3.11+ (tested on 3.12/3.13; works on 3.14).
-Run:
+FUNCTIONAL REQUIREMENTS - CLI AND STARTUP
+- main(argv: Optional[list[str]] = None) -> int builds an argparse.ArgumentParser with prog
+"turbo-text-editor", description "A single-file Turbo-style text editor (curses, stdlib only)."
+and epilog "Happy editing " + chr(8212) + " Alt+H or F1 for help inside the editor." (chr(8212)
+is an em dash). Positional files: nargs="*", help "file(s) to edit (each gets a buffer)".
+-V/--version prints "turbo-text-editor 1.0.0".
+- If stdin or stdout is not a tty, print "turbo-text-editor: this editor needs an interactive
+terminal (tty)" to stderr and return 3. Otherwise run curses.wrapper(_run, files, box); a
+RuntimeError from _run prints "{APP_NAME}: {e}" to stderr and returns 3; otherwise return the
+editor exit code from the box.
+- Exit codes: 0 normal exit; 1 argparse usage error; 2 an initial file could not be loaded (the
+editor still runs with an empty buffer); 3 not a terminal or terminal init failed.
+- _run(stdscr, filenames, exit_code_box) sets up the terminal: curses.raw() (Ctrl+S/Q/C reach the
+editor), curses.curs_set(1), stdscr.keypad(False) (escape sequences are decoded manually),
+curses.nonl(); color support is required (curses.has_colors()), else raise RuntimeError("terminal
+has no color support"); ESCDELAY is set to 25 ms via os.environ.setdefault("ESCDELAY", "25") and
+curses.set_escdelay(25) (suppressed AttributeError). It then builds Editor(stdscr, filenames),
+copies curses.LINES/COLS into editor.screen_rows/screen_cols and stores editor.mainloop() into
+exit_code_box[0].
+- _init_colors() calls start_color(), use_default_colors() and initializes 14 pairs: C_MENU 1
+black/cyan, C_MENUTXT 2 white/blue, C_STATUS 3 black/cyan, C_BLOCK 4 yellow/blue, C_BLOCKBG 5
+yellow/blue, C_SHADOW 6 black/black, C_DIALOG 7 white/blue, C_INPUT 8 black/white, C_SEL 9
+yellow/blue, C_TITLE 10 yellow/blue, C_ERROR 11 yellow/red, C_SCROLL 12 cyan/blue, C_HOT 13
+red/cyan, C_HOT2 14 red/white (module constants C_MENU..C_HOT2).
 
-python3 turbo-text-editor.py [FILE...]
+FUNCTIONAL REQUIREMENTS - SCREEN LAYOUT
+- The Editor owns the whole screen: text_top = 2, text_height = max(1, rows - 4), text_width =
+max(1, cols - 1) (rightmost column reserved for the scrollbar).
+- Row 0: menu bar (black on cyan) drawing " {name} " for each of the seven menus starting at column
+2, the hotkey letter in red (C_HOT, bold), the open menu in C_SEL bold, and the tag "
+turbo-text-editor " right-aligned when it fits.
+- Row 1: ruler (black on cyan) printing the column number at every visual column that is a positive
+multiple of TAB_SIZE (8), plus a chr(9662) marker at the cursor's visual column.
+- Text area: one buffer line per row from buffer.top; lines past EOF show "~" followed by spaces in
+C_SCROLL. Tabs are expanded to spaces to the next multiple of 8. Horizontal scrolling skips left
+columns width-aware. The marked block is drawn in C_BLOCK bold unless hidden; the rest is
+C_MENUTXT. A vertical scrollbar occupies the last column: a full-height chr(9608) column, then
+per row a space inside the thumb range and chr(9617) outside, the thumb computed from top/total
+fractions.
+- Status line (rows - 2, black on cyan): a flash message (visible for exactly one keypress) or else
+" {cy+1}:{cx+1}  {Insert|Overwrite}{Readonly }{*}" on the left (asterisk when modified),
+"[{cur+1}/{n}] {name} (modified)" on the right, the pending two-key label while a ^K/^Q prefix is
+active, and a bold "Block" indicator when a selection exists.
+- Hints line (rows - 1): STATUS_HINTS = "F1 Help  F2 Save  F3 Find next  F6 Next buf  F10 Menu
+Alt+X Quit" in reversed C_MENUTXT.
+- Drop-down menus: double-line frames using chr(9556), chr(9552), chr(9559), chr(9553), chr(9562),
+chr(9565) with chr(9472) separator rows, items black on white (C_INPUT) and the marked item in
+C_SEL, the hotkey letter bright+underlined, the shortcut hint right-aligned, and a two-column
+drop shadow plus a bottom shadow row in C_SHADOW.
+- All writes go through _put(y, x, s, attr), which clips to the screen and suppresses curses.error
+and UnicodeEncodeError (bottom-right corner, non-encodable chars).
 
-Everything is drawn with the curses module over a real terminal;
-no external programs are invoked.
-The file can also be imported as a module (import
-turbo_text_editor) — the helper classes (Buffer, etc.) are
-unit-testable without a terminal.
+FUNCTIONAL REQUIREMENTS - MENUS AND ACTIONS
+- MENUS is a class attribute of (name, hotkey, items) where each item is (label, hotkey, action)
+and ("-", "", "") is a separator: File(F): New/N, Open.../O, Save/S, Save as.../A, Save all/L,
+Change dir.../D, DOS/Shell out/D, Quit/Q. Edit(E): Cut/T, Copy/C, Paste/P, Clear/L, Show
+clipboard/S. Search(S): Find/F, Replace/R, Search again/A. Undo(U): Undo/U, Redo/R, Clear
+history/C. Move(M): Go to line.../L, Go to column.../C, Go to top/T, Go to bottom/B, Toggle
+bookmark/K, Go to bookmark.../G. Windows(W): Buffer list/B, Next buffer/N, Close buffer/C, Split
+window/S, Zoom window/Z. Help(H): Editor help/E, About/A.
+- menu_shortcut(action) returns right-aligned hints: save "F2", find "^Q F", replace "^Q A",
+search_again "F3", undo "Alt+Bksp", redo "Alt+Sh+Bksp", quit "Alt+X", cut "Sh+Del", copy "^Ins",
+paste "Sh+Ins", clear "Del", nextbuf "F6", closebuf "Alt+F3", zoom "^F5", help "F1", goto_top "^Q
+R", goto_bottom "^Q C", bm_toggle "^K 0-9", bm_goto "^Q 0-9", else "".
+- run_action dispatches named actions: "new" inserts an empty buffer after the current one; "open"
+prompts ("Open file" / "File name:") and loads via open_file (inserts after current, flash
+"Loaded {name} ({n} lines)"); "save"/"saveas"/"saveall" (flashes "Saved {n} bytes to {name}" /
+"Saved {saved} file(s)"); "cd" prompts ("Change directory" / "Directory:", initial os.getcwd())
+and os.chdir with error dialog; "shell" only shows the "DOS/Shell out" message box explaining the
+editor never spawns subprocesses; "quit" runs try_quit; "cut" and "copy" copy the selection to
+the editor clipboard (cut also deletes, flash "Block cut"/"Block copied"); "paste" inserts the
+clipboard; "clear" deletes the selection; "showclip" shows the clipboard in a message box
+("(clipboard empty)" when empty); "find", "replace", "search_again"; "undo"/"redo" (flash
+"Undo"/"Redo" or "Nothing to undo"/"Nothing to redo" as error); "clearundo";
+"goto_line"/"goto_col" (numeric prompts, 1-based); "goto_top"/"goto_bottom";
+"bm_toggle"/"bm_goto" (bookmark numbers 0-9); "buffers"; "nextbuf" (cycles only when more than
+one buffer); "closebuf"; "split"/"zoom" toggle state flags and flash "Split window on/off" /
+"Zoom on/off" (no layout change); "help"; "about" (message box with APP_NAME, version and "A
+single-file Turbo-style text editor.\nPython 3.11+ / curses. No dependencies.").
+- Menu navigation: F10 opens the first menu; Esc or F10 closes; Left/Right cycle menus wrapping;
+Up/Down move skipping separators; Enter runs the marked item; a plain letter runs the item whose
+hotkey matches (case-insensitive) and closes; any unhandled key closes the menu and is dispatched
+normally (unless it is Esc).
+- try_quit visits every modified buffer (switching to it), asks confirm("Quit", "{name} is
+modified.\nSave before quitting?") and saves on Yes, then stops the mainloop. close_buffer asks
+confirm("Close buffer", "{name} has been modified.\nSave before closing?"), saves on Yes, removes
+the buffer (or replaces the last one with an empty UNTITLED buffer).
 
-╔══════════════════════════════════════════════════════════════════╗ ║
-USER MANUAL ║
-╚══════════════════════════════════════════════════════════════════╝
+FUNCTIONAL REQUIREMENTS - KEY BINDINGS
+- F1 help, F2 save, F3 search again, F5 zoom toggle, F6 next buffer, F10 menu.
+- Arrows move (horizontal motion joins across line ends; vertical clamps); Home/End (and KEY_BEG)
+go to line start/end; PgUp/PgDn move cursor and top by text_height. Shift+arrows
+(KEY_SR/KEY_SF/KEY_SLEFT/KEY_SRIGHT) and Shift+Home/End (KEY_SHOME/KEY_SEND) extend the
+selection.
+- KEY_SDC (Shift+Del) cut, KEY_SIC (Shift+Ins) paste, KEY_IC (Ins) toggles insert mode, KEY_DC
+(Del) deletes the shift-selection or the char at the cursor, KEY_BACKSPACE (also 8 and 127)
+deletes backward, KEY_BTAB (Shift+Tab) outdents the selection, Tab (9) indents the selection or
+inserts a literal tab character, Enter (10/13/KEY_ENTER) splits the line, KEY_RESIZE re-reads the
+terminal size.
+- Plain printable characters (codepoints 32..0x10FFFF that are not KEY_ constants and
+chr(ch).isprintable()) replace a Shift-made selection, then insert; a ^K-marked block is kept
+while typing.
+- Ctrl+letter (codes 1..26): ^A toggles undo recording (flash "Undo recording on/off"); ^C copies
+the block; ^K and ^Q arm the two-key prefixes (pending labels "^K: B K C V Y R W P H T I O 0-9"
+and "^Q: F A S D E X R C Y 0-9"); ^L repeats the last search; ^S saves; ^T deletes the word right
+of the cursor (at end of line, the word left); ^V toggles insert mode; ^Y deletes the current
+line; ^Z undoes; any other Ctrl combo flashes "^{chr(ch + 64)}: unassigned".
+- ^K second key: B block begin, K block end (at cursor), C copy block to cursor, V move block to
+cursor, Y delete block, H hide/show the highlight, T mark the word under the cursor, R read a
+file into the block area (prompt "Read block" / "File to read into block:"), W write the block to
+a file (prompt "Write block" / "Write block to file:", error flash "No block marked" without a
+selection), P write the block to BLOCK.PRN in the current directory (flash "Printed block to
+BLOCK.PRN ({n} bytes)"), I indent and O outdent the block by one tab, digits 0-9 set a bookmark
+(flash "Bookmark {c} set"); anything else flashes "^K ?: unknown block command".
+- ^Q second key: F find, A replace, S line start, D line end, E screen top, X screen bottom, R file
+top (resets cy/cx/top/left), C file bottom, Y delete to end of line, digits 0-9 jump to a
+bookmark (error flash "Bookmark {c} not set"); anything else flashes "^Q ?: unknown command".
+- Alt combos are decoded from ESC sequences: Alt+Backspace (also bytes 8/127) undoes, Alt+X quits,
+Alt+F3 closes the buffer, Alt+<letter> opens the menu with that hotkey, Alt+G jumps to a line,
+anything else flashes "Alt+{c}: unassigned". Plain Esc alone is ignored in the main loop.
 
-Starting up ----------- turbo-text-editor.py file1.txt file2.txt ...
-turbo-text-editor.py (starts with an empty UNTITLED buffer)
+FUNCTIONAL REQUIREMENTS - SEARCH AND REPLACE
+- cmd_find prompts ("Find" / "Text to find:", initial last_search, history search_hist) then ("Find
+options" / "Options (U/B/W/G, blank=none):", initial last_opts); Esc on the options prompt keeps
+the previous options. Options: U case-insensitive, W whole words only, B search backwards, G
+entire file from the top (or from the bottom when combined with B), N (replace only) replace
+without asking.
+- search_step continues from (cy, cx + 1) forward or (cy, cx - 1) backwards, selects the match,
+scrolls it into view and flashes "Found at {line+1}:{col+1}"; a miss flashes '"{needle}" not
+found' (error) and clears the selection.
+- cmd_replace prompts ("Replace" / "Text to find:"), ("Replace" / 'Replace "{s}" with:') and
+("Replace options" / "Options (U/B/W/G/N):"). With N it runs replace_all immediately and flashes
+"Replaced {n} occurrence(s)". Otherwise replace_interactive: find without wrap from the cursor
+(from (0, 0) with G), wrap once more from (0, 0) when the first pass misses, select each
+occurrence, and ask via a "Replace" dialog with [ Yes ] [ No ] [ All ] [ Stop ] buttons (arrow
+keys, Tab and letters y/n/a/s/q; Esc = Stop). Yes replaces the occurrence and continues after it;
+All replaces the rest globally and flashes "Replaced {n + 1} occurrence(s)"; No skips; Stop ends
+with the selection cleared.
+- Buffer.find(needle, opts, start, wrap) returns the next (line, col) or None; whole-word matching
+uses the [A-Za-z0-9_] character class as word characters. replace_all rewrites every line,
+records a single undo step and returns the count.
 
-Each file gets its own buffer; switch between them with F6 (next) or
-by picking Windows ▸ Buffer list (Alt+W then B).
-Only the current buffer's text is shown; the title bar always names
-the active file.
+FUNCTIONAL REQUIREMENTS - DIALOGS
+- prompt(title, label, initial="", history=None) -> Optional[str]: modal 7-row dialog, width
+min(60, max(40, cols - 4)); label, an input field showing the tail of the value, the hint
+"Enter=OK  Esc=Cancel" (plus "  " + chr(8593) + "=History" with history); Enter returns the text,
+Esc returns None, Backspace deletes, Ctrl+U clears, Up/Down cycle the history (Up wraps to the
+last entry), printable non-combining characters append.
+- message(title, text, err=False): modal box with the text lines (yellow on red when err), an "[ OK
+]" button; Enter, Esc and F10 dismiss.
+- confirm(title, text) -> bool: "[ Yes ]" and "[ No ]" buttons; Left/Right/Tab toggle, Enter picks,
+y/Y -> True, n/N and Esc -> False.
+- help_screen: full-screen paged help built from a box-framed header ("turbo-text-editor Help") and
+a static body with the sections MOVING, EDITING, BLOCKS (Turbo style), SEARCH, FILES / WINDOWS,
+OTHER listing the bindings above (arrows written with chr(8593), chr(8595), chr(8592),
+chr(8594)); navigation line " PgDn/PgUp/" + chr(8593) + chr(8595) + " navigate   Esc exit help
+{from}-{to}/{total}"; PgDn/Down and PgUp/Up page, Home goes to the top, Esc/q/Q/F1 exits.
+- buffer_list_dialog: entries "{i+1}. {name}{ *}" plus "  ({n} lines)"; Up/Down move, Enter
+switches, D closes the selected buffer (with save confirm), Esc cancels; footer "Enter=switch
+D=close  Esc=cancel".
 
-The screen layout (Turbo colors) -------------------------------- ┌
-Menu bar: ≡ File Edit Search Undo Move Windows Help (Alt+letter) ├
-Ruler line: column numbers every 10 columns ├ Text area: the file
-being edited ├ Status line: cursor position, insert/overwrite, file
-name └ Bottom line: key hints "Drop shadow" rows and a blue-on-cyan
-palette mimic the Turbo look.
+PUBLIC INTERFACE
+- def _F(n: int) -> int: curses.KEY_F0 + n (function-key code helper).
+- def char_width(ch: str) -> int: 8 for a raw tab, 0 for combining characters, 2 for East Asian W/F
+widths, else 1 (unicodedata). def visual_col(line: str, logical: int) -> int: logical char index
+to screen column with tab stops of 8. def line_width(line: str) -> int: visual_col(line,
+len(line)). def _expand_tabs(line: str) -> str: replace tabs with spaces up to the next multiple
+of 8 (width-aware). def _wordch(ch: str) -> bool: word-character test via _WORD_RE =
+re.compile(r"[A-Za-z0-9_]"). def _replace_line(line, old, new, caseless, whole) -> tuple[str,
+int]: one-line replace returning (new_line, count).
+- @dataclass UndoEntry: cy: int; cx: int; removed: list[str]; added: list[str]; kind: str = "edit".
+- class Buffer(filename: Optional[str] = None, lines: Optional[list[str]] = None): a list-of-lines
+document with cursor (cy, cx as character offset), scroll (top, left as visual column), modified
+flag, insert_mode (default True), selection state, undo/redo stacks (bounded to 10000 entries,
+redo cleared on each new edit), undo_on toggle, last_search/last_replace/last_opts, bookmarks
+dict, readonly flag and vertical_scrollbar (True). An empty or absent lines list becomes [""];
+name = basename or "UNTITLED". Methods: __len__() -> int; property line -> str; clamp_cursor();
+do_undo() -> bool; do_redo() -> bool; insert_text(text: str) (raises PermissionError("buffer is
+read-only") when readonly); newline(); delete_forward() -> bool; delete_backward() -> bool;
+sel_sorted() -> Optional[tuple[int, int, int, int]]; sel_text() -> str; delete_selection();
+mark_block_begin(); mark_block_end(); mark_word(); copy_block_to_cursor(move: bool) -> bool;
+write_block(path: str) -> int; read_block(path: str) -> int; indent_selection(outdent: bool =
+False) -> bool; load(filename: Optional[str] = None); save(filename: Optional[str] = None) ->
+int; find(needle: str, opts: str = "", start: Optional[tuple[int, int]] = None, wrap: bool =
+True) -> Optional[tuple[int, int]]; replace_all(old: str, new: str, opts: str = "") -> int. The
+private atoms _push_undo, _apply and _splice(ln, n_del, new_lines, kind) implement the undo
+journal.
+- class Editor(stdscr: "curses.window", filenames: list[str]): the curses application; class
+attributes MENUS, STATUS_HINTS = "F1 Help  F2 Save  F3 Find next  F6 Next buf  F10 Menu  Alt+X
+Quit", the sentinel _ALT_HANDLED = -2 and the decode tables _CSI_KEYS, _CSI_MOD, _SS3_KEYS. Key
+public methods: mainloop() -> int; run_action(action: str); handle_key(ch: int); get_key() ->
+int; menu_nav(ch: int) -> bool; prompt(title: str, label: str, initial: str = "", history:
+Optional[list[str]] = None) -> Optional[str]; message(title: str, text: str, err: bool = False);
+confirm(title: str, text: str) -> bool; help_screen(); open_file(name: str); save_current();
+close_buffer(); try_quit(); cmd_find(); cmd_replace(); search_step(); replace_interactive(old:
+str, new: str, opts: str); buffer_list_dialog(); draw(); scroll_into_view(); set_flash(msg: str,
+err: bool = False); _handle_resize().
+- def _init_colors() -> None; def _run(stdscr: "curses.window", filenames: list[str],
+exit_code_box: list[int]) -> None; def main(argv: Optional[list[str]] = None) -> int.
+- Constants: __version__ = "1.0.0"; APP_NAME = "turbo-text-editor"; TAB_SIZE = 8; _CURSES_KEYS =
+frozenset of every int value in vars(curses) named KEY_*; the color pair ids C_MENU through
+C_HOT2; module guard if __name__ == "__main__": raise SystemExit(main()).
 
-Menus and commands ------------------ Alt+F File : New, Open..., Save
-F2, Save as..., Save all, Change dir..., DOS/Shell out (opens a pause
-window), Quit Alt+X Alt+E Edit : Cut Shift+Del, Copy Ctrl+Ins, Paste
-Shift+Ins, Clear Del, Copy to clip, Paste from clip, Show clipboard
-Alt+S Search : Find Ctrl+Q F, Replace Ctrl+Q A, Search again F3 (Alt+S
-then key also repeats last search) Alt+U Undo : Undo Alt+Backspace,
-Redo Alt+Shift+Backspace, Clear undo history Alt+M Move : Go to
-line..., Go to column..., Go to top Ctrl+Q R, Go to bottom Ctrl+Q C,
-Toggle bookmark Ctrl+K 0-9, Go to bookmark Ctrl+Q 0-9 Alt+W Windows :
-Buffer list, Next buffer F6, Close buffer Alt+F3, Split window toggle,
-Zoom window Ctrl+F5 Alt+H Help : Editor help F1, About
-turbo-text-editor
+ARCHITECTURE & ALGORITHMS
+- Startup: each requested file becomes a Buffer loaded eagerly; a load failure (OSError or
+UnicodeError) records the message "Cannot open {fn}: {e.strerror or e}", sets exit code 2 and
+substitutes an empty buffer; the first message becomes the initial status flash (cut to 60 chars,
+reverse+bold).
+- Mainloop: draw, read one key, ignore the _ALT_HANDLED sentinel (its flash stays visible), clear
+the flash, dispatch to menu_nav when a menu is open (closing it first for unhandled keys) or
+handle_key; a PermissionError from a readonly buffer flashes "Buffer is read-only" as an error.
+- Input decoding: stdscr.keypad(False); get_key() loops on getch(), maps KeyboardInterrupt to 27
+(Esc), absorbs KEY_RESIZE via _handle_resize (update_lines_cols, reset left, clamp top), and on
+27 calls _decode_escape. _read_more(timeout_ms) reads one more byte via select on stdin (40 ms
+timeout; -1 when nothing arrives). ESC + "[" collects a CSI body (max 8 bytes, ended by a letter
+or "~") for _decode_csi; ESC + "O" handles SS3 (P/Q/R/S map to F1-F4, letters A-D/H/F to
+arrows/home/end); ESC + printable dispatches _alt_key and returns _ALT_HANDLED; a lone ESC after
+the timeout returns 27. _decode_csi maps A/B/C/D/H/F, "Z" (backtab), the n~ forms (1/7 and 4/8
+home/end, 5/6 PgUp/PgDn, 2 Ins, 3 Del), 11-15 to F1-F5, 17-21 to F6-F10, 23-24 to F11-F12, "3;2~"
+to Shift+Del, "2;2~" to Shift+Ins and n;2<letter> to the shifted arrow/home/end keys; anything
+unknown returns 27.
+- Buffer model: lines is a plain list[str]; every mutation goes through _splice (records
+removed/added lines, sets modified, clears the selection) or records an equivalent undo entry;
+undo and redo are inverse journals applied by swapping the added lines back for the removed ones
+and restoring (cy, cx). Selections are (bl, bc, el, ec) tuples, inclusive start / exclusive end,
+normalized by sel_sorted; sel_shift distinguishes Shift-made selections (typing replaces them)
+from ^K-marked blocks (typing keeps them); hidden_block suppresses the highlight only.
+- Block operations: copy_block_to_cursor(move) remembers the drop target, for a move first deletes
+the block (adjusting the target row: above the block shifts up by the block height, a target
+inside the block clamps to its start), then splices the block lines in at the cursor and moves
+the cursor behind the inserted text. indent_selection drops a last line that ends at column 0,
+prefixes every line with a tab (or removes one tab or up to 4 leading spaces when outdenting),
+re-marks the block and sets sel_shift False. write_block/read_block use UTF-8 with
+surrogateescape on write and errors="replace" on read plus CRLF/CR normalization, returning byte
+counts.
+- File I/O: load decodes UTF-8 (errors="replace"), normalizes newlines, splits on "\n", resets
+cursor/undo/selection and marks the buffer readonly when the file exists and os.access(filename,
+os.W_OK) is False; save joins with "\n", encodes UTF-8 with surrogateescape and writes atomically
+to "{filename}.swp" (flush + os.fsync) then os.replace onto the target; both return the byte
+count.
+- Drawing runs every loop iteration: erase, menu bar, ruler, text (with per-character selection
+highlighting and CJK-aware columns), status, hints, dropdown, then the curses cursor is moved to
+the visual cursor position when on-screen.
 
-Block commands (classic Turbo two-key sequences)
------------------------------------------------- Ctrl+K B / Ctrl+K K
-mark block begin / end (mark end = cursor) Ctrl+K C copy block to
-cursor Ctrl+K V move block to cursor Ctrl+K Y delete block Ctrl+K R
-read a file into the block area Ctrl+K W write block to a file Ctrl+K
-P print block (writes BLOCK.PRN; no printer spooler is spawned — the
-"printout" is a file, see notes) Ctrl+K H hide/show block highlight
-Ctrl+K T mark a single word as a block Ctrl+K I / Ctrl+K O indent /
-outdent block by one tab Ctrl+K F / Ctrl+K L mark single word / to end
-of line (aliases) Shift+arrows select text (modern style) Shift+Del
-etc. act on the selection like a modern editor too.
-Typing replaces a Shift-selection, but keeps a ^K-marked block (Turbo
-semantics); plain arrows also keep ^K marks.
+EDGE CASES & ERROR HANDLING
+- Non-tty stdout/stdin, and terminals without color, exit with code 3 and a stderr message; curses
+errors while writing at screen edges are suppressed by _put.
+- Read-only buffers: insert_text raises PermissionError which the mainloop converts into an error
+flash; save clears the readonly flag; loads set it from filesystem permissions.
+- Load failures at startup never abort the editor (exit code 2, empty buffer). Save failures raise
+OSError into an "Error" message dialog ("Cannot save {name}:\n{reason}").
+- Unassigned keys flash and are otherwise ignored: "^X: unassigned", "^K ?"/"^Q ? unknown", "Alt+c:
+unassigned". An unbound F-key must not insert its codepoint (KEY_ constants are filtered before
+insertion).
+- Empty files, empty lines and a cursor at end-of-buffer are always valid states; the buffer never
+holds zero lines. Overwrite mode only eats characters for single-line inserts. Combining
+characters are appended but measure zero width.
+- Terminal resize resets horizontal scroll (left = 0) and clamps the vertical scroll of every
+buffer; the pending ^K/^Q prefix and open menus survive since they live on the Editor.
+- Ctrl+C behaves as Esc inside dialogs (get_key maps KeyboardInterrupt to 27).
 
-Cursor and editing keys ----------------------- Arrows, Home/End
-(line), Ctrl+Q S / Ctrl+Q D (line start/end), Ctrl+Q E / Ctrl+Q X
-(screen top/bottom), Ctrl+PgUp / Ctrl+PgDn (file start/end), Ctrl+Home
-/ Ctrl+End (same), PgUp/PgDn, Ctrl+Y delete line, Ctrl+Q Y delete to
-end of line, Ctrl+Backspace / Ctrl+T delete word left/right, Tab /
-Shift+Tab (indent/outdent selection), Ins toggle insert mode,
-Del/Backspace; chars typed in overwrite mode replace.
-Alt+G goto-line prompt, Ctrl+L repeat last search.
-
-Search and replace ------------------ Ctrl+Q F find, Ctrl+Q A replace
-(prompts support options: U = case-insensitive, B = backwards, W =
-whole word, G = entire file from the top, N = replace without asking),
-F3 search again, Ctrl+L repeat search/replace.
-Replace uses the same prompt set; Esc cancels; when asked,
-Y/N/All/A/Stop answer.
-
-Undo / redo ----------- Alt+Backspace (or Ctrl+Z feel-alike) undo;
-Alt+Shift+Backspace redo; unlimited-ish undo stack per buffer (bounded
-to 10,000 steps); Ctrl+A toggles undo recording.
-Ctrl+C copies the marked block (raw mode, so it reaches the editor).
-
-Exit codes ---------- 0 normal exit 1 usage error (bad arguments) 2 an
-error prevented a file load (edito still runs with empty buffer) 3
-terminal init failed / not a terminal
-
-Notes ----- * "DOS/Shell out" opens an informational pause window
-instead of spawning a shell: this editor never spawns processes
-(single-file, stdlib-only design). * Printing writes the block to
-BLOCK.PRN in the current directory. * Tabs stop every 8 columns,
-matching Turbo's default. * The editor never modifies a file on disk
-until you save (F2). * Wide/CJK characters are measured with
-unicodedata.east_asian_width, so cursor motion and column math stay
-correct for CJK text.
-
-"""
+NON-FUNCTIONAL
+- Stdlib only: argparse, contextlib, curses, dataclasses, os, re, select, sys, textwrap, typing,
+unicodedata; no subprocesses, no network, no filesystem writes except saves, block writes and
+BLOCK.PRN.
+- Deterministic, single-threaded, blocking input loop; screen updates are a full redraw per
+keypress, which is fast enough for interactive use.
+- CJK correctness: cursor motion, ruler, selection highlight and horizontal scroll all use display
+width (east_asian_width W/F = 2, combining = 0), tabs stop every 8 columns.
+- The editor never modifies a file on disk until the user saves (atomic .swp + rename). Undo
+history is bounded to 10000 entries per buffer. Linux/Termux first (Termux shebang), works on any
+POSIX terminal; the manual ESC decoding keeps CSI-arrow terminals working without ncurses keypad
+mode."""
 
 from __future__ import annotations
 import argparse

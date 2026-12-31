@@ -1,31 +1,359 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-svgview.py — a self-contained, one-shot terminal SVG viewer.
+r"""PROMPT: vsvg.py (tool name svgview.py) -- a self-contained
+one-shot terminal SVG viewer that renders SVG files into the terminal via the kitty
+graphics protocol, DEC sixel, or Unicode half-blocks, and saves a converted PNG next
+to each source file.
 
-Renders SVG files straight into your terminal and automatically saves
-a converted PNG next to each source file.
+PURPOSE & SCOPE
+- Single-file CLI for Linux and Termux/Android, Python 3.12+ (enum.StrEnum); Termux
+  env shebang on line 1; this docstring follows it.
+- Two render engines: cairosvg (best fidelity; hard top-level import alongside
+  loguru) with automatic fallback to a built-in pure-Python rasterizer supporting
+  rect/circle/ellipse/line/polyline/polygon/path (bezier + arc), flat fills and
+  strokes, dash patterns, caps/joins, opacity, nested transforms, viewBox +
+  preserveAspectRatio, and use/symbol references.
+- Transparency composites over the terminal's own background color (queried via
+  OSC 11; --bg overrides). Saved PNGs keep alpha unless a real --bg color is given.
+- The argparse description is a FIXED string, not the docstring: "One-shot terminal
+  SVG viewer with PNG auto-save."
 
-Usage:
-    ./svgview.py file.svg # render; auto-saves file.svg.png
-    ./svgview.py *.svg # render many ./svgview.py --no-save file.svg #
-    render only ./svgview.py --png out.png file.svg # render + save
-    exactly out.png ./svgview.py --renderer sixel f.svg # force a
-    terminal backend Output backend is auto-detected: * kitty graphics
-    protocol (kitty, wezterm, ghostty) * DEC sixel (foot, mlterm,
-    xterm -ti vt340, wezterm) * Unicode half-blocks with 24-bit color
-    (everywhere else) Rendering engine: * cairosvg when importable
-    (best fidelity), otherwise * built-in pure-Python engine:
-    rect/circle/ellipse/line/polyline/ polygon/path (bezier + arc),
-    flat fills & strokes, dash patterns, caps & joins, opacity, nested
-    transforms, viewBox + preserveAspectRatio, <use>/<symbol>.
-    Transparency is composited over the terminal's own background
-    color (queried via OSC 11; --bg overrides).
-    Auto-saved PNGs keep the alpha channel unless --bg is given.
-    Environment: Linux, Python 3.12+.
-    No hard dependencies.
+FUNCTIONAL REQUIREMENTS
+CLI surface (exact; argparse errors exit 2):
+- positional "files", nargs="*", metavar="SVG"; help "SVG file(s) or director(ies),
+  glob patterns allowed (default: current directory, recursive)"
+- --renderer: choices auto|blocks|halfblock|sixel|kitty, default "auto"; help
+  "terminal output backend (default: auto-detect)"
+- --engine: choices auto|cairosvg|builtin, default "auto"; help "rendering engine
+  (default: cairosvg if importable)"
+- --bg: metavar COLOR, default None; help "background color for transparency (name
+  or hex); 'none' keeps alpha in saved PNGs only"
+- --png: metavar PATH, default None; help "save PNG to exactly this path (single
+  input only)"
+- --png-width: type int, metavar PX, default None; help "width of saved PNGs
+  (default: intrinsic, capped at 512 px on the long side)"
+- --no-save: flag; help "do not auto-save <file>.svg.png"
+- --ss: type int, default 3, metavar "1-5"; help "supersampling factor for the
+  built-in engine"; values outside 1..5 -> parser.error("--ss must be between 1
+  and 5")
+- --width: type int, metavar COLS, default None; help "maximum terminal columns to
+  use"
+- --color: choices auto|truecolor|256, default "auto"; help "color depth for
+  half-block output"
+- -q/--quiet: flag; help "suppress status messages on stderr"
+- --verbose: flag; help "extra diagnostics on stderr"
+- --version: action "version", version "svgview.py 1.0.0" (__version__ = "1.0.0")
 
-"""
+Input expansion (in main, before anything else):
+- An argument containing "*", "?" or "[": sorted(glob.glob(pattern)); if the glob
+  matches nothing the pattern itself is kept.
+- An existing directory: sorted recursive glob of it for names matching the
+  character-class pattern *.[sS][vV][gG] (case-insensitive .svg extension).
+- Anything else is used literally. When no files result at all (no arguments given,
+  or nothing matched), fall back to the sorted recursive glob of the current
+  directory for that same *.svg pattern.
+- --png with more than one input file: parser.error("--png needs exactly one input
+  file").
+
+Backend and color selection:
+- Renderer "halfblock" is renamed to "blocks". "auto" resolves to kitty, else
+  sixel, else blocks, from detected terminal support; forced to "blocks" when
+  stdout is not a tty.
+- Truecolor comes from terminal detection; --color truecolor or 256 overrides it.
+- --bg "none" (case-insensitive) or a color that parses to None -> keep alpha in
+  saved PNGs; a valid color replaces the detected background; anything else ->
+  parser.error with "unknown --bg color {value!r}".
+
+Per file (all diagnostics to stderr):
+1. Read bytes; OSError -> "svgview: {path}: {e}"; count as failure, continue.
+2. Render; ET.ParseError/ValueError/PathError -> "svgview: {path}: cannot parse SVG
+   ({e})"; failure. Forced cairosvg failure -> "svgview: {path}: cairosvg failed
+   and --engine cairosvg was forced"; failure.
+3. Write renderer bytes to sys.stdout.buffer and flush; BrokenPipeError -> return
+   None (process exits 0).
+4. PNG target path: the --png value, else "{input}.png" unless --no-save. Encode
+   with export_png; when a real --bg color is set, decode the PNG, composite over
+   the background, force alpha 255, re-encode; write the bytes to the target path.
+   Write problems print "svgview: {path}: cannot write PNG ({e})" (OSError) or
+   "svgview: {path}: PNG export failed ({e})" and are NOT counted as failures.
+5. Unless --quiet, one status line joining these parts with single spaces:
+   "{path}: {w}x{h} px via {renderer} [{engine}]" (engine "cairosvg" or
+   "builtin"); then, when a PNG path was set, "saved {png_path} ({iw}x{ih})" with
+   dimensions re-read from the written file, or just "saved {png_path}" if it
+   cannot be re-read.
+6. Built-in engine warnings, when non-empty: "  skipped: {warnings.text()} " +
+   chr(0x2014) + " install cairosvg for full fidelity" (two leading spaces; the
+   separator is an em dash, U+2014).
+7. --verbose adds "  engine={engine} renderer={renderer} truecolor={truecolor}
+   bg={bg} term={cols}x{rows}".
+- Exit code 1 if any file failed, else 0. Zero files found is not an error.
+
+PUBLIC INTERFACE
+CLI / orchestration:
+- def build_parser() -> argparse.ArgumentParser -- the parser above.
+- def main(argv: list[str] | None = None) -> int | None -- full CLI run.
+- def render_file(args: argparse.Namespace, term, renderer: str, data: bytes,
+  name: str, status: dict) -> tuple -- choose the canvas size for the renderer,
+  try cairosvg then the built-in engine; returns (img, engine, warn_or_None, pw,
+  ph) with img = (w, h, rgba_bytes); a forced cairosvg failure returns (None,
+  "cairosvg", None, 0, 0). Canvas sizes (cols = args.width or term.cols): blocks
+  pw = max(4, min(cols, 600)), ph = max(4, (rows - 1) * 2); sixel pw = max(4,
+  min(cols * cell_w, 1600)), ph = max(4, min(rows * cell_h, 1200)); kitty pw =
+  max(4, min(cols * cell_w, 900)), ph = max(4, min(rows * cell_h, 700)) then both
+  scaled by s = min(pw/w0, ph/h0) to the intrinsic aspect (fallback 300x150).
+- def emit(renderer: str, img, term, bg, truecolor) -- image -> terminal bytes:
+  kitty -> render_kitty; sixel -> render_sixel over composite_rgb + b"\n";
+  otherwise render_blocks encoded UTF-8.
+- def export_png(args: argparse.Namespace, status: dict, data: bytes, name: str)
+  -- best-engine PNG: with cairosvg, width = args.png_width, else int(w0) when
+  max(w0, h0) <= 512, else max(16, int(w0 * 512 / max(w0, h0))); built-in path
+  renders Doc at tw x th = png_width x round(h0 * tw / w0), or intrinsic size
+  when the long side <= 512, else scaled so the long side is 512 (min 1 px),
+  rasterized at _auto_ss(tw, th, 2), then encode_png.
+- def paste_center(img, pw, ph) -> tuple -- center (w, h, rgba) on a transparent
+  pw*ph canvas, cropping overflow at the bottom/right.
+- def load_cairosvg() -- return the cairosvg module, or None if unusable.
+- def cairosvg_render(cs, data, pw, ph, intrinsic) -- svg2png fitted into pw x ph
+  (scale = min(pw/w0, ph/h0) when intrinsic is known, else output_width=pw),
+  decoded via decode_png and paste_center'ed; None on ANY exception.
+- def cairosvg_png(cs, data, width) -- cs.svg2png(output_width=width), else None.
+- def _auto_ss(pw, ph, ss) -> int -- cap ss so the supersampled buffer stays <=
+  4,000,000 pixels; at least 1.
+- Entry point: "if __name__ == "__main__": raise SystemExit(main())".
+
+Enums and constants:
+- class Renderer(StrEnum): auto, blocks, halfblock, sixel, kitty.
+- class Engine(StrEnum): auto, cairosvg, builtin.
+- class Color(StrEnum): auto, truecolor, v_256 (value "256").
+- __version__ = "1.0.0"; XLINK_HREF = "{http://www.w3.org/1999/xlink}href";
+  NUM_RE = the regex [+-]?(?:\d*\.\d+|\d+\.?)(?:[eE][+-]?\d+)?; EPILOG = a
+  multi-line examples string (module constant; currently unused by the parser).
+- NAMED_COLORS: the full CSS/SVG named-color table (~147 names, both gray/grey
+  spellings, rebeccapurple included) -> 6 lowercase hex digits.
+- _UNITS: {"": 1.0, px 1.0, pt 96/72, pc 16.0, in 96.0, cm 96/2.54, mm 96/25.4,
+  q 96/25.4/4, em 16.0, ex 8.0, rem 16.0}.
+- SHAPE_TAGS {rect, circle, ellipse, line, polyline, polygon, path}; GROUP_TAGS
+  {g, a, switch}; SILENT_TAGS {defs, symbol, marker, title, desc, metadata,
+  script, style, font, font-face, cursor, view, animate, animateTransform,
+  animateMotion, set, stop, linearGradient, radialGradient}; UNSUPPORTED_TAGS
+  {clipPath, mask, pattern, filter}.
+- _PRESENTATION (inherited style properties): fill, stroke, stroke-width,
+  stroke-linecap, stroke-linejoin, stroke-miterlimit, stroke-dasharray,
+  stroke-dashoffset, fill-rule, opacity, fill-opacity, stroke-opacity, color,
+  display, visibility.
+- _FRIENDLY (warning names): linearGradient/radialGradient -> "gradient",
+  clipPath -> "clipPath", text/textPath/tspan -> "text", image -> "image",
+  use -> "use".
+
+Numbers, colors, lengths, transforms:
+- def _f(value, default=0.0) -> float -- float() with fallback.
+- def _hsl_to_rgb(h, s, l) -> (r, g, b) -- h in degrees, s/l in 0..1 -> 0..255.
+- def parse_color(value, current=(0, 0, 0)) -> (r, g, b, a) | None -- "none" ->
+  None; "transparent" -> (0, 0, 0, 0.0); currentcolor/inherit -> current with
+  a=1.0; #rgb/#rgba/#rrggbb/#rrggbbaa; rgb()/rgba() (comma or space separated,
+  percentages or 0..255, alpha 0..1 or %); hsl()/hsla() (degrees, %); named
+  colors; ValueError on anything else.
+- def parse_length(value, pct_base=None, default=None) -- number+unit -> pixels;
+  "%" needs pct_base (n/100 * base) else default; empty or "auto" -> default;
+  unknown units multiply by 1.0.
+- class M -- SVG affine matrix [a b c d e f]; __matmul__ composes so self @ o
+  applies o first; apply(x, y); scale() = sqrt(|a*d - b*c|) clamped to >= 1e-12;
+  IDENT = M().
+- def parse_transform(text) -- chained matrix/translate/scale/rotate (with
+  optional center)/skewx/skewy; unknown names or wrong arity are skipped;
+  identity when absent or unparseable.
+- def _local(tag) -- strip a "{namespace}" prefix; None for comments/PIs.
+- def _style(el, inherited) -- inherited dict overlaid with presentation
+  attributes then style="" declarations (style wins; empty or "inherit" value
+  removes the key).
+
+Path and shape geometry:
+- class PathError(ValueError); class _PP -- path-data token scanner with cmd(),
+  more(), num(), flag() (whitespace includes commas; packed numbers and flags).
+- def flatten_path(d, tol) -> [(points, closed), ...] -- M L H V C S Q T A Z,
+  upper and lower case, implicit parameter-group repetition, S/T control-point
+  reflection off the previous C/S or Q/T command, Z closes and returns the pen
+  to the subpath start; unknown command -> PathError.
+- def _cubic(p0, p1, p2, p3, tol, out, depth=0) and _quad(p0, p1, p2, tol, out,
+  depth=0) -- adaptive subdivision, flatness compared against tol, depth cap 18.
+- def _arc(x0, y0, rx, ry, phi_deg, laf, sf, x1, y1, tol) -- SVG endpoint to
+  center parameterization, radii scaled up when too small, 2..512 segments chosen
+  by tolerance; returns points excluding the start.
+- def _seg_count(radius, tol) -> int -- full-circle segment count clamped to
+  [8, 720]; _ellipse_pts(cx, cy, rx, ry, tol); _rounded_rect_pts(x, y, w, h, rx,
+  ry, tol) -- kappa 0.5522847498307936 corners, radii clamped to w/2 and h/2,
+  plain rectangle when both radii are <= 0.
+- def shape_subpaths(tag, el, tol) -- element -> subpaths in user units: rect
+  (rx defaults from ry and vice versa), circle, ellipse, line (open),
+  polyline (open) / polygon (closed), path (PathError -> []); degenerate shapes
+  (non-positive w/h/r, fewer than 2 points, empty d) -> [].
+
+Stroke geometry (device space):
+- def _disc(cx, cy, r, n=12) -- closed polygon approximating a disc.
+- def _dashes(pts, closed, pattern, offset) -- split a polyline into open dash
+  runs; pattern total <= 1e-9 -> one solid run; offset taken modulo the pattern
+  total; odd-length patterns are doubled.
+- def _stroke_run(pts, closed, hw, cap, join, miter) -- one quad of width 2*hw
+  per segment; round join -> disc, bevel -> triangle, miter -> extra quad only
+  when sqrt(2/(1+dot)) <= miter; round cap -> discs at both ends of open runs,
+  square cap -> extension quads, butt -> nothing.
+- def stroke_polygons(subpaths, hw, cap, join, miter, dash, dashoff) -- hw <= 0
+  -> []; subpaths with < 2 points become round-cap dots when cap == "round".
+
+Document model:
+- class Warnings -- Counter of skipped constructs plus a broken-element count;
+  empty property; text() = sorted "name" / "name xN" entries joined with ", "
+  plus "{n} broken element(s)".
+- def _parse_view_box(v) -- four numbers with w > 0 and h > 0, else None.
+- def root_matrix(root, pw, ph) -> M -- map the viewBox (or width/height, default
+  300x150) onto the canvas honoring preserveAspectRatio (default "xMidYMid
+  meet"; "none" stretches; xMin/xMid/xMax and yMin/yMid/yMax alignment; meet =
+  min scale, slice = max scale).
+- def intrinsic_size(root) -> (w, h) -- viewBox size, else width/height when both
+  positive, else (300.0, 150.0).
+- class Doc -- __init__(data: bytes): UTF-8 decode (errors replaced), ET.fromstring,
+  root must be svg else ValueError("not an SVG document (root element is not
+  <svg>)"); index all id-bearing elements. build(pw, ph) -> (items, Warnings);
+  each item is (device_subpaths, fill, fill_rule, stroke, hw, cap, join, miter,
+  dash, dashoff). _walk rules: display=none and SILENT_TAGS -> drop silently;
+  UNSUPPORTED_TAGS -> warn and drop; groups (g/a/switch, nested svg treated as g)
+  fold opacity into an _alpha multiplier and compose transforms; <use> resolves
+  href or xlink:href (must start with "#"), translates by x/y, guards against
+  id()-cycles, warns "use" on missing/broken targets; shapes flatten at
+  tol = 0.2 / matrix.scale(); fill defaults to black, stroke to none; url(#...)
+  paint -> "gradient" warning; unparseable fill color -> opaque black,
+  unparseable stroke -> dropped; final alpha = group _alpha * opacity *
+  fill-opacity (or stroke-opacity); paints with alpha <= 0.003 or stroke
+  half-width <= 0.01 are dropped; dasharray keeps only positive values, odd
+  lists doubled, values and dashoffset scaled by matrix.scale(); cap
+  butt/round/square (default butt, invalid -> butt); join miter/round/bevel
+  (default miter, invalid -> miter); miterlimit = max(1.0, parsed, default 4.0);
+  fill-rule "evenodd" else "nonzero"; unknown tags warn under their _FRIENDLY
+  name.
+
+Rasterizer:
+- _bbox, _edges_of (rings closed by appending the first point; horizontal edges
+  dropped; each edge carries winding +1/-1), and _sweep -- an active-edge-table
+  scanline visiting pixel centers y + 0.5 and calling on_span(x0, x1, y).
+- _fill_evenodd (pairs of crossings) and _fill_nonzero (winding accumulation,
+  spans where the winding is nonzero) -- span pixels ceil(x0 - 0.5) through
+  floor(x1 - 0.5) clamped to the canvas; alpha >= 0.999 overwrites, otherwise
+  premultiplied over-blend into the float buffer.
+- _mask_polys (OR polygon coverage into a byte mask) and _blend_mask (blend the
+  stroke color where mask == 1) -- strokes render through a mask so overlapping
+  stroke polygons do not double-blend.
+- _downsample(buf, W, H, ss, pw, ph) -- box-filter ss x ss blocks of the
+  premultiplied buffer, un-premultiply to RGBA8; alpha <= 0.004 -> all zero.
+- def rasterize(items, pw, ph, ss=3) -> (pw, ph, rgba_bytes) -- render at
+  (pw*ss, ph*ss): fills first, then strokes (geometry scaled by ss), downsample.
+
+PNG codec (stdlib only):
+- _PNG_SIG = the 8-byte PNG signature (89 50 4E 47 0D 0A 1A 0A).
+- def encode_png(w, h, rgba) -> bytes -- 8-bit RGBA, filter 0 rows, zlib level
+  6, IHDR/IDAT/IEND chunks with CRC32.
+- def decode_png(data) -> (w, h, rgba) -- accepts 8-bit non-interlaced color
+  types 0/2/3/4/6, filters 0-4 (Paeth predictor via _paeth), PLTE + tRNS;
+  raises ValueError("not a PNG"), ValueError("PNG missing IHDR"),
+  ValueError("unsupported PNG (need 8-bit non-interlaced)"),
+  ValueError("unsupported PNG color type {ct}"), ValueError("truncated PNG"),
+  ValueError("bad PNG filter {ft}").
+
+Terminal support:
+- def _term_size() -> (cols, rows, xpix, ypix) -- TIOCGWINSZ ioctl on stdout,
+  stderr, then stdin (accepting cols >= 4 and rows >= 2), then
+  os.get_terminal_size(), then (80, 24, 0, 0).
+- class TermInfo -- window size, is_tty, kitty/sixel/truecolor flags, bg default
+  (0, 0, 0), cell size default 9x18 (else xpix//cols and ypix//rows). Env
+  detection: kitty when KITTY_WINDOW_ID is set or TERM in (xterm-kitty,
+  xterm-ghostty, wezterm); sixel when TERM in (mlterm, foot, foot-extra,
+  yaft-256color); truecolor when COLORTERM (lowercased) contains "truecolor" or
+  "24bit", or TERM in (xterm-kitty, xterm-ghostty, wezterm, foot). _probe(): only
+  when stdin AND stdout are ttys; save termios, tty.setraw, write DA1 + an
+  OSC 11 background query (BEL-terminated) + CSI 16t cell-size query in one
+  flush, collect the reply with select() (0.30 s deadline, stop after 0.10 s of
+  silence once data arrived, 4096-byte reads, 2048-byte cap), always restore
+  termios (TCSADRAIN). _parse_probe(): DA1 attributes containing "4" -> sixel;
+  OSC 11 "rgb:hex/hex/hex" (1-4 hex digits per channel, normalized to 0..255)
+  -> bg; CSI "6;height;width t" -> cell height/width.
+- def composite_rgb(w, h, rgba, bg) -- blend RGBA over a background color -> RGB
+  bytearray (alpha 255 or 0 fast paths).
+- def _to256(c) -- nearest palette entry (index 16 + best) among the 6x6x6 cube
+  (0, 95, 135, 175, 215, 255) plus grays 8..238 step 10; memoized.
+- def render_blocks(w, h, rgb, bg, truecolor) -> str -- upper-half block
+  chr(0x2580), two vertical pixels per cell, fg = top pixel, bg = bottom;
+  minimal SGR state machine emitting 38;2/48;2 (truecolor) or 38;5/48;5
+  (indexed); cells where both pixels equal the background emit plain spaces
+  (with a reset when a style was active); trailing spaces trimmed per row;
+  result joined with "\n" and terminated by "\n" + reset; odd heights drop the
+  last pixel row.
+- def render_sixel(w, h, rgb) -> bytes -- DCS "\x1bPq" then a geometry string
+  starting with a double quote: "1;1;{w};{h}"; palette entries "#i;2;R;G;B"
+  with each channel scaled r*100//255; six-row bands, per-color column bitmasks
+  with run-length encoding ("!n" for runs >= 3, otherwise raw bytes 63 + mask),
+  bands separated by "-", terminated by "\x1b\\". Palette: up to 250 colors;
+  when the image has more, keep the 250 most frequent and snap off-palette
+  pixels to the nearest kept color via a cache keyed on 3-bit-quantized RGB.
+- def render_kitty(w, h, rgba, cols, rows) -> bytes -- encode_png + base64,
+  split into 4096-byte chunks; first chunk "\x1b_Gf=100,a=T,q=2,c={c},r={r},
+  m={m};", continuations "\x1b_Gm={m};", each chunk followed by "\x1b\\";
+  m=1 on every chunk except the last; placement c = min(cols, max(1,
+  round(2 * aspect * rows))) and r = max(1, min(rows, round(c / (2 * aspect))))
+  with aspect = w/h; ends with "\x1b[{r}B" so the cursor moves below the image.
+
+ARCHITECTURE & ALGORITHMS
+- Layout order: shebang, docstring, "from __future__ import annotations", stdlib
+  imports, then "import cairosvg" and "from loguru import logger" (hard imports),
+  then loguru setup: logger.remove(); logger.add(sys.stderr, level from the
+  LOGURU_LEVEL env var defaulting to "INFO", format "<green>{time:HH:mm:ss}
+  </green> | <level>{level: <8}</level> | <level>{message}</level>"). The logger
+  is configured but never used for messages.
+- Install SIGPIPE -> SIG_DFL at import, wrapped in contextlib.suppress(
+  AttributeError, ValueError, OSError) so non-Unix platforms survive.
+- Module flow: main -> expand inputs -> TermInfo probe -> resolve renderer ->
+  per file: render_file -> emit -> stdout -> PNG export.
+- Engine policy: cairosvg is loaded when --engine is auto or cairosvg, else None;
+  its output is decoded (own decoder) and centered on a transparent canvas; any
+  exception falls back to the built-in engine unless cairosvg was forced.
+- Built-in pipeline: Doc.build walks the DOM with inherited styles and composed
+  matrices producing device-space items; rasterize fills and strokes into a
+  premultiplied float32 buffer at ss x ss supersampling (default 3, capped by
+  _auto_ss) and box-downsamples.
+- Curve flattening tolerance is 0.2 device pixels, converted to user space by
+  dividing by the accumulated matrix scale; stroke widths and dash patterns are
+  scaled from user to device space by the same scale.
+
+EDGE CASES & ERROR HANDLING
+- Unparseable XML, non-svg root, or PathError during shape extraction -> per-file
+  failure message and exit code 1; shape-level PathError inside shape_subpaths
+  just drops the element (with a broken-element warning from Doc).
+- Missing/unreadable input -> "svgview: {path}: {e}", failure.
+- Unknown elements: silent tags are dropped without warning; clipPath/mask/
+  pattern/filter and text/image/gradients warn once per occurrence and are
+  skipped; url(#...) paints warn "gradient" and paint nothing.
+- Invalid fill color -> opaque black; invalid stroke color -> no stroke;
+  degenerate geometry (zero size, < 2 points) -> element dropped silently.
+- <use> cycles, dangling hrefs, or non-"#" hrefs -> "use" warning, dropped.
+- Zero-length strokes with round caps still draw a dot; sub-pixel alphas
+  (<= 0.003) and half-widths (<= 0.01) are culled.
+- BrokenPipeError on stdout -> main returns None -> exit code 0 (SIGPIPE default
+  also applies for hard kills downstream).
+- No ttys (pipes, CI): no probe runs, renderer forced to blocks, cell size
+  defaults 9x18.
+- PNG write problems never affect the exit code.
+
+NON-FUNCTIONAL
+- Deterministic: no randomness, no time-dependent output; repeated runs produce
+  identical bytes (PNG zlib output is deterministic for identical input).
+- One-shot: each file is rendered once and the process exits; no watching, no
+  interactive mode.
+- Performance: supersampling auto-capped to a 4-million-pixel internal buffer;
+  strokes blended through a single mask per item; sixel palette capped at 250;
+  256-color lookups memoized.
+- Portability: Python 3.12+, Unix-only terminal calls (fcntl, termios, tty,
+  select) guarded by exception handlers; TIOCGWINSZ failures fall back through
+  os.get_terminal_size to 80x24; works on Termux (shebang) and desktop Linux.
+- Dependencies: cairosvg and loguru are hard imports; cairosvg render failures
+  degrade to the built-in engine automatically (unless --engine cairosvg)."""
 
 from __future__ import annotations
 import argparse

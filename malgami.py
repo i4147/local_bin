@@ -1,8 +1,169 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-A package-based, source code amalgamater.
+r"""PROMPT: malgami.py, a Python package source amalgamater CLI.
 
-"""
+PURPOSE & SCOPE
+- Implement malgami.py (version string __version__ = "0.1.3"), a single-file Python 3.11+ CLI
+  that takes dotted package names, dependency-sorts the package's modules, rewrites their
+  top-level imports, concatenates them into <pkg path>/__amalgam__.py with a lazy-module loader,
+  and patches __init__.py to load the amalgam at import time unless a debug env var is set.
+- Module is importable (main(args=None)) and runs main() under the __main__ guard (returns None,
+  no explicit exit code).
+
+CLI SURFACE (exact argparse)
+- description: "Amalgamate Python packages into single modules."
+- positional paths: nargs="*", default=["."], help "package director(ies) to amalgamate (default:
+  current directory)"; values are dotted package names resolved relative to cwd.
+- --debug: default="DEBUG", metavar="LEVEL", help "debug flag written into the amalgam".
+- For each pkg: print "Amalgamating " + pkg; exclude = read_exclude(pkg); print
+  "  excluding {}".format(pprint.pformat(exclude or None)); graph = make_graph(pkg,
+  exclude=exclude); order = depsort(graph); src = amalgamate(order, graph, pkg);
+  write_amalgam(src, pkg); rewrite_init(pkg, order, debug=debug); print
+  "  collapsed {} modules".format(len(order)). pprint is imported inside main.
+
+CORE DATA STRUCTURES
+- ModNode = namedtuple("ModNode", ["name", "pkgdeps", "extdeps", "futures"]): name str, pkgdeps
+  frozenset of sibling module names, extdeps frozenset of external module import strings, futures
+  frozenset of __future__ directive names.
+- SOURCES = SourceCache(): a collections.abc.Mapping keyed by (pkg, module) tuples; __getitem__
+  lazily reads pkg_path/module.py (pkg dots replaced by os.sep) with encoding="utf-8",
+  errors="surrogateescape", caching the raw text; iteration/len delegate to the internal dict.
+- GlobalNames(pkg="<pkg>"): tracks names defined at module top level across all modules of the
+  package for duplicate warnings. entry(name, lineno) skips names starting with "__"; records
+  (pkg.module, lineno, topnode-kind) per name; when the current topnode kind is "import"/
+  "importfrom" and every existing entry has the same kind, the entry is skipped (import aliases
+  do not count as redefinitions). add(node, istopnode=False) dispatches to _add_<classname>
+  methods (name, tuple, assign, functiondef, classdef, import, importfrom, with, for, while, if,
+  try) recursing into bodies with istopnode=True for with/for/while/if/try. warn_duplicates()
+  prints
+  to stderr, for each multiply-defined name whose entries do not all share the same topnode
+  kind: "WARNING: {name!r} defined in multiple locations:" then one "  {module}:{lineno}
+  ({topnode})" line per location.
+
+IMPORT CLASSIFICATION HELPERS (exact semantics)
+- module_is_package(module, pkg, level): level == 0 -> module == pkg; level == 1 -> module is
+  None; else False.
+- module_from_package(module, pkg, level): level == 0 -> module.startswith(pkg + "."); else
+  level == 1.
+- resolve_package_module(module, pkg, level, default=None): level == 0 -> (module.rpartition(".")
+  head, tail); level == 1 -> (pkg, module or default); else (None, None).
+- get_lineno(node, default=0): getattr(node, "lineno", default). min_line(node): min lineno over
+  node and all descendants (walk + repeat of the node's own lineno).
+
+GRAPH CONSTRUCTION
+- make_graph(pkg, exclude=None): allowed = basenames of files in pkgdir (pkg.replace(".", os.sep)
+  via os.listdir) with ext ".py" whose base does not start with "__", minus exclude; for each
+  allowed module build graph[base] = make_node(base, pkg, allowed, glbnames) sharing one
+  GlobalNames(pkg=pkg); finally glbnames.warn_duplicates(); return dict.
+- make_node(name, pkg, allowed, glbnames): raw = SOURCES[pkg, name]; tree = ast.parse(raw,
+  filename=name); set glbnames.module = name; for each top-level statement call
+  glbnames.add(stmt, istopnode=True) and classify: Import -> per alias, head/tail split of
+  n.name on last dot; tail in allowed and head == pkg -> pkgdeps.add(tail) else
+  extdeps.add(n.name). ImportFrom -> if module_is_package(a.module, pkg, a.level):
+  pkgdeps.update(alias names that are in allowed); elif module_from_package(...): resolve with
+  default = first alias name; if head == pkg and m in allowed -> pkgdeps.add(m) else
+  extdeps.add(a.module); elif a.module == "__future__": futures.update(alias names). Return
+  ModNode with frozensets.
+
+DEPENDENCY SORT
+- depsort(graph): iterative level-by-level Kahn sort: repeatedly take nodeps = remaining modules
+  whose pkgdeps - solved is empty; solved |= nodeps; remaining -= nodeps; seder += sorted(nodeps)
+  (each level sorted alphabetically). When nodeps is empty raise RuntimeError formatted as
+  "\nsolved order = {0}\nremaining = {1}\nCycle detected in module graph!" with pprint.pformat of
+  the solved order and remaining sets (pprint imported locally).
+
+IMPORT REWRITING (rewrite_imports(name, pkg, order, imps))
+- Re-parse the module; iterate consecutive statement pairs (a, b) from tree.body (b None for the
+  last statement); only Import/ImportFrom statements are processed. start = min_line(a) - 1;
+  stop = len(tree.body) when b is None else min_line(b) - 1 (note: stop indexes into
+  raw.splitlines(keepends=True)).
+- Import: for each alias, head/tail split on last dot; if head == pkg and tail in order raise
+  RuntimeError "Cannot amalgamate almagate import of amalgamated module:\n\n  import {pkg}.
+  {n.name}\n\nin {pkg}/{name}.py" (typo "almagate" preserved exactly). Collect (Import, name,
+  asname) triples not already in the shared imps set; if none kept, replacement is
+  "# amalgamated " + ", ".join(all names) + "\n"; else format_lazy_import(kept).
+- ImportFrom: (p, m) = resolve_package_module(a.module, pkg, a.level, default=""); if
+  module_is_package: raise RuntimeError "Cannot amalgamate import of amalgamated module:\n\n
+  from {pkg} import {alias}\n\nin {pkg}/{name}.py" for any alias in order; elif p == pkg and m
+  in order: replacement "# amalgamated {p}.{m}\n"; elif a.module == "__future__":
+  replacement "# amalgamated __future__ directive\n"; else collect new (ImportFrom, module,
+  alias, asname) 4-tuples: when all aliases are new, skip (leave the statement untouched); when
+  none kept, replacement "# amalgamated from {module} import {aliases}\n"; otherwise
+  format_from_import(kept).
+- Apply replacements in reverse order on lines = raw.splitlines(keepends=True): lines[start] =
+  replacement; delete lines[start+1 : stop]. Return "".join(lines).
+- format_import(names): "import " + comma-joined "name" / "name as asname" + "\n" from
+  (kind, name, asname) triples. format_from_import(names): "from {module} import " + comma-
+  joined aliases + "\n" from (kind, module, name, asname) 4-tuples. format_lazy_import(names):
+  per triple, pkg = name before first dot; asname None -> "{pkg} = _LazyModule.load({pkg!r},
+  {mod!r})\n" else "{asname} = _LazyModule.load({pkg!r}, {mod!r}, {asname!r})\n".
+
+AMALGAM GENERATION
+- LAZY_IMPORTS constant: emitted verbatim into the amalgam; starts with a blank line then:
+  "from sys import modules as _modules", "from types import ModuleType as _ModuleType",
+  "from importlib import import_module as _import_module", then class _LazyModule(
+  _ModuleType) with: __init__(self, pkg, mod, asname=None) storing dict self.__dct__ with keys
+  loaded=False, pkg, mod, asname; classmethod load(cls, pkg, mod, asname=None) returning
+  _modules[pkg if asname is None else mod] when mod already in _modules else cls(pkg, mod,
+  asname); __getattribute__(self, name) that short-circuits name '__dct__' via super, else on
+  first access imports dct['mod'] with _import_module, binds globals()[pkg] (asname None,
+  re-fetching _modules[pkg]) or globals()[asname], sets loaded=True, and returns getattr(m,
+  name).
+- amalgamate(order, graph, pkg): header = three consecutive double-quote characters followed by
+  "Amalgamation of {pkg} package, made up of the following modules, in order:\n\n* " then
+  "\n* ".join(order) then "\n\n" + three double-quote characters + "\n"; then if any futures
+  (sorted_futures(graph) = sorted union of all nodes' futures): "from __future__ import " +
+  ", ".join(futures) + "\n"; then LAZY_IMPORTS; then per module in order: "#\n# {name}\n#\n" +
+  rewrite_imports(name, pkg, order, imps) + "\n" with a single shared imps set so duplicate
+  external imports are emitted once.
+- write_amalgam(src, pkg): write to os.path.join(pkgdir, "__amalgam__.py") with encoding
+  "utf-8", errors "surrogateescape".
+
+__INIT__.PY PATCHING
+- _init_name_lines(pkg): read pkgdir/__init__.py (utf-8, surrogateescape); return (fname,
+  raw.splitlines()).
+- read_exclude(pkg): exclude = set of whitespace-separated words after the third token of every
+  line starting with "# amalgamate exclude".
+- FAKE_LOAD constant (stripped of leading/trailing blank lines), exact body:
+  "import os as _os" / "if _os.getenv('{debug}', ''):" / "    pass" / "else:" /
+  "    import sys as _sys" / "    try:" / "        from {pkg} import __amalgam__" /
+  "        {load}" / "        del __amalgam__" / "    except ImportError:" / "        pass" /
+  "    del _sys" / "del _os".
+- rewrite_init(pkg, order, debug="DEBUG"): scan __init__.py lines; stop = index of the last line
+  starting with "# amalgamate end"; start = index of the last line starting with "# amalgamate"
+  (the end-marker line sets only stop). load = lines joined by newline + 8 spaces, one per
+  module m: "{m} = __amalgam__" then (next line) "_sys.modules['{pkg}.{m}'] = __amalgam__".
+  s = FAKE_LOAD.format(pkg=pkg, load=load, debug=debug). If start + 1 == stop (empty marked
+  region) insert s at stop; else set lines[start + 1] = s and keep lines[:start + 2] +
+  lines[stop:] (drops the previous body between markers). Write back "\n".join(lines) + "\n"
+  (utf-8, surrogateescape). With no markers found start = stop = -1 and the else-branch
+  applies as-is.
+
+EDGE CASES & ERROR HANDLING
+- Dependency cycles abort with RuntimeError (message above); importing an amalgamated module
+  directly ("import pkg.mod" or "from pkg import mod") aborts with the RuntimeError messages
+  above; missing module files raise OSError from SourceCache; all package text I/O uses
+  utf-8 with surrogateescape so near-UTF-8 sources round-trip.
+- The amalgam's runtime contract: importing __init__ loads __amalgam__ and registers each module
+  in sys.modules under "{pkg}.{m}" unless the debug env var (default name DEBUG) is non-empty.
+
+NON-FUNCTIONAL
+- Deterministic: levels sorted alphabetically, futures sorted, shared import dedup set preserves
+  first-seen order; only stdlib (argparse, ast, collections, collections.abc, itertools, os,
+  sys, pprint); text files written in place without backups; no multiprocessing.
+
+PUBLIC INTERFACE (exact signatures)
+- module_is_package(module, pkg, level); module_from_package(module, pkg, level);
+  resolve_package_module(module, pkg, level, default=None); make_node(name, pkg, allowed,
+  glbnames); make_graph(pkg, exclude=None); depsort(graph); get_lineno(node, default=0);
+  min_line(node); format_import(names); format_lazy_import(names); format_from_import(names);
+  rewrite_imports(name, pkg, order, imps); sorted_futures(graph); amalgamate(order, graph, pkg);
+  write_amalgam(src, pkg); _init_name_lines(pkg); read_exclude(pkg); rewrite_init(pkg, order,
+  debug="DEBUG"); main(args=None).
+- Classes: SourceCache(Mapping) with __init__(self, *args, **kwargs), __getitem__(self, key),
+  __iter__(self), __len__(self); GlobalNames(object) with class attr impnodes = frozenset(
+  ["import", "importfrom"]) and methods warn_duplicates(self), entry(self, name, lineno),
+  add(self, node, istopnode=False) plus the _add_* dispatchers listed above.
+- Constants: __version__ = "0.1.3"; ModNode; SOURCES; LAZY_IMPORTS; FAKE_LOAD."""
 
 from __future__ import annotations
 import argparse

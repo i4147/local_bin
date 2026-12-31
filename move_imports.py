@@ -1,11 +1,173 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-Hoist misplaced imports to the top of Python files, or lazify them
-(--lazy).
+r"""PROMPT: move_imports.py, a stdlib-only import hoister/lazifier CLI.
 
-Standard library only, so there is nothing to build on Termux.
+PURPOSE & SCOPE
+- Implement move_imports.py, a single-file Python 3.11+ CLI (Linux/Termux, stdlib only) that
+  rewrites Python files by either hoisting late imports (default) to the top of the module or
+  moving top-level imports into the functions that use them (--lazy). Report-only by default;
+  changes are applied only with --write or per-file confirmation with -i.
+- "from __future__ import annotations" at top; runs main() under the __main__ guard with
+  sys.exit(main()) wrapped so KeyboardInterrupt exits 130.
 
-"""
+CLI SURFACE (exact argparse)
+- description: "Hoist misplaced imports, or lazify top-level ones. Reports only, unless --write
+  or -i is given."
+- positional files: nargs="*", default=["."], help "files or directories (default: current
+  directory, recursive)".
+- --lazy: store_true, help "move top imports into functions".
+- Mutually exclusive group: -3/--third-party (store_true, help "third-party only") and --stdlib
+  (store_true, help "stdlib only").
+- --keep: action="append", default=[], metavar="MODULE", help "never move this module
+  (repeatable)".
+- -i/--interactive (help "confirm each file"); --diff ("show a diff"); --write ("apply
+  changes"); --backup ("save FILE.py.bak before writing"); --undo ("restore from FILE.py.bak");
+  --check ("exit 1 if changes are possible"); --clip ("copy the diff (Termux)"); -v/--verbose
+  ("explain skipped imports"); --no-color (store_true, no help text). All boolean flags are
+  store_true.
+- Exit codes: 2 when any file errored; 1 when --check and at least one file had possible
+  changes; else 0. 130 on Ctrl-C.
+
+CONSTANTS & FILTERS
+- NEVER_MOVE = {"os", "sys", "pathlib", "__future__"}; SKIP_DIRS = {".git", ".hg", "__pycache__",
+  ".venv", "venv", "node_modules", "site-packages", "build", "dist", ".mypy_cache",
+  ".ruff_cache"}; FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef); IMPORTS = (ast.Import,
+  ast.ImportFrom); COLOR = False module global.
+- make_filter(args, path) returns wanted(node): keep = NEVER_MOVE | set(args.keep); tops =
+  roots(node); False when tops & keep; with --stdlib: tops <= sys.stdlib_module_names; with
+  --third-party: every top t must satisfy t != "." and t not in sys.stdlib_module_names and
+  (path.parent / t).is_dir() is False and (path.parent / t + ".py").is_file() is False; with
+  neither: True.
+- roots(node): ImportFrom -> {"." if node.level else node.module.split(".")[0]}; Import -> first
+  dotted component of each alias name. bound_names(node): [alias.asname or
+  alias.name.split(".")[0]].
+
+ANALYSIS HELPERS
+- is_docstring(stmt): Expr of a str Constant. first_line(stmt): min of stmt.lineno and all
+  decorator linenos. loads(node, name): count of ast.Name Load nodes with id == name in
+  ast.walk(node).
+- signature_names(tree): collect every annotation, default, kw_default, return annotation and
+  decorator expression of every function, plus AnnAssign annotations; return the set of
+  ast.Name ids found plus, for str Constants inside those expressions, all identifiers matched
+  by re.findall(r"[A-Za-z_]\w*", value).
+- rebound_names(tree): names bound by anything other than an import: Name in a non-Load context,
+  arg nodes, function/class names, non-None ExceptHandler.name, Global/Nonlocal names,
+  MatchAs/MatchStar names, MatchMapping.rest.
+- outer_functions(body): generator yielding top-level functions and methods at any statement
+  nesting depth but not functions nested inside functions (they see closure variables).
+
+SOURCE MODEL (class Source)
+- __init__(self, text: str): ast.parse(text); self.lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)",
+  text) with empty strings dropped (keeps original line endings); self.nl = "\r\n" if "\r\n" in
+  text else "\n".
+- alone(node): statement has its line(s) to itself: nothing but whitespace before its start
+  (byte-sliced at col_offset) and nothing but whitespace or a comment after its end.
+- alone_start(node): nothing but whitespace before the statement start on its first line.
+- indent(lineno): leading whitespace of that line. block(node, indent): the statement's lines
+  from lineno-1 through end_lineno, each re-indented: strip the old indent via removeprefix,
+  rstrip CRLF, prepend the new indent, append self.nl.
+- head() -> (at, head_ids): walk tree.body; collect ids of Import/ImportFrom statements that
+  appear consecutively after an optional leading docstring (stop at the first other statement);
+  at = end_lineno of the last such statement (0 if none, then first_line(body[0]) - 1 when body
+  is non-empty). head_ids = ids of imports already at the top.
+- apply(removed, added) -> str: ensure the last line ends with a newline; build replace map from
+  removed statements {lineno-1: (end_lineno, [])}; for any body/orelse/finalbody block of any
+  non-module parent that would become entirely empty (all statements removed), substitute
+  indent + "pass" + nl. Emit lines: before consuming line index i, prepend added.get(i, []);
+  when i is in replace, emit the replacement and jump i to end_lineno, skipping the statement's
+  lines. Return the joined text.
+
+HOIST PLAN (plan_hoist(src, wanted), default mode)
+- Candidates: module-level imports not already in head ids (skipped with reason "follows a
+  sys.path/os.environ change" once any earlier non-function/class top-level statement's source
+  segment contains "sys.path" or "os.environ"), plus the direct imports at the start level of
+  every function body (from ast.walk over FUNCS).
+- Build meanings: for every import in the whole tree, per bound name record origin tuple
+  (level, module, alias.name if alias.asname or ImportFrom else name).
+- Per candidate in lineno order: skip when not wanted(node); skip "shares its line with other
+  code" when not src.alone(node); skip "name is also bound to something else" when any bound
+  name is in rebound_names(tree) or has more than one distinct origin; else it moves.
+- Moves are deduplicated by ast.dump against the existing head imports (dumps of head_ids
+  statements seed the seen set); the hoisted block = each unique moved statement via
+  src.block(node, "") (dedented). Return (moves, {at: block} or {}, skipped) where at is the
+  head insertion index.
+
+LAZY PLAN (plan_lazy(src, wanted), --lazy mode)
+- signature = signature_names(tree); rebound = rebound_names(tree); funcs = outer_functions;
+  exported = string constants of any top-level Assign/AugAssign/AnnAssign whose unparse contains
+  "__all__"; every = all top-level import bound names.
+- For each top-level import: skip reasons, in order: "star import" (a "*" alias); "shares its
+  line with other code"; "used in a signature, decorator or annotation"; "name is rebound or
+  imported twice" (rebound or any bound name appearing more than once in every); "listed in
+  __all__"; "no use inside a function (re-export or side effect?)" (no outer function loads any
+  name); "used at module or class level" (total loads in the whole tree != loads summed over
+  the bodies of user functions); "a function using it is a one-liner" (for some user function
+  there is no safe insertion point).
+- Safe insertion point per user function f: body = f.body minus a leading docstring; line =
+  first_line(body[0]); valid when line > f.lineno and (line != body[0].lineno or
+  src.alone_start(body[0])); insert at index line - 1. When valid, extend added[line - 1] with
+  src.block(node, src.indent(line)) (import block re-indented to the function body).
+- Return (moves, added, skipped).
+
+FILE HANDLING
+- collect_files(paths): ordered dedup dict; each path expanduser'd; a file is kept when its
+  suffix == ".py"; a directory is os.walk'd with dirs pruned to SKIP_DIRS and sorted, names
+  sorted, every *.py collected; anything else prints "Skipping {raw}: not a .py file or
+  directory" to stderr. Returns list of resolved Paths.
+- read(path): read bytes, tokenize.detect_encoding over io.BytesIO(data).readline, return
+  (decoded text, encoding).
+- atomic_write(path, data): tempfile.mkstemp(dir=path.parent, suffix=".tmp"), write, then
+  shutil.copymode(path, tmp) ignoring OSError (Android shared storage rejects chmod), then
+  os.replace; unlink the temp file if it still exists in a finally block.
+- backup_path(path): path.with_name(path.name + ".bak").
+- diff_text(path, old, new): difflib.unified_diff over splitlines with CRLF normalized to LF,
+  fromfile f"a/{path.name}", tofile f"b/{path.name}", lineterm="".
+- show_diff(diff): print each line colored: "+++"/"---" prefix -> code "1"; "+" -> "32"; "-" ->
+  "31"; "@" -> "36"; other lines plain. paint(text, code) wraps in ESC "[{code}m"...ESC "[0m"
+  (ESC = chr(27)) only when COLOR is enabled.
+- confirm(path): input("Apply changes to {path.name}? [y/N] "), strip().lower() in ("y",
+  "yes"); EOFError -> False.
+- clipboard(text): run ["termux-clipboard-set"] with input=text.encode(), check=True,
+  timeout=10; on success print "Diff copied to clipboard." to stderr; on OSError or
+  SubprocessError print "Clipboard failed ({error}). Install: pkg install termux-api plus the
+  Termux:API app." to stderr.
+
+MAIN FLOW (main() -> int)
+- COLOR = sys.stdout.isatty() and not args.no_color and "NO_COLOR" not in os.environ.
+- Per file: with --undo, if a .bak exists os.replace it over the file and print "Restored
+  {path}", then continue; otherwise read, build Source, choose plan_lazy when --lazy else
+  plan_hoist, run it with make_filter(args, path).
+- --verbose prints "{path}:{node.lineno}: kept, {why}" per skipped import.
+- When moves exist: new = src.apply(moves, added); compile(new, str(path), "exec",
+  dont_inherit=True) as a safety net (SyntaxError caught below); count the file in found; print
+  one line per moved import: "{path}:{node.lineno}: " (bold) + ast.unparse(node) (yellow 33);
+  build the diff and collect it; show the diff when --diff or --interactive; when
+  (--interactive and confirm(path)) or --write: optionally shutil.copyfile to the .bak with
+  --backup, then atomic_write(path, new.encode(encoding)) and print "Updated {path}".
+- OSError, SyntaxError, ValueError, LookupError per file: count and print "Error in {path}:
+  {error}" to stderr.
+- After the loop: --clip with collected diffs calls clipboard("\n".join(diffs) + "\n"); return 2
+  if errors else (1 if --check and found else 0).
+
+EDGE CASES & NON-FUNCTIONAL
+- Files are never modified without --write or confirmed -i; --undo restores the newest .bak;
+  writes are atomic (temp + os.replace) with the original encoding and mode preserved;
+  CRLF files keep CRLF (Source.nl); multi-line imports are re-indented wholesale; blocks that
+  would become empty receive a pass statement; duplicate imports are not duplicated at the
+  destination; sys.path/os.environ-dependent late imports are never hoisted; names used in
+  signatures, rebound, star-imported, exported via __all__, or used at module level are never
+  lazified.
+- Public surface (exact): paint(text: str, code: str) -> str; bound_names(node) -> list[str];
+  roots(node) -> set[str]; is_docstring(stmt) -> bool; first_line(stmt) -> int;
+  signature_names(tree) -> set[str]; rebound_names(tree) -> set[str]; outer_functions(body);
+  loads(node, name: str) -> int; class Source with __init__(self, text: str), alone(self,
+  node) -> bool, alone_start(self, node) -> bool, indent(self, lineno: int) -> str,
+  block(self, node, indent: str) -> list[str], head(self) -> tuple[int, set], apply(self,
+  removed: list, added: dict[int, list[str]]) -> str; plan_hoist(src: Source, wanted);
+  plan_lazy(src: Source, wanted); collect_files(paths); read(path: Path) -> tuple[str, str];
+  atomic_write(path: Path, data: bytes) -> None; backup_path(path: Path) -> Path;
+  make_filter(args, path: Path); diff_text(path: Path, old: str, new: str) -> str;
+  show_diff(diff: str) -> None; confirm(path: Path) -> bool; clipboard(text: str) -> None;
+  parse_args(); main() -> int."""
 
 from __future__ import annotations
 import argparse

@@ -1,16 +1,77 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Remove leading '-' characters from every line of the given files, in
-place.
+"""PROMPT: remove_leading_minus.py, a parallel in-place
+file rewriter that strips one leading '+' from each line of the given files,
+prints lines starting with '-' to stdout while deleting them from the file,
+and rewrites a file only when at least one of its lines changed.
 
-Usage:
-    python strip_plus.py [FILE_OR_DIR ...] [-j N] - With no arguments,
-    the current directory ('.') is walked recursively. - Directories
-    are always searched recursively. - Binary / non-UTF-8 files are
-    skipped with a warning.
+PURPOSE & SCOPE
+- Single-file argparse CLI (Linux/Termux, Python 3.11+); despite the
+  filename, behavior removes leading '+' characters, per its help text.
 
-"""
+FUNCTIONAL REQUIREMENTS
+- argparse: description "Remove leading '+' characters from lines of files
+  (in place)."; positional 'paths' nargs='*' help "files or directories to
+  process (default: '.')"; '-j/--jobs' type=int default None help "number
+  of worker processes (default: CPU count)".
+- No paths means ['.']; only regular files processed; duplicates by
+  resolved path skipped; missing paths warn "warning: {p} does not exist"
+  on stderr.
+- Per file, read UTF-8, iterate lines with keepends: a line starting with
+  '+' loses exactly that one character and counts as changed; a line
+  starting with '-' is printed verbatim to stdout and omitted from the new
+  content; others pass through. Rewrite (UTF-8) only when at least one
+  '+' line was seen, so '-' lines are only removed from disk on such a
+  rewrite.
+- stdout per changed file: "updated {path} ({n} line(s))"; stderr per
+  failure: "skip {path}: {ExcTypeName}: {message}"; final stderr summary
+  "processed {N} file(s); stripped '+' from {T} line(s); {F} failure(s)".
+- Exit codes: 0 all processed; 1 zero files found ("no files found" on
+  stderr); 2 any failure.
+
+PUBLIC INTERFACE
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob/Path.rglob.
+- process_file(path: Path) -> tuple[Path, int, Optional[str]]: (path,
+  changed_count, None) or (path, 0, "TypeName: message") when read,
+  decode, or write raises UnicodeDecodeError/OSError.
+- iter_files(paths: Iterable[str]) -> Iterator[Path]: unique regular
+  files, recursing into directories.
+- main(argv: Optional[list[str]] = None) -> int: parser, pool, reports.
+- End with: if __name__ == '__main__': raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Parallelism: ProcessPoolExecutor imported inside main, max_workers from
+  --jobs (None = CPU count); one process_file per file via submit,
+  consumed with as_completed.
+- _scandir_glob must reproduce Path.glob/rglob semantics: '*', '?',
+  '[...]' classes, whole-component '**'; dotfiles matched; '**' never
+  descends into symlinked directories; recursive=True mirrors
+  root.rglob(pattern), else root.glob(pattern). Reject '/'-absolute
+  patterns (NotImplementedError "Non-relative patterns are unsupported"),
+  '**' inside a larger component (ValueError), empty non-recursive
+  patterns (ValueError). Split on '/', dropping empty and '.' parts; a
+  trailing '/' appends an empty part; recursive prepends '**'; match each
+  unique literal part via re.compile(fnmatch.translate(part)).match ('',
+  '**', '..' special; '..' literal). '**' yields the start directory then
+  all descendants, depth-first (pending stack, children pushed reversed,
+  is_dir(follow_symlinks=False)), deduped by set when another '**'
+  follows; only directory entries descend when components remain; snapshot
+  each scandir listing before recursing; swallow OSError per directory
+  and entry; a non-directory root yields nothing.
+- Stdlib only: argparse, os, re, sys, fnmatch.translate, pathlib, typing,
+  concurrent.futures.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable, non-UTF-8, or unwritable files become skip results counted
+  as failures; one bad file never aborts the run.
+- Files with no '+'-prefixed lines are never rewritten (their '-' lines
+  print but stay on disk).
+
+NON-FUNCTIONAL
+- Plain write_text rewrite (no temp file); result lines print in
+  as_completed order; totals order-independent.
+- Shebang '#!/data/data/com.termux/files/usr/bin/env python'."""
 
 from __future__ import annotations
 import argparse

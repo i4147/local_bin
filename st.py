@@ -1,4 +1,221 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: st.py, tapes a pure-Python package into one runnable .py bundle.
+
+PURPOSE & SCOPE
+- Single-file CLI "st" for Linux and Termux/Android; shebang
+  "#!/data/data/com.termux/files/usr/bin/env python"; __version__ = "0.1.0";
+  __all__ = ["BuildError", "__version__", "main", "tape"].
+- Bundles a pure-Python package or module (plus optional data files) into one self-contained .py
+  file: the file embeds every module source and data file and carries a stdlib-only runtime shim
+  that installs an import hook serving them from the virtual directory /st_vfs (VFS_PREFIX).
+- No third-party dependencies anywhere; generated bundles require only the Python 3.12+ stdlib.
+
+FUNCTIONAL REQUIREMENTS
+- CLI "st [SOURCE ...]": each SOURCE is a package directory, a .py file, or an importable module
+  name (default ["."]); writes <name>_bundle.py by default; -o - writes the bundle to stdout.
+- Exit codes: 0 success (stdout output returns 0 immediately); 1 on BuildError (stderr line
+  "error: {exc}"); argparse failures exit 2 as usual.
+- Bundle layout, in order: shebang "#!/usr/bin/env python3" (omitted with --no-shebang); comment
+  banner; runtime shim with the embedded payload; single trailing newline.
+- Generated bundle behavior: importable as a module (installs the meta-path finder at import);
+  runnable via "python <bundle>" which executes the entry point; exposes helper functions
+  data_bytes, data_text, extract_data, embedded_modules, embedded_data_files.
+- Entry resolution: module bundle -> the module name; package bundle -> the package name when
+  {top}.__main__ is embedded, else no entry; --entry overrides with MOD or MOD:FUNC. MOD must be
+  embedded; the FUNC part must be a valid identifier. Running with no entry prints to stderr
+  "st: this bundle has no entry point (the source package has no __main__.py); import it from
+  Python instead" and raises SystemExit(2).
+- CLI validation: parser.error("--no-data and --data are mutually exclusive");
+  parser.error("--output cannot be used with multiple sources").
+- Data embedding: --data PATTERN... embeds only matching files; --no-data embeds none; default
+  embeds all non-code files for package targets; for single-module targets data files are
+  embedded only when --data patterns are given (siblings of the module file, basename-keyed).
+- Output: "[st] wrote {path} ({size}); run it with: python {name} ..." per source on stdout
+  (size via a B/KiB/MiB human formatter); warnings raised during taping are captured
+  (warnings.catch_warnings + simplefilter("always")) and re-printed to stderr as
+  "[st] warning: {message}".
+- Warning texts (UserWarning): "namespace package support: synthesized an empty __init__ for:
+  {names} (PEP 420 namespace packages are converted to regular packages in bundles)" where names
+  is the synthesized list joined by ", " or the top name; "skipped native extension artifact(s)
+  {names}: st builds pure-Python bundles only (C extensions are not embedded)"; "package name
+  {top!r} shadows a standard-library module: inside the generated bundle the embedded copy takes
+  precedence over the standard library for the whole process" when the top name is in
+  sys.stdlib_module_names; "output file {name!r} has the same name as the embedded package
+  {top!r}: importing the bundle under this name will shadow the embedded package -- pick a
+  different file name" when the output stem equals the top name.
+
+PUBLIC INTERFACE
+- class BuildError(Exception): all build failures raise this with the exact messages pinned
+  throughout this spec.
+- def tape(target: str | os.PathLike[str], output: str | os.PathLike[str] | None = None, *,
+  entry: str | None = None, include_data: list[str] | tuple[str, ...] | None = None,
+  exclude: list[str] | tuple[str, ...] = (), search_paths: list[str] | tuple[str, ...] = (),
+  shebang: bool = True, compress: bool = False, validate: bool = True,
+  header: str | None = None) -> Path | None: build and write one bundle; output "-" streams to
+  stdout and returns None; parent dirs are created; mode gets 0o755 OR-ed in when shebang.
+- def main(argv: list[str] | tuple[str, ...] | None = None) -> int: CLI driver; guard
+  "if __name__ == '__main__': raise SystemExit(main())".
+- Dataclasses: _Target(kind: str, name: str, path: Path, namespace: bool); _Bundle(top: str,
+  kind: str, root: Path, namespace: bool, modules: dict[str, str] = {}, packages: set[str] = {},
+  data: dict[str, bytes] = {}, synthesized: list[str] = [], skipped_native: list[str] = [])
+  with dataclass field(default_factory=...) for the mutables.
+- Constants: VFS_PREFIX = "/st_vfs"; _SYNTH_INIT =
+  "# synthesized by st: namespace package without __init__.py\n"; _RUNTIME_TEMPLATE (the runtime
+  shim source with @@TOKEN@@ placeholders); _NATIVE_SUFFIXES = (".so", ".pyd");
+  _DENIED_DIR_PATTERNS and _DENIED_FILE_PATTERNS (values in ARCHITECTURE).
+- argparse (prog "st", description "Tape a pure-Python package (and its data files) into a
+  single self-contained .py bundle."): sources nargs="*" default ["."] metavar SOURCE;
+  -o/--output metavar FILE (default <name>_bundle.py; "-" for stdout); --entry metavar
+  "MOD|MOD:FUNC"; --data nargs="+" metavar PATTERN default None; --no-data store_true;
+  --exclude nargs="+" metavar PATTERN default []; --search-path action="append" dest
+  search_paths metavar DIR default []; --compress store_true; --no-shebang store_true;
+  --no-validate store_true; --header metavar TEXT default None; --version -> "st {__version__}".
+- Internal helpers (exact signatures): _pattern_variants(pattern: str) -> list[list[str]];
+  _full_match(pat: list[str], segs: list[str]) -> bool; _matches(pattern: str,
+  segments: list[str]) -> bool; _any_match(patterns: tuple[str, ...], segments: list[str]) ->
+  bool; _denied(parts: tuple[str, ...]) -> bool; _read_source(path: Path) -> str;
+  _validate_top_name(name: str) -> None; _resolve(target: Any,
+  search_paths: tuple[Path, ...]) -> _Target; _check_module_name(name: str, origin: Path) ->
+  None; _collect_package(target: _Target, include_data: tuple[str, ...] | None, exclude:
+  tuple[str, ...]) -> _Bundle; _collect_module(target: _Target, include_data:
+  tuple[str, ...] | None, exclude: tuple[str, ...]) -> _Bundle; _collect(target: Any,
+  include_data: tuple[str, ...] | None, exclude: tuple[str, ...], search_paths:
+  tuple[Path, ...]) -> _Bundle; _b64_literal(data: bytes, width: int = 88) -> str;
+  _emit_mapping(mapping: dict[str, bytes]) -> str; _human(n: int) -> str; _banner(bundle:
+  _Bundle, entry: str | None, compress: bool, header_lines: list[str]) -> str; _render(bundle:
+  _Bundle, entry: str | None, *, compress: bool, shebang: bool, header: str | None) -> str;
+  _resolve_entry(bundle: _Bundle, entry: str | None) -> str | None; _validate_modules(bundle:
+  _Bundle) -> None; _build_parser() -> argparse.ArgumentParser.
+
+ARCHITECTURE & ALGORITHMS
+- Pattern language (--data/--exclude): a pattern is slash-separated segments; a bare token is
+  also tried as dot-separated segments; an empty pattern raises BuildError("empty pattern"). A
+  pattern matches a path when any variant fully matches any contiguous run of one or more
+  segments; a "**" segment matches zero or more segments; other segments use
+  fnmatch.fnmatchcase.
+- Denylist applied to every collected path regardless of options: reject when any segment starts
+  with "." or matches __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, .tox, .git, .hg,
+  .svn, .idea, .vscode, *.egg-info, *.dist-info, node_modules, .venv, venv; reject when the
+  final segment matches *.pyc, *.pyo, *.so, *.pyd, *.pth, *.egg, .DS_Store, Thumbs.db; .so/.pyd
+  hits are recorded in bundle.skipped_native.
+- Target resolution (_resolve): directory -> package named by its basename (identifier and not a
+  keyword, else BuildError "{name!r} is not a valid Python module name (identifiers only; rename
+  the package/module or point st at a correctly named directory)"); a directory with no .py file
+  anywhere raises BuildError "directory {p} contains no .py files; st only builds pure-Python
+  packages (C extensions are not embedded)"; namespace=True when __init__.py is absent. A file:
+  suffix must be ".py"; "__init__.py" raises BuildError "{p}: point st at the package directory,
+  not its __init__.py"; stem validated like a package name. Otherwise the string is a module
+  name: dotted names raise BuildError "dotted names are not supported: {raw!r} (tape the
+  top-level package; submodules resolve automatically; if you meant a file path, check that it
+  exists)"; invalid identifiers raise BuildError "target {raw!r} is neither an existing path nor
+  a valid Python module name"; the name is searched under expanduser'd --search-path entries
+  then sys.path: package dir containing __init__.py, then <name>.py, then any directory holding
+  a .py somewhere (namespace package); exhausted -> BuildError "could not find module or package
+  named {name!r} (searched --search-path entries and sys.path)".
+- _read_source: read_bytes, tokenize.detect_encoding on the raw bytes (SyntaxError ->
+  BuildError "{path}: cannot detect encoding ({exc})"), decode (UnicodeDecodeError ->
+  BuildError "{path}: cannot decode as {encoding!r} ({exc})"), OSError -> BuildError
+  "{path}: cannot read file ({exc})".
+- Package collection: walk sorted(_scandir_glob(root, "*", recursive=True)); files only; denied
+  paths skipped. .py files: module name = top + subpackage segments + stem, with "__init__"
+  mapping to the package name itself; every dot segment must be a valid non-keyword identifier
+  (BuildError "{origin.name!r} does not form a valid importable module name ({name!r}): segment
+  {seg!r} is not a valid identifier"); --exclude matches the dotted name segments; sources
+  stored in bundle.modules. Every ancestor directory of a .py file becomes a package; packages
+  without an embedded __init__ get the synthesized _SYNTH_INIT source and are listed in
+  bundle.synthesized. Non-.py files: embedded as data under key top + "/" + posix rel path when
+  include_data is None or a pattern matches the rel segments, minus excludes. Empty module set
+  -> BuildError "no modules collected from {root} (everything excluded?)".
+- Module collection: one module; BuildError "the only module {name!r} is excluded by pattern"
+  when excluded; data only when include_data is a non-empty tuple: non-denied sibling files
+  (basename key) matching include_data and not exclude.
+- Rendering (_render): uncompressed payload = _emit_mapping of {module: base64(source bytes)},
+  repr(sorted(packages)), _emit_mapping of {data key: base64(bytes)}, BLOB literal "None".
+  Compressed (--compress): json.dumps({"m": {module: b64}, "p": sorted(packages), "d": {key:
+  b64}}, sort_keys=True).encode("utf-8") -> zlib.compress(payload, 9) -> base64 literal; module
+  and data literals become "None", packages literal "[]". Placeholders @@VERSION@@, @@GENERATED@@
+  (UTC "%Y-%m-%d %H:%M:%S UTC"), @@VFS@@, @@ENTRY@@ (repr of entry), @@MODULES@@, @@PACKAGES@@,
+  @@DATA@@, @@TOPS@@ (repr of sorted top-level module names), @@BLOB@@ are substituted into
+  _RUNTIME_TEMPLATE with re.sub(r"@@[A-Z0-9_]+@@", lambda m: subs[m.group(0)], ...).
+- _b64_literal(data, width=88): base64 text; "" -> "''"; one chunk -> repr(chunk); several
+  chunks -> parenthesized literal with each chunk repr on its own line indented 8 spaces,
+  closing paren at 4 spaces. _emit_mapping: "{}" when empty, else lines "    {key!r}:
+  {literal}," sorted by key. _human(n): "%d B" for < 1024, else divide by 1024 into KiB/MiB
+  with "%.1f %s", capped at MiB.
+- Banner (every line prefixed "# "): 74 "="; "st bundle  |  generated by st v{__version__}"; 74
+  "-"; "source package : {top}  ({root})"; "modules        : {n} embedded ({p} package(s), {s}
+  synthesized)"; "data files     : {n} embedded ({human} or 'none')"; "entry point    : {entry
+  line}" where no entry -> "none  (import-only bundle: no __main__ was found)", MOD -> "{MOD}
+  (python <file> [args...] runs {MOD} as __main__)", MOD:FUNC -> "{MOD:FUNC}   (python <file>
+  [args...] calls {MOD:FUNC})"; "source size    : {human}" plus "  (payload zlib-compressed)"
+  when compress; "generated      : {UTC}"; 74 "-"; static lines "Self-contained: requires only
+  the Python 3.12+ standard library.", "Import this file as a module to use the embedded
+  package, or run it", "directly to execute the entry point.  Embedded data files are served",
+  "from the virtual directory /st_vfs via importlib.resources / pkgutil."; 74 "="; then any
+  --header lines as "# " comments (blank lines dropped).
+- Runtime shim (module-level constant _RUNTIME_TEMPLATE, a raw string; all internal names
+  prefixed _st_): imports base64, importlib(.abc/.machinery/.resources.abc), io, sys, warnings
+  under aliased names; module constants _ST_VERSION, _ST_GENERATED, _ST_VFS, _ST_ENTRY,
+  _ST_MODULES, _ST_PACKAGES (frozenset), _ST_DATA, _ST_TOPS (frozenset), _ST_BLOB; a non-None
+  blob is inflated at import (zlib.decompress + json.loads) to fill modules/packages/data.
+- Shim import machinery: _StLoader(importlib.abc.Loader): create_module -> None; exec_module
+  exec's get_code into the module dict; is_package; get_filename -> virtual path
+  (/st_vfs/<dotted>.py, or .../<pkg>/__init__.py for packages); get_source decodes base64 with a
+  cache and raises ImportError("module %r is not embedded in this bundle", name=name) on a miss;
+  get_code compiles with dont_inherit=True; get_data serves virtual paths from _ST_DATA
+  (FileNotFoundError "no embedded data file for virtual path %r"); get_resource_reader returns a
+  _StResources for embedded names else None.
+- _StFinder(importlib.abc.MetaPathFinder): find_spec returns None for unknown names, else a
+  ModuleSpec(origin=virtual path, is_package=..., has_location=True, submodule_search_locations
+  =[virtual dir] for packages). _st_install() runs at import: idempotent (no-op when a
+  _StFinder is already on sys.meta_path), otherwise inserts at index 0; it also evicts
+  previously imported real modules whose top-level name is in _ST_TOPS (except the bundle module
+  itself) from sys.modules, warning RuntimeWarning "st: replaced {n} previously imported
+  module(s) ({preview}) with the embedded copies from this bundle" with up to 6 sorted names
+  plus " ..." when there are more.
+- Shim virtual filesystem for importlib.resources: _StDir/_StFile/_StMissing implement
+  importlib.resources.abc.Traversable (is_dir/is_file/iterdir/read_bytes/read_text/open/
+  joinpath//); missing nodes report not-dir/not-file and raise FileNotFoundError on reads;
+  files are read-only (open supports "r"/"rt"/"tr" via StringIO and "rb" via BytesIO, other
+  modes raise OSError "embedded data files are read-only"); descending from a file raises
+  NotADirectoryError. A lazily built directory tree derives from the _ST_DATA keys;
+  _StResources(TraversableResources).files() maps a module to its parent package directory (a
+  package maps to itself, a top-level module to the root, others to their parent).
+- Shim public helpers: data_bytes(key) -> bytes (KeyError "no embedded data file %r (%d file(s)
+  embedded)"); data_text(key, encoding="utf-8"); extract_data(target_dir=None) -> Path (default
+  tempfile.mkdtemp(prefix="st_data_"); writes every data file under the target preserving key
+  paths, mkdirs as needed); embedded_modules() -> sorted tuple; embedded_data_files() -> sorted
+  tuple.
+- Entry execution (_st_run_entry, called from the shim's __main__ guard): no entry -> stderr
+  message above + SystemExit(2); "MOD:FUNC" -> importlib.import_module(MOD), sys.argv[0] = the
+  module's virtual path, resolve FUNC (missing or not callable -> stderr "st: entry point
+  {entry!r} is not a callable attribute of {module!r}" + SystemExit(1)), call it, and
+  SystemExit(result) when the return value is not None; plain "MOD" -> runpy.run_module(MOD,
+  run_name="__main__", alter_sys=True).
+
+EDGE CASES & ERROR HANDLING
+- Source encodings honored via tokenize.detect_encoding (PEP 263); undecodable sources fail the
+  build with a path-qualified BuildError.
+- Validation (default on): every module compiles at its virtual path (BuildError "module
+  {name!r} does not compile: {exc}") and the final bundle text compiles at "<st bundle>"
+  (BuildError "generated bundle does not compile: {exc}"); --no-validate skips both checks.
+- Entry "--entry mod:attr" with a bad module raises BuildError "entry module {mod!r} is not
+  embedded (bundle has {n} module(s) rooted at {top!r})"; a non-identifier attr raises
+  BuildError "entry point attribute {attr!r} is not a valid identifier".
+- stdout output ("-") writes the text via sys.stdout.write and skips the per-source success
+  print; main returns 0 right after the first such source.
+- Multiple sources build one bundle each, in order, stopping at the first error or stdout
+  output; --output is refused with multiple sources.
+- C extensions are never embedded; directories that only hold native code fail the "no .py
+  files" check for directory targets.
+
+NON-FUNCTIONAL
+- Deterministic output apart from the generated timestamp: sorted directory walks, sorted mapping
+  keys, json sort_keys=True.
+- Zero third-party imports; the tool and generated bundles use only the standard library.
+- Plain write_text for the bundle (UTF-8); executable bit applied via chmod(mode | 0o755) only
+  when the shebang is kept; portable to Termux (no platform-specific APIs)."""
+
 from __future__ import annotations
 import argparse
 import base64

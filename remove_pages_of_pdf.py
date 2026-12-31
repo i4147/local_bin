@@ -1,9 +1,101 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Utilities for remove pages of pdf.
+"""PROMPT: remove_pages_of_pdf.py, a CLI that removes a
+contiguous 1-based page range from PDF files in place (temp file plus replace),
+using the first importable of several PDF backends.
 
-"""
+PURPOSE & SCOPE
+- Termux/Linux script with shebang '#!/data/data/com.termux/files/usr/bin/env
+  python'. Deletes pages START..END inclusive from each given PDF; at least one
+  page must remain. Stdlib plus loguru; PDF work goes to pypdf/PyPDF2/pikepdf/
+  pymupdf, imported lazily at run time.
+
+FUNCTIONAL REQUIREMENTS
+- Page range: '--start'/'--end' (1-based) or a legacy trailing pair of
+  digit-only positional args peeled off argv before argparse (exactly 2
+  trailing digits become START END; otherwise they are restored to argv).
+  Explicit flags win over the positional pair.
+- Positionals: PDF files or directories; directories expand recursively to
+  '*.pdf' (sorted); default target list is [Path()] (cwd, recursive).
+- parser.error (exit 2) for: missing path ("PDF file does not exist or is a
+  directory: <p>"), no PDFs ("no PDF files found"), missing range ("page range
+  required: give START END after the paths, or --start/--end"), start > end
+  ("start must be <= end").
+- Per file: write the trimmed PDF to tempfile.mkstemp(suffix='.pdf',
+  dir=pdf.parent), then shutil.move it over the original. Success prints
+  '[<backend>] removed pages <start>-<end> from <pdf>' to stdout. On any
+  Exception: unlink the temp file, print 'error: [<backend>] failed on <pdf>:
+  <exc>' to stderr, count the file as failed, keep going.
+- Exit code 1 if any file failed, else 0.
+
+PUBLIC INTERFACE
+- RemoveFn = Callable[[Path, Path, int, int], None]; Backend = tuple[str, RemoveFn].
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: shared glob helper, specified under ARCHITECTURE.
+- _validate(total: int, start: int, end: int) -> None: 0-based invariants;
+  raises ValueError 'page indices must be >= 0' / 'start must be <= end' /
+  'end page index {end} >= total pages {total}' / 'cannot remove all pages
+  from document' for negative indices, start > end, end >= total, or a range
+  covering every page.
+- _try_pypdf() -> Backend | None: import the first importable of ('pypdf',
+  'PyPDF2') (backend name = that module string); remove() uses PdfReader,
+  validates, then writes a PdfWriter with every page whose index is outside
+  [start, end].
+- _try_pikepdf() -> Backend | None: None when pikepdf is missing; remove()
+  opens via pikepdf.open, validates, does 'del pdf.pages[start:end+1]', saves.
+- _try_pymupdf() -> Backend | None: None when fitz is missing; remove() opens
+  via fitz.open, validates, doc.delete_pages(list(range(start, end + 1))),
+  doc.save, doc.close in a finally block; name 'pymupdf'.
+- _pick_backend() -> Backend: first non-None of (_try_pypdf, _try_pikepdf,
+  _try_pymupdf); else RuntimeError('No PDF backend available; install one of:
+  pypdf, PyPDF2, pikepdf, pymupdf').
+- _positive_int(value: str) -> int: int(value); < 1 raises
+  argparse.ArgumentTypeError('must be >= 1').
+- build_parser() -> argparse.ArgumentParser: description 'Remove a range of
+  pages from a PDF file in place.'; positional 'pdf' (type=Path, nargs='*',
+  help "PDF files or directories (default: collect *.pdf recursively from
+  '.')."); '--start'/'--end' (type=_positive_int, default=None, help 'First
+  1-based page number to remove.' / 'Last 1-based page number to remove.').
+- _extract_trailing_range(argv: list[str] | None) -> tuple[list[str],
+  'int | None', 'int | None']: pops trailing args where arg.isdigit().
+- _collect_pdfs(paths: list[Path]) -> tuple[list[Path], list[Path]]: returns
+  (pdfs, missing); files pass through, directories expand, dedupe by
+  Path.resolve() keeping first-seen order.
+- main(argv: list[str] | None = None) -> int: full CLI flow (imports tempfile
+  locally). __main__ guard: raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Import-time loguru setup: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get('LOGURU_LEVEL', 'INFO'), format='<green>{time:HH:mm:ss}
+  </green> | <level>{level: <8}</level> | <level>{message}</level>').
+- _scandir_glob reproduces Path.glob()/Path.rglob() semantics exactly ('*',
+  '?', '[...]', whole-component '**'; dotfiles matched; '**' never descends
+  into symlinked directories) but walks with os.scandir so entries are
+  classified without extra stat() calls; OSError on any entry or directory is
+  swallowed; a non-directory root yields nothing. Validation: leading '/' ->
+  NotImplementedError('Non-relative patterns are unsupported'); empty pattern
+  in non-recursive mode -> ValueError(f'Unacceptable pattern: {pattern!r}');
+  '**' inside a larger component -> ValueError("Invalid pattern: '**' can only
+  be an entire path component"). Mechanics: split on '/' dropping empty and
+  '.' parts; a trailing '/' appends an empty part; recursive=True prepends
+  '**'; matchers are re.compile(translate(part)).match cached per distinct
+  component (excluding '', '**', '..'; '..' recurses into directory/'..');
+  iter_dirs() yields a directory then its subdirectories depth-first
+  (children from os.scandir with is_dir(follow_symlinks=False)); select()
+  descends one component at a time, matching directories only when more
+  components remain, deduping double-'**' results through a seen set.
+
+EDGE CASES & ERROR HANDLING
+- A range covering every page is rejected before any write.
+- Temp file is created beside the target so the replace stays on one
+  filesystem; it is unlinked on failure.
+- 1-based CLI values are converted to 0-based (start-1, end-1) before the
+  backend call; one failing PDF never aborts the batch.
+
+NON-FUNCTIONAL
+- Atomic per-file replacement: the original is untouched until the new PDF is
+  fully written. Deterministic ordering (sorted directory listings, dedupe by
+  resolved path). Success lines on stdout; errors and loguru on stderr."""
 
 from __future__ import annotations
 import argparse

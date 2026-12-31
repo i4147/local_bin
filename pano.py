@@ -1,4 +1,333 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: pano.py - a curses nano-style editor for Python with syntax
+highlighting and an integrated step debugger.
+
+PURPOSE & SCOPE
+- Implement nano-py (VERSION '1.0'): a single-file curses TUI editor emulating GNU nano
+  keybindings and nanorc configuration, specialized for Python editing (highlighting,
+  auto-indent, indent/comment/justify commands), plus a built-in step debugger that executes
+  the current buffer as __main__ inside a traced daemon thread and shows a four-pane
+  source/locals/globals/output UI. Pure stdlib (curses, ctypes, re, json, ...); no third
+  party. Begin with the Termux env-python shebang.
+- IMPORTANT: the --help option prints the module docstring (__doc__), so this specification
+  text is what --help must print.
+
+CLI SURFACE (manual argv parsing in main(argv: list[str]) -> int, NOT argparse)
+- Scan argv[1:]: an argument fully matching r'\+(\d+)(?:,(\d+))?' sets goto =
+  (line, col-or-1); '-d'/'--debug' sets dbg; '--help' prints __doc__ and returns 0; '--' is
+  skipped; any other argument becomes the edit path (last one wins).
+- If not (stdin.isatty() and stdout.isatty()): print 'nano-py needs a terminal.' to stderr
+  and return 1.
+- Otherwise build Config() and State(cfg); os.environ.setdefault('ESCDELAY', '25');
+  best-effort locale.setlocale(locale.LC_ALL, ''); write '\x1b[?2004h' (enable bracketed
+  paste) to stdout; run curses.wrapper over a function applying curses.raw/nonl/noecho,
+  scr.keypad(True) and best-effort curses.set_escdelay(25), constructing Editor(scr, cfg,
+  state, path, goto).run(start_debug=dbg). The finally block restores sys.stdout/stderr/
+  stdin to their dunder originals, builtins.input to the module-level saved _ORIG_INPUT,
+  and writes '\x1b[?2004l'. Return 0. Guard: sys.exit(main(sys.argv)).
+
+CONFIGURATION (class Config with __init__ and parse(text: str) -> None)
+- State: flags set(), opts {'tabsize': 8, 'fill': -8} (tabsize clamped to >= 1 after all
+  parsing), binds dict (starts as a copy of DEFAULT_BINDS).
+- __init__ parses DEFAULT_RC, then the first existing file among $NANO_PY_RC,
+  ~/.config/nano-py/nanorc and ~/.nanorc (utf-8, errors replaced, OSError ignored; only one
+  rc file is loaded).
+- parse(text) per non-empty line split on whitespace, '#' comments: 'set NAME [VAL]' stores
+  tabsize/fill as ints (surrounding quotes stripped) or adds NAME to flags; 'unset NAME'
+  discards from flags; 'bind KEY FUNC [MENU]' (menu defaults 'main', must be in MENUS =
+  {'all','main','default'}; FUNC resolved through ALIASES then must exist in FUNCS; KEY
+  normalized by norm_key); 'unbind KEY [MENU]' removes the binding.
+- norm_key(s: str) -> str: single-char '^x' -> '^X'; 'M-x' -> 'M-X'; f-number -> uppercase;
+  otherwise unchanged.
+- DEFAULT_RC content (exact): set backup / saveonexit / positionlog / linenumbers /
+  autoindent / historylog; set tabsize 4; bind ^X exit, ^S writeout, ^Z undo, ^Y redo, ^K
+  cut, ^V paste, ^A mark, ^F whereis, ^R replace, ^I insert, M-W writeout, M-J justify,
+  ^L refresh, M-H help (all menu 'all'); unbind ^J (all); bind ^D findnext and ^T gotoline
+  (menu 'main'); a comment line, then 'set pyindent8'. Note 'pyindent8' is a distinct flag
+  name: it does NOT enable the 'pyindent' behavior checked below.
+- DEFAULT_BINDS (defaults before the rc file): ^X exit, ^O writeout, ^W whereis, ^\
+  replace, ^U paste, ^K cut, ^G help, ^C curpos, ^_ and M-G gotoline, M-U undo, M-E redo,
+  M-6 copy, M-A mark, M-J justify, ^L refresh, ^R insert, M-} indent, M-{ unindent, M-3
+  comment, M-\ firstline, M-/ lastline, ^P up, ^N down, ^B left, ^F right, ^A home, ^E end,
+  ^D delete, ^Y pageup, ^V pagedown, M-X togglehelp, F5 and M-D debug, M-I insert, M-W
+  findnext, M-Q findprev. (DEFAULT_RC later rebinds ^S/^Z/^Y/^V/^A/^F/^R/^I and adds ^D/^T.)
+- FIXED (non-rewritable key names): UP/DOWN/LEFT/RIGHT/HOME/END/PGUP/PGDN/DEL/BACKSPACE/
+  ENTER/TAB/BTAB map to up/down/left/right/home/end/pageup/pagedown/delete/backspace/enter/
+  tab/btab; CTRL-LEFT prevword, CTRL-RIGHT nextword, CTRL-HOME firstline, CTRL-END
+  lastline. ALIASES: uncut->paste, prevpage->pageup, nextpage->pagedown.
+- FUNCS maps every function name to its display label, e.g. exit Exit, writeout Write Out,
+  whereis Where Is, findnext Next Match, findprev Prev Match, insert Insert File, curpos
+  Location, gotoline Go To Line, togglehelp Toggle Help, btab Unindent, and the obvious
+  Up/Down/Left/Right/Home/End/Delete/Page Up/Page Down/Cut/Copy/Paste/Mark/Help/Undo/Redo/
+  Replace/Justify/Refresh/Indent/Unindent/Comment/First Line/Last Line/Prev Word/Next Word/
+  Backspace/Enter/Tab/Debug labels. VERTICAL = {'up','down','pageup','pagedown'} (these
+  keep the horizontal goal column). HINT_ORDER = [help, writeout, exit, debug, whereis,
+  cut, paste, undo, replace, redo, mark, gotoline] drives the default hint bar.
+- Recognized behavior flags (others are stored but unused): backup, saveonexit,
+  positionlog, historylog, linenumbers, autoindent, tabstospaces, pyindent, nohighlight,
+  nohelp; numeric opts tabsize and fill.
+
+PERSISTENT STATE (class State)
+- Directory $XDG_STATE_HOME or ~/.local/state plus 'nano-py', file state.json; in-memory
+  data {'pos': {}, 'search': [], 'replace': []} merged from disk only when the loaded value
+  matches the expected type; IO errors ignored.
+- remember(key, value): remove existing equal entry, append, keep only the last 100.
+- save(): atomically (tmp + os.replace) write pos (only with flag positionlog), search and
+  replace (only with historylog); OSError swallowed.
+
+SYNTAX HIGHLIGHTING
+- TOK regex with named groups: comment '#.*'; str = an optional prefix of up to two chars
+  from [rRbBuUfF] followed by one of the four quote forms (single, double, triple-single,
+  triple-double); name [^\W\d]\w*; num = 0x/0o/0b hex-ish or decimal literals with
+  underscores, optional exponent and j/J suffix, or a leading-dot float. DECO = r'\s*@[\w.]*'
+  matches decorators.
+- lex_line(line: str, state: Any) -> tuple[list[int], Any]: returns a per-character
+  attribute list and the carried string state. Codes: 0 plain, 1 keyword (keyword.kwlist),
+  2 builtin (non-underscore dir(builtins), suppressed when preceded by '.'), 3 string, 4
+  comment, 5 number, 6 a name directly after 'def' or 'class', 7 decorator lead. Escapes
+  (backslash) are skipped inside strings; an unterminated string colors to end-of-line and,
+  when triple-quoted, carries its quote as state into the next line; a leading decorator
+  match colors the @-lead. find_end(s, i, q) locates the closing quote (-1 when absent).
+- cw(ch, col, ts): display width of one character: tabs take ts - col % ts cells, control
+  characters and DEL take 2, everything else 1.
+
+EDITOR (class Editor) - buffer and files
+- __init__(self, scr, cfg, state, path: str | None = None, goto: Sequence | None = None):
+  one-line buffer [''], cursor (y, x), scroll (top, left), goal column want=None, undo/redo
+  stacks of (tuple(lines), y, x) snapshots capped at 1000, internal cutbuffer clip='',
+  mark, msg, match, version counter, highlight caches keyed by (line, lexer-state) capped
+  at 20000 entries, ts = cfg.opts['tabsize']; loads path when given and then positions to
+  goto (1-based, clamped) or, with positionlog, to the saved [y, x] for the absolute path.
+- load(path): read bytes; FileNotFoundError -> msg 'New File'; IsADirectoryError -> msg
+  '"{path}" is a directory' and filename reset to None; OSError -> 'Error reading {path}:
+  {strerror}' and filename None; decode utf-8 with surrogateescape; crlf is True when
+  every newline is part of a CRLF pair (then normalize); trailing empty line dropped; msg
+  'Read {n} line(s)'; saved snapshot recorded.
+- write_file(path): body is '' when the buffer is exactly one empty line, else '\n'.join(
+  lines) + '\n'; CRLF restored when crlf; with flag backup an existing file is first
+  copy2'd to path + '~' (errors suppressed); written utf-8 with errors surrogateescape and
+  newline=''; on success filename=path, modified=False, msg 'Wrote {n} line(s)'; OSError ->
+  'Error writing {path}: {strerror}' and False.
+- save(ask_name=True): prompt 'File Name to Write' (default current name), expanduser; a
+  different existing path requires ask_yn 'File exists, OVERWRITE?' == 'y'; empty answer
+  msg 'Cancelled'.
+- f_exit: when modified, with saveonexit save directly (asking when unnamed) else ask_yn
+  'Save modified buffer?'; sets running=False when safe.
+- begin_edit(kind=None): push an undo snapshot unless kind equals the last edit's kind
+  (coalescing typing as 'ins', backspace 'bs', delete 'del'); clears redo; sets modified
+  and bumps version. f_undo/f_redo swap snapshots with messages 'Nothing to undo/redo' or
+  'Undid/Redid action'.
+
+EDITOR - editing commands
+- insert_char, f_enter (autoindent copies the leading run of spaces/tabs; with pyindent it
+  additionally appends one indent unit after a pre-'#' line ending in ':' and removes one
+  unit after return/pass/break/continue/raise), f_tab (with an active selection -> indent;
+  with pyindent and a space unit -> pad to the unit boundary; with tabstospaces -> pad to
+  the tabsize boundary; else a literal tab), f_backspace/f_delete (joining lines at the
+  boundaries), f_mark toggles the mark ('Mark Set'/'Mark Unset').
+- unit(): tabstospaces -> ts spaces; pyindent -> detect_unit(); else tab.
+  detect_unit(): tab when any line starts with a tab; else the minimum space indent of
+  non-blank lines (that value when <= 8, else ts); else tab.
+- sel_range()/sel_lines(): ordered mark-to-cursor region (None when equal), selection
+  ending at column 0 of a later line excludes that line.
+- cut (^K) via _region_or_line: with a selection delete and take it; otherwise take the
+  whole current line plus newline (an only line becomes ''); consecutive cuts chain into
+  the cutbuffer; copy (M-6) is the same without deletion; paste (^U) inserts the
+  cutbuffer (msg 'Cutbuffer is empty' when blank).
+- f_indent/f_unindent (also Shift-Tab) prefix/suffix-strip one unit over the selected
+  lines, adjusting cursor and mark; unindent removes one tab or up to ts spaces (unit
+  length for a space unit); blank lines skipped when indenting.
+- f_comment (M-3): over the selected (or current) non-blank lines: when every lstrip'd
+  line starts with '#', remove '#' or '# ' (adjusting the cursor when after the comment);
+  otherwise insert '# ' at the minimum indent.
+- f_justify: paragraph = the cursor's block of consecutive lines with the same quote
+  prefix (regex: optional [ \t] then repeats of one of ! # % : ; > | } or //) and
+  non-blank bodies; wrap width = max(10, W + fill) when fill <= 0 else fill; first line
+  keeps its lead, continuation lines reuse the lead of the second line; single spaces
+  between words; cursor to the end of the output; 'Nothing to justify' when no paragraph.
+- f_insert (also M-I): prompt 'File to insert', read binary, decode utf-8 surrogateescape,
+  normalize CRLF, insert; msg 'Read {n} lines' or 'Error reading {path}: {strerror}'.
+
+EDITOR - movement, search, replace
+- vmove keeps the goal column (want) across vertical moves; pageup/pagedown move by the
+  text height less one, adjusting top first; left/right wrap across line boundaries;
+  home/end/firstline (M-\)/lastline (M-/); next/prev word treat alnum + '_' as word
+  characters; f_gotoline prompts 'Enter line number, column number' (first two ints found;
+  negative line counts from the end); f_curpos msg 'line %d/%d (%d%%), col %d/%d (%d%%),
+  char %d/%d (%d%%)'; f_refresh clears the screen; f_togglehelp flips the hint rows.
+- compile_search: re.escape unless Regexp, re.IGNORECASE unless Case Sens; compile errors
+  msg 'Bad regex: {e}'. search() wraps in both directions (the current line is searched
+  from just after the cursor, wrapping to the start; the final wrap pass accepts only
+  matches at or before the original position) and reports whether it wrapped.
+  search_next moves and highlights the match (self.match = (line, start, end)); not found
+  -> '"{pat}" not found'; wrapped -> 'Search Wrapped'.
+- Prompt toggles: M-C Case Sens, M-R Regexp, M-B Backwards (sflags dict, all default
+  False); prompt history from state.data['search'/'replace'].
+- f_replace: prompt 'Search (to replace)' then 'Replace with'; iterate matches from the
+  cursor wrapping once back to the start position; each hit ask_yn 'Replace this
+  instance?' with All; replacements use m.expand(rep) in Regexp mode (expand errors fall
+  back to the literal text); zero-width matches advance by one; msg 'Replaced {n}
+  occurrence(s)' or 'No replacements'.
+
+EDITOR - rendering, colors, keyboard
+- init_colors(): attribute fallbacks (A_REVERSE/A_BOLD/A_DIM mixes) and, when colors are
+  available, init_pair 1-14: keywords magenta+bold, builtins cyan, strings green, comments
+  dim gray (color 244 with 256 colors else blue), numbers yellow, def/class names
+  yellow+bold, decorators magenta+bold; A_match black on yellow, A_cur black on green,
+  A_err white on red+bold, A_red red+bold, A_chg yellow+bold, A_gut gray, A_ok green+bold.
+- draw(prompt=None, hint=None): when the debugger is active it renders DebugUI.body;
+  otherwise draw_text: reversed title row ' nano-py {VERSION}   {filename or New Buffer}'
+  plus '  [Modified]' when dirty, right-aligned '{line+1}/{lines},{col+1} '; optional
+  line-number gutter (width len(str(n)) + 1) under flag linenumbers; vertical scrolling
+  keeps the cursor row inside the text height (st - 1), horizontal scrolling by display
+  columns keeps the cursor column inside W - gutter. Status row: the prompt line (label +
+  text, scrolled, bold) when prompting, else the debugger status, else the centered
+  reversed message '[ {msg} ]'. Hint rows hr: 2 when showhelp and H >= 12 else 0 (1 while
+  the debugger shows hints); draw_hints lays out (key, label) pairs in one or two rows.
+  'Too small' when H < 5 or W < 12; cursor hidden except while editing/prompting.
+- line_cells(idx, sel, match, maxcol): expands tabs to the tabstop, control characters to
+  '^' + chr(code + 64) (DEL as '^?'), lone surrogates to '?'; selection in A_REVERSE
+  (including one virtual cell past end-of-line), the current match in A_match; highlight
+  attributes from row_attrs (cached per (line, lexer state) keyed off the buffer version).
+- read_key(): scr.get_wch; a printable str returns (None, ch); ESC dispatches
+  read_escape (30 ms sub-timeout): bare ESC, Alt combos ('M-' + upper), CSI sequences are
+  consumed up to 8 chars; the paste opener ESC[200~ collects read_paste until ESC[201~
+  (300 ms per char) normalizing \r\n and \r to \n -> ('PASTE', text); \r/\n ENTER, \t TAB,
+  8/127 BACKSPACE, NUL '^@', control chars '^' + chr(o + 64); curses keys map through
+  KEYMAP (arrows, home/end, pgup/pgdn, dc/ic/backspace/enter/btab, resize, keypad corners
+  A1/C1/A3/C3), KEY_F0+n -> 'F{n}', terminfo names kLFT5/kRIT5/kHOM5/kEND5 -> CTRL-LEFT/
+  RIGHT/HOME/END; unknown -> 'KEY'; timeout -> ('TIMEOUT', None). _getw(ms) temporarily
+  sets the window timeout.
+- handle(name, ch): PASTE inserts the text (cut_chain cleared); a plain character resets
+  the goal column and cut chain then inserts; otherwise look up cfg.binds then FIXED and
+  call f_{func}; cut_chain survives only for 'cut'; the goal column survives only for
+  VERTICAL functions; finally clamp y/x.
+- run(start_debug=False): optionally f_debug immediately; loop draw + read_key (TIMEOUT
+  and RESIZE redraw without clearing msg); handler exceptions set msg 'Internal error:
+  %r' and append a timestamped traceback to state_dir/crash.log; finally persist():
+  positionlog records [y, x] per absolute filename (refreshed to the end, capped 200) and
+  State.save().
+
+EDITOR - prompts and help
+- prompt(label, default='', hist=None, toggles=None, tstate=None): full in-prompt editing
+  (insert, backspace, DEL/^D, ^B/^F/home/end arrows, ^K kill-to-end, Up/Down history,
+  pasted newlines become spaces, toggle keys flip tstate booleans shown as ' [Name]'
+  suffixes in the label); ENTER accepts; ^C/ESC -> None.
+- ask_yn(msg, allow_all=False): keys y/n (and a with allow_all); ^C/ESC -> None.
+- show_text(title, text): full-screen pager; textwrap.wrap per line at max(10, W - 1)
+  with a subsequent indent of min(lead + 2, W // 2); scroll with Up/Down (also k/j),
+  PgUp/PgDn (also space), Home/End; reversed title bar ' {title}' and footer ' Up/Down
+  PgUp/PgDn Home/End: scroll    q/Esc: close'; close on ESC, ^C, ^X, ENTER, q, Q.
+- help_text(): 'nano-py {VERSION} - help' header; movement and editing summaries (Tab
+  indents to the file's style, Shift-Tab/M-{ unindents, M-} indents, M-3 comments, all
+  block-aware; bracketed paste avoids autoindent mangling); the binding table from
+  cfg.binds grouped by function label (btab excluded); the note that Tab and ^I are the
+  same byte so 'insert file' lives on M-I; the prompt toggles; then a DEBUGGER section
+  enumerating all debugger keys. f_help (and '?' inside the debugger) shows it.
+
+DEBUGGER ENGINE (class DebugEngine)
+- f_debug (M-D/F5) builds the source ('\n'.join(lines) + '\n'), fname (absolute path or
+  '<unnamed>'), and, when the source matches r'\b(argv|argparse)\b', prompts
+  'Command-line arguments' (answer remembered across runs; shlex.split with a plain
+  split() fallback on ValueError). Compile failures: SyntaxError moves the cursor to
+  (lineno, offset - 1) with msg 'SyntaxError: {msg} (line {n})'; others 'Cannot compile:
+  {e}'. Success constructs DebugEngine + DebugUI and runs it.
+- DebugEngine(source, fname, args=()): three queues (q_ui events to the UI, q_cmd
+  commands, q_in program input), an OutBuf, breakpoint sets bps/temp, mode 'step', and
+  two reprlib.Repr configs: short (maxstring/maxother 60, list/tuple/set/deque/array 8,
+  dict 6, level 3) and long (500, 40, 30, level 5, truncated to 2000 chars).
+- compile(): compile(source, fname, 'exec', dont_inherit=True) under suppressed warnings.
+- install(): save and replace sys.stdout/stderr (OutStream into the shared OutBuf, kinds
+  0/1), sys.stdin (InStream), builtins.input (writes the prompt to the output buffer,
+  EOFError when the UI cancels), sys.argv = [fname] + args; sys.path gets the source
+  directory (or cwd) prepended; a fresh __main__ ModuleType with __file__, __builtins__,
+  __doc__ None and __name__ '__main__' replaces sys.modules['__main__']; linecache.cache
+  is seeded with the source lines so tracebacks show real code. restore(streams=True)
+  undoes all of it.
+- start(): daemon thread named 'nano-py-debuggee' running _run. stop(): request stop,
+  queue ('stop',) and a None input, join(1.0); if still alive raise DebugStop (a
+  BaseException) into the thread via ctypes PyThreadState_SetAsyncExc and join(0.5);
+  returns whether the thread ended.
+- _run(): sys.settrace(_gtrace) then exec; DebugStop -> ('stopped', None); SystemExit ->
+  ('exit', e.code); any other BaseException: walk the traceback to frames whose
+  co_filename equals fname, format it (fallback repr), snapshot the deepest matching
+  frame; finally settrace(None) and put ('done', kind, payload, post-mortem snapshot).
+- _gtrace traces only frames of this file; _ltrace pauses on 'line' when the lineno is a
+  breakpoint or temp breakpoint, mode is 'step', or mode is 'next' in the same frame;
+  'return' events reset next/out modes to step. _pause(frame): clear temp, emit
+  ('pause', snapshot), then block for a command: step, next/out (remember the frame),
+  cont, to LINENO (temp breakpoint), stop (raise DebugStop).
+- _vars(d): skip dunders; mark module/function/builtin/method/type values hidden; short
+  repr (failure -> '<repr failed>'); a long repr when the short one contains '...';
+  tuples (name, type name, short, long, hidden). snapshot(frame, lineno): dict with line,
+  func, stack (matching frames as (name, lineno)), locals (None at module level),
+  globals and the frame id.
+- OutBuf: thread-safe list of [text, kind] rows (0 stdout, 1 stderr, 2 notes); write
+  normalizes \r\n to \n and treats a lone \r as carriage-return (last segment wins);
+  capped at 5000 rows (drop the oldest 1000); a version counter signals redraws; note()
+  appends a highlighted row. OutStream wraps it (encoding utf-8, errors replace, isatty
+  False, fileno -> io.UnsupportedOperation('fileno'), reconfigure no-op). InStream:
+  readline pulls one line through the engine's ask_input (None -> '' = EOF), read drains
+  to EOF, iterator protocol, fileno unsupported.
+
+DEBUGGER UI (class DebugUI)
+- Panes NAMES ['Source', 'Locals', 'Globals', 'Output']; states running/paused/input/
+  finished; focus cycles with Tab/BTab or keys '1'-'4'; layout: source height =
+  max(3, avail * 2 // 5), the rest split with pane height max(1, rest // 3) for locals
+  and globals and the remainder for output.
+- Source pane: header 'Source' plus the stack joined with ' < ' (function:line,
+  '<module>' shown as 'module'); gutter columns breakpoint marker '*' (red) and current
+  line '>' with the line number; the executing line highlighted A_cur (A_err after an
+  exception); an independent cursor (vline) navigable when focused.
+- Locals/Globals panes: rows '*name = value' (star = changed since the last pause,
+  detected by comparing short reprs; locals diffed only within the same frame id);
+  functions/modules hidden unless 'v'; Enter opens the full (long) repr via show_text;
+  module-level locals show the note '(module level - the variables are the Globals)'.
+- Output pane: OutBuf rows, stderr red and notes dim; scrolls from the end (out_off).
+- Status line: transient notes, else the focused variable 'name: type = value', else
+  'No debugger snapshot yet', 'Running...  (q or ^C stops the program)', 'Waiting for
+  program input', the finish text, or 'Paused at line {n} in {func}()' plus
+  '   [auto-step {delay:.2f}s]' while auto-stepping.
+- Keys: q/Q, ^C, ESC, F10 quit; s/F7 step into; n/F8 step over; r/F9 step out; c/F5
+  continue; t run to the source-cursor line; b toggle a breakpoint on that line; a
+  auto-step (delay 0.4 s; '+'/'=' divide by 1.5, floor 0.03; '-' multiply by 1.5, cap
+  5.0, both showing a note); v show all variables; '?' opens the DEBUGGER help section;
+  Up/Down/PgUp/PgDn (page = 8)/Home/End navigate the focused pane.
+- Events from the engine queue: 'pause' -> diff and store the snapshot, paused; 'input'
+  -> prompt 'Program input' (cancel answers None = EOF; an answer is echoed to the
+  output buffer and delivered to the program); 'done' -> finished: an exception writes
+  the traceback as stderr rows and sets 'Program stopped by an exception - variables
+  shown as they were at the error' with post-mortem highlighting; SystemExit notes
+  '[exit {code}]' with 'Program exited ({code}). q: back to the editor'; a stop notes
+  '[stopped]' with 'Stopped'; normal completion notes '[program finished]' with 'Program
+  finished - final global values shown. q: back to the editor'.
+- run(): install + start the engine, set the editor key timeout to 50 ms, loop pumping
+  events, auto-stepping when due, redrawing on events or output changes, and handling
+  keys; on quit stop the engine, restore streams (only when the stop succeeded), reset
+  the timeout to -1, and finally park the editor cursor on the last snapshot's line.
+
+EDGE CASES & ERROR HANDLING
+- Files keep their CRLF style when every newline is CRLF; content that is not valid
+  UTF-8 round-trips through surrogateescape; a read-only or unwritable path surfaces as
+  'Error writing {path}: {strerror}' without data loss; the backup copy failure is
+  suppressed; the state file is best-effort and never fatal.
+- The undo history is bounded (1000 snapshots) and coalesces runs of typing, backspace
+  and delete; restoring recomputes the modified flag against the last saved snapshot.
+- Search treats an empty pattern as reuse of the last pattern; gotoline accepts negative
+  line numbers (from the end) and clamps everything; the debugger never traces frames
+  from other files; program stdout/stderr are capped at 5000 lines.
+- KeyboardInterrupt at the main loop surfaces as '^C' from read_key (curses raw mode) and
+  cancels prompts; internal handler exceptions are caught, shown as 'Internal error:
+  {exc!r}' and logged to crash.log.
+
+NON-FUNCTIONAL
+- Single-threaded UI with one daemon debuggee thread communicating exclusively through
+  three queues; all UI mutations happen on the curses thread; bracketed paste is enabled
+  and disabled around the session; ESCDELAY is forced to 25 ms for snappy escape
+  handling; highlighting is cached per (line text, lexer state) and invalidated by a
+  buffer version counter; the whole editor degrades to monochrome when colors are absent
+  and to a 'Too small' message on tiny terminals."""
+
 from __future__ import annotations
 import builtins
 import contextlib

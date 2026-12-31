@@ -1,4 +1,282 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: tscleaner.py, a safe parallel tree-sitter comment stripper.
+
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI, Termux shebang (/data/data/com.termux/files/usr/bin/env python).
+- Inputs are files/directories (default: cwd). Each supported file is parsed with tree-sitter;
+  non-vital comments are removed, blank lines are collapsed, and the result is written back
+  atomically only after multi-layer validation proves the token stream is otherwise unchanged.
+- Third-party: tree_sitter (Language, Node, Parser, Tree) required; rich (table at import time;
+  Console/Live/Text lazily) for the live progress table; loguru (imported lazily inside
+  functions, never at module top) for logging; sibling private module dh exporting
+  SKIP_DIRS (set of directory names to prune during scans) and atomic_write(path, data)
+  (atomic tempfile + os.replace write).
+
+FUNCTIONAL REQUIREMENTS -- CLI SURFACE
+- argparse prog "tsclean", description "Strip non-vital comments and blank lines using
+  tree-sitter, safely and in parallel."
+- paths: nargs="*", type=Path, metavar "PATH", help "files/directories (default: current
+  directory)".
+- -c/--check (store_true): report potential savings without writing.
+- -b/--backup (store_true): save .bak copy before modifying files.
+- --keep-doc (argparse.BooleanOptionalAction, default False): preserve doc comments (/**, ///, //!).
+- -w/--workers (type=_positive_int, default 4): number of parallel worker processes.
+- --max-size (type=_positive_int, default 5242880): maximum file size in bytes to process.
+- -x/--exclude (action="append", metavar "NAME", default []): additional directory names to skip.
+- --log-file (type=Path, default None): optional path to write loguru logs.
+- -v/--verbose (store_true): enable verbose loguru output.
+- _positive_int(raw): int(raw) or argparse.ArgumentTypeError "invalid integer value: {raw!r}";
+  value < 1 raises "must be >= 1".
+
+FUNCTIONAL REQUIREMENTS -- SEMANTICS
+- Grammar discovery runs at import: try importlib.import_module("tspack"); usable only if it
+  exposes callable languages() returning a tuple and callable get_parser(name). tspack langs =
+  returned names intersected with LANGUAGES keys. Remaining languages are probed via
+  importlib.util.find_spec over their factory modules (result cached per module name).
+  AVAILABLE_LANGS = tspack langs | fallback langs | {"zsh"} if (zsh missing everywhere but bash
+  is a tspack lang). If AVAILABLE_LANGS is empty: log error "No tree-sitter grammar libraries
+  are installed.", print "[yellow]No supported tree-sitter grammars installed.[/]", exit 0.
+- Parser construction: cached per language in _PARSERS with negative cache _UNAVAILABLE_PARSERS.
+  tspack first (zsh maps to the "bash" parser when the zsh fallback applies), then fallback:
+  importlib.import_module(module), Language(factory()), Parser(language) with a TypeError retry
+  of Parser() plus parser.language = language. Failures (ImportError, AttributeError, OSError,
+  TypeError, ValueError; tspack also LookupError, RuntimeError) move to the next candidate.
+- File collection (collect_supported_files): inputs default (Path.cwd(),); symlink inputs are
+  logged "{} | symlink skipped" and skipped; nonexistent paths logged as errors; regular files
+  kept when detect_language(path) is not None (else debug "{} | unsupported or grammar not
+  installed, skipping"); directories walked by an iterative os.scandir stack that prunes
+  directory names in frozenset(SKIP_DIRS) | excludes, skips symlinks, and keeps files whose
+  name maps to a language, or (when the name contains no dot) whose content detects a language.
+  Entries are deduped by resolved path, non-files logged "{} | not a regular file or directory,
+  skipping"; final list sorted by str(path).lower().
+- Language detection: exact filenames (lowercased) via _FILENAME_TO_LANG; then multi-dot
+  suffixes (sorted longest first, e.g. ".d.ts"); then the single-dot suffix map; shebang
+  (first line, max 512 bytes) overrides the name when it matches an interpreter regex.
+  Shebang parsing: strip "#!", shlex.split (fallback .split() on ValueError), take the
+  basename of parts[0]; if "env", skip args starting with "-" or containing "=" and take the
+  next basename; fullmatch against _INTERPRETERS (all re.IGNORECASE):
+  python[\d.]*->python, zsh->zsh, (?:ba|da|k|mk|pdk|a)?sh->bash, fish->fish,
+  pwsh|powershell->powershell, node(?:js)?|deno|bun->javascript, php[\d.]*->php,
+  ruby[\d.]*->ruby, lua[\d.]*->lua, rscript->r, julia->julia, elixir->elixir. A detected
+  language is returned only if in AVAILABLE_LANGS (zsh falls back to bash when only bash is
+  available); otherwise None.
+- Per-file pipeline (process_file(Task)): symlink or non-regular -> skipped "not a regular
+  file"; empty -> unchanged; size > max_size -> skipped "exceeds max size ({n} bytes)"; a NUL
+  byte in the first 4096 bytes -> skipped "binary file"; undetectable language ->
+  unsupported "no supported extension or grammar"; "json" -> dedicated scanner path; missing
+  parser -> skipped "grammar not installed: {lang}". Otherwise: parse, collect removable
+  comment byte-ranges, remove them, strip blank lines (skipped for prose languages
+  markdown/rst/org), validate, and commit. Any exception -> status "error" with
+  detail "{ExcType}: {exc}".
+- Vital comment (never removed): a comment starting at byte 0 with "#!"; a doc comment when
+  keep_doc (raw startswith b"/**", b"///" or b"//!", and is not exactly b"/**/"); or the
+  language vital regex (compiled re.IGNORECASE | re.DOTALL) matches the comment text decoded
+  utf-8 with errors="replace". Go additionally vetoes comments whose next non-comment sibling
+  is an import_declaration containing b'"C"' (cgo preamble).
+- Comment range removal: merge sorted overlapping/adjacent ranges; keep any 0x0A/0x0D bytes
+  found inside removed comments (preserving line structure); when a removed comment contained
+  no line break and both neighbours are non-space bytes, insert one 0x20 space.
+- Blank-line removal: iterate lines (splitlines keepends); a line intersecting a protected
+  span is kept verbatim; otherwise rstrip spaces/tabs from the body and drop the line if the
+  body becomes empty (line ending preserved on kept lines). Protected spans: nodes whose type
+  is in _PROTECTED_NODE_TYPES containing a newline; for HTML, element interiors of <pre> and
+  <textarea>; for HTML, raw script/style blocks (whole block when its embedded language has no
+  parser, else the block's own protected spans offset-mapped into the document).
+- JSON path (_process_json): a hand-written scanner finds // and /* */ comments outside
+  strings (strings delimited by 0x22 with 0x5C escapes; unterminated block comment aborts);
+  vital comments preserved by default; remove ranges, strip blank lines, require identical
+  non-whitespace bytes, then re-validate by stripping ALL comments from both original and
+  cleaned sources and comparing parse-tree fingerprints.
+- Validation before write: (1) non-whitespace bytes of cleaned must equal those of the
+  comment-free intermediate, else invalid "cleanup would drop non-whitespace bytes";
+  (2) cleaned == source -> unchanged; (3) cleaned parse tree must not introduce tree-sitter
+  errors relative to the original ("cleaned output introduces tree-sitter parse errors");
+  (4) a blake2b-16 token fingerprint (comments excluded by type/removed span; whitespace in
+  text nodes normalized; embedded raw_text replaced by a sentinel) must match, else
+  "token stream changed beyond intended comment removal". For HTML, each embedded script/style
+  block is separately parsed, cleaned and validated; the block count and per-block language
+  must be unchanged, else invalid ("HTML embedded block count changed" / "HTML embedded block
+  missing" / "HTML embedded block language changed"); failures report
+  "embedded {lang}: {problem}".
+- Commit (_commit_result): reduced = max(0, len(source) - len(cleaned)); check_only never
+  writes; re-stat and compare (st_mtime_ns, st_size) against the reference stat, mismatch ->
+  skipped "file modified concurrently"; backup: shutil.copy2(path, path.with_name(name +
+  ".bak")); then dh atomic_write(path, cleaned); result "changed".
+
+FUNCTIONAL REQUIREMENTS -- OUTPUT & EXIT CODES
+- Live rich Table (show_header=False, box=None, padding=(0,1), expand=True, width=console
+  width): column 1 "[{i}/{total}]" right-justified with width len("[{total}/{total}]"),
+  column 2 filename (overflow ellipsis, ratio 1), column 3 reduced bytes (right, width 10;
+  green style when > 0, else dim). Live refresh_per_second=12; table rebuild throttled to at
+  most once per 1/12 s.
+- Final line: console.print(f"\n[bold]{label}:[/] [green]{total_freed}[/] bytes") where label
+  is "Potential space freed" with --check, else "Total space freed".
+- No supported files: "[yellow]No supported files found.[/]" and exit 0.
+- Every result with status in {"invalid","error"} is logged "{} | {} ({})". Exit code 1 when
+  any such result exists, else 0.
+- Logging (_configure_logging): loguru to stderr, level DEBUG when verbose else ERROR, format
+  "{time:HH:mm:ss} | {level: <8} | {message}"; optional --log-file sink at DEBUG with
+  rotation "10 MB", encoding "utf-8".
+
+PUBLIC INTERFACE (exact signatures; annotations use __future__ annotations style)
+- Status = Literal["changed", "unchanged", "skipped", "unsupported", "invalid", "error"]
+- VetoFn = Callable[[Node, bytes], bool]
+- class _DigestLike(Protocol): def update(self, data: bytes, /) -> None
+- class _TsPackModule(Protocol): def languages(self) -> tuple[str, ...]; def get_parser(self,
+  name: str) -> Parser
+- Constants: DEFAULT_WORKERS: Final[int] = 4; DEFAULT_MAX_SIZE: Final[int] = 5 * 1024 * 1024;
+  LIVE_REFRESH_HZ: Final[int] = 12; LIVE_MIN_INTERVAL: Final[float] = 1.0 / LIVE_REFRESH_HZ
+- @dataclass(frozen=True, slots=True) class LangSpec: factories: tuple[tuple[str, str], ...];
+  suffixes: frozenset[str]; vital_re: re.Pattern[str];
+  comment_types: frozenset[str] = _DEFAULT_COMMENT_TYPES; filenames: frozenset[str] =
+  frozenset(); veto: VetoFn | None = None
+- class Task(NamedTuple): path: Path; check_only: bool; backup: bool; keep_doc: bool;
+  max_size: int
+- @dataclass(frozen=True, slots=True) class ProcessResult: path: Path; original_bytes: int;
+  reduced_bytes: int; status: Status; detail: str = ""
+- @dataclass(frozen=True, slots=True) class CliArgs: paths: tuple[Path, ...]; check: bool;
+  backup: bool; keep_doc: bool; workers: int; max_size: int; exclude: tuple[str, ...];
+  log_file: Path | None; verbose: bool
+- Public functions (the rest are private helpers with leading underscores):
+  detect_language(path: Path, source: bytes | None = None) -> str | None
+  collect_supported_files(inputs: Sequence[Path], excludes: frozenset[str]) -> list[Path]
+  process_file(task: Task) -> ProcessResult
+  main(argv: Sequence[str] | None = None) -> int
+- Load-bearing private helpers (keep names/behavior): _spec(...), _get_parser(lang),
+  _scan_json_comment_ranges(source, spec, keep_doc, *, preserve_vital: bool = True),
+  _remove_comment_ranges(source, ranges), _protected_regions(root, source, lang),
+  _remove_blank_lines(source, protected), _fingerprint(root, src, comment_types,
+  removed_spans, embedded_spans=frozenset()), _validate_tree(...) -> str | None,
+  _process_json(path, source, task, ref), _commit_result(path, source, cleaned, task, ref),
+  _build_table(results, total, width), _build_arg_parser(), _parse_args(argv=None).
+- Entry point: if __name__ == "__main__": mp.freeze_support(); raise SystemExit(main()).
+
+LANGUAGE REGISTRY
+- _DEFAULT_COMMENT_TYPES = frozenset({"comment","line_comment","block_comment","comment_line",
+  "comment_block","doc_comment","documentation_comment","multiline_comment","js_comment"});
+  _XML_COMMENT_TYPES = that plus "Comment" (xml uses it); _ALL_COMMENT_TYPES = the XML set.
+- _TEXT_NODE_TYPES = frozenset({"text", "CharData"}); _DOC_PREFIXES = (b"/**", b"///", b"//!").
+- _PROTECTED_NODE_TYPES = frozenset of string-like node types: template_string, heredoc_body,
+  here_document, heredoc, chomped_heredoc, raw_string_literal, raw_string,
+  string_literal, interpreted_string_literal, multiline_string_literal,
+  triple_quoted_string, concatenated_string, verbatim_string_literal, verbatim_string,
+  string, block_string, long_string, text_block, block_scalar, preproc_arg.
+- _HTML_PREFORMATTED_TAGS = frozenset({b"pre", b"textarea"}); _PROSE_LANGUAGES =
+  frozenset({"markdown", "rst", "org"}).
+- _SCRIPT_TYPE_LANGUAGES maps script type MIME values to languages: "" and "module" and
+  "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript",
+  "application/x-javascript", "text/x-javascript", "text/jscript", "text/livescript",
+  "text/babel", "text/jsx" -> javascript; "text/typescript", "application/typescript",
+  "text/ts" -> typescript; "text/tsx" -> tsx. _STYLE_TYPE_LANGUAGES: "" and "text/css" -> css.
+  MIME matching splits the type attribute value on ";", strips and lowercases.
+- Shared vital regex fragments (joined with "|" with per-language extras, compiled
+  re.IGNORECASE | re.DOTALL); _COMMON_VITAL (applies to every language):
+  r"copyright|\(c\)\s*\d|\u00a9|spdx-|spdx\b|licen[cs]e|all rights reserved"
+  r"|permission is hereby granted|licensed (?:under|to)|@license|@preserve"
+  r"|@generated|code generated|auto-?generated|do not (?:remove|delete|edit|modify)"
+  r"|noqa|nosec|nolint|nosonar|\bvim?:|-\*-|coding[:=]\s*[-\w.]+"
+  r"|prettier-ignore|fmt:\s*(?:on|off|skip)|pragma|[#/]\s*(?:end)?region\b"
+  r"|sourceMappingURL|sourceURL"
+- Named extras: SHELL r"\A#!|shellcheck|shfmt"; C r"\A/\*!|clang-format|clang-tidy|coverity|
+  fallthrough|-Wno-|cppcheck-suppress"; JS r"\A/\*!|\A///\s*<|@cc_on|eslint|@ts-|tslint|jshint|
+  biome-ignore|oxlint|istanbul|c8 ignore|v8 ignore|webpack(?:Chunk|Mode|Prefetch|Preload|
+  Ignore|Include|Exclude|Exports)|@jsx|@flow|@vite-ignore|[@#]__(?:PURE|NO_SIDE_EFFECTS)__";
+  JVM r"noinspection|checkstyle|spotbugs|nopmd|@formatter:|formatter:\s*(?:on|off)|ktlint|
+  detekt|scalafmt|wartremover"; CSS r"\A/\*!|@charset|stylelint|postcss|autoprefixer|rtl:";
+  HTML r"\A<!--\s*\[if|\[endif\]|\A<!--!|svelte-ignore|@vite-ignore|eslint-|\A<!--\s*
+  #(?:include|exec|echo|config|set|if|else|endif)".
+- LANGUAGES maps each key to _spec(factories, suffixes, extra_vital, ...). Unless noted, the
+  factory tuple is (("tree_sitter_<key>", "language"),). Per key -- suffixes | vital | notes:
+  bash .sh .bash .ksh | SHELL; zsh .zsh | SHELL | factories zsh-then-bash;
+  fish .fish | SHELL; powershell .ps1 .psm1 .psd1 | r"\A#!|requires\s+-|psscriptanalyzer|
+  <#\s*\."; c .c .h | C; cpp .cc .cpp .cxx .c++ .hh .hpp .hxx .h++ | C;
+  c_sharp .cs | r"\A/\*!|resharper|<auto-generated"; css .css | CSS; scss .scss | CSS;
+  sass .sass | CSS; less .less | CSS; go .go | r"\A//go:|\A//\s*\+build|\A//line |\A//export
+  |#cgo|lint:ignore|\A//\s*Code generated" | veto cgo preamble; html .html .htm .xhtml | HTML;
+  vue .vue | HTML; svelte .svelte | HTML; java .java | JVM; kotlin .kt .kts | JVM;
+  scala .scala .sc | JVM; javascript .js .mjs .cjs .jsx | JS;
+  typescript .ts .mts .cts .d.ts | JS | factories ("tree_sitter_typescript",
+  "language_typescript") then ("tree_sitter_typescript", "language");
+  tsx .tsx | JS | factories ("tree_sitter_typescript", "language_tsx") then
+  ("tree_sitter_tsx", "language"); json .json .jsonc | none;
+  lua .lua | r"\A#!|\A---\s*@|luacheck|stylua|selene|luacov|@diagnostic|@class|@param|@return|
+  @type"; php .php .phtml | r"\A#!|phpcs|phpstan|psalm|php-cs-fixer|noinspection|@var|
+  @codeCoverageIgnore|@psalm-|@phpstan-" | factories php "language_php" then "language";
+  python .py .pyw | r"\A#!|type:\s*ignore|pylint:|pyright:|mypy:|ruff:|isort:|bandit:|pyre-";
+  query .scm | none; rst .rst | none; markdown .md .markdown | r"markdownlint|vale";
+  org .org | r"\A#\+"; ruby .rb .rake .gemspec | r"\A#!|frozen_string_literal|rubocop|:nodoc:
+  |:nocov:|typed:|sorbet|steep:|shareable_constant_value|warn_indent|encoding:" | filenames
+  gemfile rakefile; rust .rs | r"rustfmt|clippy|SAFETY:|cbindgen";
+  swift .swift | r"swiftlint|swiftformat|\bMARK:"; dart .dart | r"ignore:|ignore_for_file:|
+  dartfmt"; r .r | r"\A#!|\A#'"; julia .jl | r"\A#!|format:\s*(?:on|off)";
+  elixir .ex .exs | r"\A#!|credo:"; erlang .erl .hrl | r"dialyzer|elvis|eqwalizer";
+  haskell .hs | r"\A\{-#|hlint"; elm .elm | r"elm-review";
+  clojure .clj .cljs .cljc | r"clj-kondo|kibit|eastwood";
+  fsharp .fs .fsx .fsi | r"#nowarn|fsharplint|fantomas" | factories fsharp "language_fsharp"
+  then "language"; nim .nim | r"nimfmt"; zig .zig | r"zig fmt:"; v .v | r"vfmt";
+  solidity .sol | r"solhint|slither-disable|@custom:"; sql .sql | r"\A/\*\+|\A/\*!";
+  graphql .graphql .gql | none; toml .toml | r"taplo|\A#:schema|:schema";
+  yaml .yaml .yml | r"yamllint|yaml-language-server:|checkov:|hadolint"; ini .ini .cfg .conf |
+  none; vim .vim | r"vint:"; xml .xml .svg .xsl .xslt .xsd | r"\A<!--!|\A<!--\s*\[if|\[endif\]
+  |noinspection|xmllint" | comment_types=_XML_COMMENT_TYPES | factories xml "language_xml"
+  then "language"; proto .proto | r"buf:lint|clang-format"; cmake .cmake |
+  r"cmake-format|cmakelint" | filenames cmakelists.txt; dockerfile .dockerfile |
+  r"\A#\s*(?:syntax|escape|check)\s*=|hadolint" | filenames dockerfile; make .make .mk | SHELL
+  | filenames makefile gnumakefile; nix .nix | r"nixfmt|statix"; pug .pug | none;
+  wasm .wasm .wat | none; wgsl .wgsl | none.
+- Derived registries (only for languages in AVAILABLE_LANGS): _MULTI_SUFFIX_TO_LANG (suffixes
+  with >1 dot, sorted by length descending), _SUFFIX_TO_LANG (single-dot suffixes),
+  _FILENAME_TO_LANG (from spec.filenames).
+
+ARCHITECTURE & ALGORITHMS
+- Module layout order: shebang, __future__ import, stdlib imports, dh/rich/tree_sitter
+  imports, type aliases, protocols, constants, _is_cgo_preamble, LangSpec, _spec factory,
+  LANGUAGES, _INTERPRETERS, tspack probing (module-level: _TSPACK_MOD/_TSPACK_LANGS,
+  _FALLBACK_FACTORIES, _TSPACK_ZSH_FALLBACK, AVAILABLE_LANGS, derived registries, parser
+  caches), Task/ProcessResult/embedded dataclasses, parser loading, language detection,
+  file scanning, comment logic, JSON scanner, range removal, protected spans, blank-line
+  removal, fingerprint/validation, JSON pipeline, commit, process_file, table, logging,
+  CliArgs, CLI builders, main, __main__ guard.
+- Tree walks are iterative explicit stacks (push reversed(children)) to avoid recursion
+  limits; comment nodes are not descended into.
+- _fingerprint(root, src, comment_types, removed_spans, embedded_spans): blake2b
+  digest_size=16 over a pre-order walk; comment/html_comment nodes outside removed_spans
+  hash their type + rstripped text; raw_text nodes inside embedded_spans hash the sentinel
+  b"raw_text\0<embedded>\0"; leaf text nodes (types "text"/"CharData") accumulate into a
+  pending buffer flushed as b"T\0" + whitespace-normalized-joined text + b"\0"; other
+  non-whitespace leaves hash type + exact bytes.
+- _regressed(before, after): false unless after.has_error; true when the original had no
+  error, or when ERROR/missing-node counts increased.
+- HTML embedded handling: _html_raw_text_blocks collects script_element/style_element raw_text
+  extents (plus start_tag/end_tag fallbacks and script/style start_tags inside ERROR nodes);
+  blocks with a recognized embedded language are parsed, cleaned, and validated as separate
+  documents; for javascript/typescript/tsx embeds, legacy html_comment nodes that occupy a
+  whole line are also removed (line start through comment end).
+- Multiprocessing: mp.Pool(workers) with pool.imap_unordered(process_file, tasks,
+  chunksize=max(1, min(8, total // (workers * 4) or 1))).
+- Errors inside process_file never propagate; they become ProcessResult(status="error").
+
+EDGE CASES & ERROR HANDLING
+- Symlinks are never followed or processed (skipped at collection and in process_file).
+- Directories named in SKIP_DIRS or -x are pruned during scans; OSError while scanning or
+  stat-ing is logged, not fatal.
+- Files modified concurrently (mtime_ns/size mismatch) are skipped, never clobbered.
+- Binary (NUL in first 4096 bytes), oversized, empty, and unsupported files produce
+  skipped/unchanged/unsupported results without writes.
+- JSON with an unterminated block comment: the scanner stops at EOF for that comment and the
+  file is handled with what was found.
+- Validation failures never write; the file is reported invalid with the reason.
+- KeyboardInterrupt propagation is not specially handled (pool context tears down).
+
+NON-FUNCTIONAL
+- Determinism: files are processed in sorted order; results render in completion order.
+- Writes are atomic (dh.atomic_write); originals are only replaced after validation.
+- --check is a full dry-run: identical pipeline, no writes, "Potential space freed" label.
+- Performance: O(file size) per file; chunked workers; parser instances cached and reused
+  across files; fingerprint digests are fixed-size blake2b(16).
+- Portability: Termux/Linux first; no GNU-specific tools required; works wherever
+  tree-sitter language wheels are importable; python 3.11+ (argparse.BooleanOptionalAction)."""
+
 from __future__ import annotations
 import argparse
 from collections.abc import Callable, Iterator, Sequence

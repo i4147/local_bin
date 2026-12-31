@@ -1,9 +1,145 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Explain cron expressions in plain English and estimate next runs.
+"""PROMPT: cronwhy.py, a cron expression explainer with next-run estimates.
 
-"""
+PURPOSE & SCOPE
+- Implement cronwhy.py, a single-file Python 3.11+ CLI that parses standard 5-field cron
+  expressions, explains them in plain English, estimates upcoming run times in a given
+  timezone, flags potential DST edge cases, and can analyze a whole crontab file for
+  overlapping schedules. Optional JSON output. Third-party dep: loguru (configured but not used
+  for user-facing output); zoneinfo from the stdlib.
+
+MODULE CONSTANTS
+- MONTH_NAMES: dict mapping the 3-letter lowercase names jan..dec to 1..12; DOW_NAMES: sun..sat
+  to 0..6; FIELD_RANGES: {"minute": (0, 59), "hour": (0, 23), "day_of_month": (1, 31),
+  "month": (1, 12), "day_of_week": (0, 6)}.
+- Module-level loguru setup: logger.remove(); logger.add(sys.stderr,
+  level=os.environ.get("LOGURU_LEVEL", "INFO"), format="<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>").
+- normalize_dow(value: int) -> int: 7 -> 0, else unchanged.
+
+PARSING
+- parse_token(field_name: str, token: str) -> int: strip and lowercase; month field accepts
+  MONTH_NAMES; day_of_week accepts DOW_NAMES and the literal "7" as 0; plain digits are
+  int() (day_of_week normalized via normalize_dow); anything else raises ValueError(
+  f"Unsupported token '{token}' in field '{field_name}'").
+- parse_field(field_name: str, text: str) -> set[int]: "*" -> full range. Otherwise split on
+  "," skipping empty parts. Step syntax "base/step": step must parse as int > 0 (ValueError
+  f"Bad step value '{part}' in field '{field_name}'" / f"Step must be > 0 in field
+  '{field_name}'"); base "*" -> lo..hi; "a-b" -> parsed endpoints; single value -> value..hi;
+  add range(start, end+1, step) members clamped to lo..hi. Range "a-b": endpoints parsed via
+  parse_token, swapped when start > end, all values added. Single token added directly.
+  Finally every value must satisfy lo <= v <= hi else ValueError(f"Value {value} out of range
+  for {field_name}").
+- @dataclass CronSpec with fields minute/hour/day_of_month/month/day_of_week: set[int] and
+  raw: str; properties month_wildcard (== set(range(1, 13))), dom_wildcard (== set(range(1,
+  32))), dow_wildcard (== set(range(7))).
+- parse_cron(expr: str) -> CronSpec: strip; empty or leading "#" -> ValueError("Empty
+  expression"); whitespace split must yield exactly 5 fields else ValueError(f"Expected 5 cron
+  fields, got {len(parts)}: '{expr}'"); build CronSpec with parse_field per field in order
+  minute, hour, day_of_month, month, day_of_week.
+
+MATCHING & SCHEDULING SEMANTICS
+- matches(spec: CronSpec, dt: datetime) -> bool: month must match; day_match = dt.day in
+  spec.day_of_month; dow_match = dt.weekday() in spec.day_of_week; when BOTH day_of_month and
+  day_of_week are restricted, the day test is day_match OR dow_match (Vixie-style OR); when
+  either field is a wildcard the day test passes unconditionally. Final result: minute in
+  spec.minute and hour in spec.hour and the day test and month match. (Weekday is Python's
+  Monday=0 convention; cron's sunday=0 maps through DOW_NAMES.)
+- iter_next_runs(spec, tz: ZoneInfo, after: datetime | None = None, count: int = 5,
+  max_steps: int = 1_000_000) -> list[datetime]: after defaults to datetime.now(tz) and is
+  converted with astimezone(tz); candidate = after with second=0, microsecond=0, advanced by
+  one minute when it is still <= after; scan minute by minute up to max_steps total steps,
+  collecting matches until count is reached; return the list.
+- is_dst_quirky(dt: datetime, tz: ZoneInfo) -> bool: local = dt.replace(tzinfo=tz);
+  round_trip = local.astimezone(tz); True when round_trip without tzinfo differs from dt;
+  any Exception -> False.
+- dump_cron_file(path: str) -> list[str]: read utf-8; strip each line; skip blanks and "#"
+  comments; skip lines containing "=" that do not look like a cron entry (six whitespace-
+  separated tokens); strip trailing inline comments via line.split("#", 1)[0].strip();
+  collect non-empty results.
+- detect_overlaps(specs: Sequence[CronSpec], tz, horizon_days: int = 30) -> list[dict]: for
+  each spec collect up to 200 next runs within horizon_days*24*60 steps from now; for every
+  pair (i, j), i < j, with intersecting run sets append {"spec_a": specs[i].raw, "spec_b":
+  specs[j].raw, "shared_runs": sorted run strings formatted "%Y-%m-%d %H:%M %Z"}.
+
+PLAIN-ENGLISH EXPLANATIONS
+- humanize_list(values, names=None): "never" when empty; else ", ".join of names.get(v, str(v))
+  when names given, else of str(v).
+- field_summary(field_name, values: set[int], *, names=None, use_wildcard=False) -> str with
+  these exact outputs: minute: "every minute" (wildcard or all 60 values), f"at minute {v}"
+  (single), f"at minutes {list}" (multiple); hour: "every hour", f"at hour {v}", f"at hours
+  {list}"; month: "every month", f"in months {list}" (names=MONTH_NAMES); day_of_month:
+  "every day of the month", f"on day {v} of the month", f"on days {list} of the month";
+  day_of_week: "every day of the week", f"on {names-list}" (single or multiple, names Sun..Sat
+  mapped 0..6); fallback: "every possible value" / f"at values {list}".
+- explain_spec(spec) -> str: f"Runs {minute_desc}, {hour_desc}, {dom_desc}, {month_desc},
+  {dow_desc}. {dom_dow_note}" where the note is: both restricted -> "Because both
+  day-of-month and day-of-week are restricted, this job runs when either field matches.";
+  both wildcard -> "Day-of-month and day-of-week are both unrestricted."; dom wildcard ->
+  "Day-of-month is unrestricted; day-of-week is the active filter."; dow wildcard ->
+  "Day-of-week is unrestricted; day-of-month is the active filter.".
+
+CLI SURFACE (exact argparse; description "Explain cron expressions in plain English and
+estimate next runs.")
+- positional expression: nargs="?", default=None, help "A single cron expression like
+  '*/5 * * * *'".
+- -f/--file: default None, help "Crontab file to parse instead of one expression".
+- -t/--tz: default "UTC", help "Timezone to evaluate scheduling in, e.g. Europe/London".
+- -n/--next: type=int, default=5, help "How many future run times to show".
+- -o/--overlaps: store_true, default=False, help "Detect duplicate/overlapping schedules in a
+  crontab file".
+- -d/--dst-warnings: store_true, default=False, help "Call out times near DST transitions".
+- -j/--json: store_true, default=False, help "Emit JSON output".
+- --horizon-days: type=int, default=30, help "Horizon used for overlap detection (days)".
+
+MAIN FLOW (main() -> int; parses sys.argv)
+- Invalid timezone (ZoneInfo construction failure): print f"Invalid timezone '{args.tz}':
+  {exc}" to stderr, return 2.
+- With --file: dump entries; empty -> stderr "No cron entries found in file.", return 1;
+  parse each line with parse_cron (parse errors propagate uncaught).
+  - --overlaps: JSON mode prints json.dumps({"entries": [s.raw ...], "overlaps": overlaps},
+    indent=2); text mode prints "Loaded {n} cron entries from {file}", then "No
+    duplicate/overlapping schedules found in the next horizon." or "Duplicate/overlapping
+    schedules found:" followed by "  - {spec_a} overlaps {spec_b} at: {', '.join(shared_runs)}"
+    per item. Return 0.
+  - --dst-warnings (file, no overlaps): per spec print "[{idx}] {raw}", "    " +
+    explanation, then for each of its next runs "    DST warning: {run} may be skipped or
+    repeated due to DST transition." when is_dst_quirky, then "    Next runs:" and
+    "      - {run}" per run (format "%Y-%m-%d %H:%M %Z"). Return 0.
+  - Plain file mode: JSON prints a list of {"expression", "explanation", "next_runs"} dicts
+    (indent=2); text prints the same per-spec blocks as above without DST lines. Return 0.
+- Without --file: missing expression -> parser.error("You must supply a cron expression or
+  --file") (exit code 2). parse_cron ValueError -> stderr f"Invalid cron expression: {exc}",
+  return 2.
+  - JSON mode prints {"expression", "timezone", "explanation", "next_runs",
+    "dst_warnings": [{"time", "warning": "Potential DST edge case"} for quirky runs]}
+    (json.dumps indent=2).
+  - Text mode prints "Expression: {raw}", "Timezone: {tz}", "Explanation: {explain_spec}",
+    "Next runs:", then "  (no future matches found in the search window)" when empty, else
+    one "  - {run}" per run, with the suffix "  [DST warning: may skip or repeat]" appended
+    when --dst-warnings and is_dst_quirky. Return 0.
+- Entry point: "if __name__ == '__main__': raise SystemExit(main())".
+
+PUBLIC INTERFACE (exact signatures)
+- normalize_dow(value: int) -> int; humanize_list(values: Sequence[int], names: dict | None =
+  None) -> str; field_summary(field_name: str, values: set[int], *, names: dict | None =
+  None, use_wildcard: bool = False) -> str; parse_token(field_name: str, token: str) -> int;
+  parse_field(field_name: str, text: str) -> set[int]; parse_cron(expr: str) -> CronSpec;
+  matches(spec: CronSpec, dt: datetime) -> bool; explain_spec(spec: CronSpec) -> str;
+  iter_next_runs(spec: CronSpec, tz: ZoneInfo, after: datetime | None = None, count: int = 5,
+  max_steps: int = 1000000) -> list[datetime]; is_dst_quirky(dt: datetime, tz: ZoneInfo) ->
+  bool; dump_cron_file(path: str) -> list[str]; detect_overlaps(specs: Sequence[CronSpec],
+  tz: ZoneInfo, horizon_days: int = 30) -> list[dict]; build_parser() ->
+  argparse.ArgumentParser; main() -> int.
+
+EDGE CASES & NON-FUNCTIONAL
+- Minute-by-minute scanning is bounded by max_steps (default 1_000_000) so impossible specs
+  terminate with a possibly short list; overlapping detection is O(n^2) over specs with a
+  shared-time set intersection; DST quirks are detected by naive wall-clock round-trip;
+  crontab variable assignments and inline comments are ignored; all output goes to stdout,
+  errors to stderr; exit codes 0 (success), 1 (no entries found in file), 2 (bad timezone,
+  bad expression, or missing expression/usage error)."""
 
 from __future__ import annotations
 import argparse

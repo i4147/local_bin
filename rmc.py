@@ -1,4 +1,195 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: rmc.py, in-place Python comment/docstring/bare-string stripper.
+
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI for Linux/Termux that rewrites Python files by deleting
+  comments, string-expression statements and blank lines, then atomically replaces each file only
+  when the rewritten source still compiles and yields an identical AST.
+- Runnable as a script via "if __name__ == '__main__': raise SystemExit(main())"; importable with
+  main(argv) callable. "from __future__ import annotations" at top.
+
+CLI SURFACE (exact argparse)
+- description: "Remove comments, docstrings, bare strings and blank lines."
+- positional paths: nargs="*", metavar="PATH", help "Python files or directories; default: ."
+- -a/--all: dest="strip_all", store_true, help "Also strip protected comments, shebangs, and
+  coding cookies."
+- -d/--diff: store_true, help "Print a unified diff."
+- -n/--dry-run: store_true, help "Validate without writing; combine with -d to preview."
+- -j/--workers: type=positive_int, default=default_workers(), help "Worker processes (default: N)."
+- positive_int(value: str) -> int: int(value) must be >= 1 else argparse.ArgumentTypeError("must
+  be >= 1").
+- main() dedupes paths as sorted set of os.path.realpath(p, strict=True), default ["."], passes to
+  run(); sets warnings.simplefilter("ignore", SyntaxWarning); catches KeyboardInterrupt -> stderr
+  "Interrupted.", return 130; OSError/ValueError -> stderr message, return 1.
+- Exit code: 0 on success or when no targets found; otherwise int(bool(failures)) i.e. 1 when any
+  file failed to be written.
+
+DISCOVERY
+- Constants: SKIP_DIRS = frozenset({"__pycache__"}); SUFFIXES = (".py", ".pyi").
+- discover(roots) -> list[Target]: for each root, directories are pushed on a stack; plain files
+  are accepted only when path.lower().endswith(SUFFIXES) or the path has no extension; anything
+  else raises ValueError("Not a Python source file or directory: {display(path)}").
+- scandir walk: recurse into directories whose name does not start with "." and is not in
+  SKIP_DIRS; never follow symlinks (is_dir/is_file/stat with follow_symlinks=False). Inside a
+  directory, a file is collected when its lowercased name ends with SUFFIXES, or when it has no
+  dot past position 0 (dot = name.rfind(".") <= 0) and has_python_shebang(path) is True; names
+  with any other extension are skipped.
+- has_python_shebang(path): read rb; first 2 bytes must be b"#!" and "python" must occur in the
+  next readline(254) lowercased; OSError -> False.
+- OSError while scanning a directory prints "skipped directory {display(dir)}: {exc.strerror}" to
+  stderr and continues. Returns [Target(path, size)] sorted by path; Target = NamedTuple with
+  fields path: str, size: int (st_size).
+
+COMMENT STRIPPING RULES (function scan)
+- Tokenize via tokenize.generate_tokens(io.StringIO(source, newline=None).readline). Maintain
+  "doomed" list of (row, col) comment starts and "inside" set of line numbers covered by
+  multi-line tokens (any token spanning rows, with f-string nesting normalized by matching token
+  kinds FSTRING_START/TSTRING_START against FSTRING_END/TSTRING_END when present on this Python).
+- COOKIE = re.compile(r"^#.*?coding[:=][ \t]*[-\w.]+", re.ASCII); KEEP = re.compile(
+  r"^#\s*(?:editor |fmt\s*:)", re.IGNORECASE). PHYSICAL_LINE = re.compile(
+  rb"[^\r\n]*(?:\r\n?|\n|\Z)").
+- With strip_all: every COMMENT token is doomed unconditionally.
+- Otherwise a comment is protected (kept) when: shebang (row == 1, col == 0, starts "#!"); coding
+  cookie (row <= 2, standalone, COOKIE match); or KEEP match (editor/fmt modelines).
+- standalone means lines[row-1][:col].strip() is empty. Non-standalone (inline) comments are
+  always doomed. Standalone unprotected comments accumulate into a block; a block breaks on a
+  non-consecutive row, a protected comment, or an inline comment. On flush the whole block is
+  doomed only when is_commented_code(block texts) is False, i.e. commented-out code is preserved.
+- is_commented_code(comments): for each comment drop one leading "#" and one leading space and
+  rstrip; textwrap.dedent the newline join; return True when looks_like_code(dedented), or when
+  the dedent changed the text and looks_like_code(fully lstripped join).
+- looks_like_code(text): ast.parse; SyntaxError/ValueError/RecursionError/MemoryError -> False;
+  True iff any statement is not an Expr of a Name or of a str Constant.
+
+STRING STATEMENT REMOVAL
+- string_statements(tree): manual stack walk; for each node examine fields "body", "orelse",
+  "finalbody", "handlers", "cases" (children pushed when non-empty); for body/orelse/finalbody
+  lists containing at least one string statement record (children, node is tree). is_string(node):
+  type is ast.Expr, .value is ast.Constant, .value.value is exactly str.
+- For each recorded body: hollow = (not module body) and all children are strings; every string
+  child is queued as (node, hollow and index == 0). Queue is processed sorted by (lineno,
+  col_offset) descending through cut().
+- cut(lines, node, need_pass): first = lineno-1, last = end_lineno-1; head = text before the
+  statement start (converted from AST byte columns to char columns via char_col), tail = text
+  after the statement end, rest = tail.lstrip(" \t\f") (a leading ";" is also stripped). Cases:
+  (a) need_pass, or rest starts with "\\", or the statement begins its line and the previous line
+  ends with "\\": merged = head + "pass" + tail, and need_pass propagates True; (b) other code
+  follows on the last line: merged = head + rest; (c) statement is mid-line: drop trailing ";"
+  from head, add two spaces before a trailing comment; (d) tail is a comment: head + tail;
+  (e) otherwise: empty string. Lines first+1..last are blanked. Returns the propagated need_pass.
+- Bodies whose string statements were cut with need_pass get those statements replaced in the
+  original tree by ast.Pass (matching by id) so later AST comparison expects the pass statements.
+- char_col(line, byte_col): byte_col unchanged when line.isascii() else
+  len(line.encode()[:byte_col].decode()); AST columns are UTF-8 byte offsets.
+
+ASSEMBLY (function rewrite)
+- lines = io.StringIO(source, newline="").readlines() preserving original line endings. For each
+  doomed comment line: head = line[:col].rstrip(" \t\f"); keep head + original ending when head is
+  non-empty or the previous line ends with "\\" (continued), else blank the line.
+- After cuts, drop every line that strips to empty under " \t\f\r\n" unless its 1-based number is
+  in the "inside" set (inside a multi-line string) or the previous kept line ends with "\\".
+- If the original source does not end with "\n" or "\r", rstrip "\r\n" from the final result.
+
+ENCODING, VALIDATION, WRITE
+- encoding(data: bytes) -> str: feed physical lines (PHYSICAL_LINE.finditer) to
+  tokenize.detect_encoding; return the detected codec name.
+- parse(code, name, stage) -> ast.Module: compile(code, name, "exec", ast.PyCF_ONLY_AST,
+  dont_inherit=True) then compile(tree, name, "exec", dont_inherit=True, optimize=0); SyntaxError
+  -> InvalidPython("Invalid {stage}[ at line {lineno}]: {exc.msg}"); ValueError, LookupError,
+  OverflowError, RecursionError, MemoryError -> InvalidPython("Cannot validate {stage}: {TypeName}:
+  {exc}"). InvalidPython subclasses ValueError.
+- process(index): open target rb, fstat before reading; empty file -> Result(index) unchanged;
+  decode with encoding(raw); parse the raw bytes, then parse source with one leading chr(0xfeff)
+  removed; new = rewrite(source, tree, OPTIONS.strip_all); identical -> no-op Result; when
+  strip_all, re-encode as "utf-8-sig" if the raw bytes start with the UTF-8 BOM else "utf-8";
+  verify data.decode(encoding(data)) == new else ValueError("Rewrite would change the meaning
+  of the encoding declaration"); verify same_ast(mutated tree, parse(data, name, "rewritten
+  output")) else ValueError("Rewrite would change the code"); build unified diff when --diff;
+  call replace_file unless --dry-run; return Result(index, True, len(raw) - len(data), diff).
+- Every exception in process becomes Result(index, error="TypeName: message") (OSError uses
+  strerror when present); Result = NamedTuple(index: int, changed: bool = False, removed: int = 0,
+  diff: str = "", error: str = "").
+- same_ast(a, b): types must match exactly; AST nodes compare recursively over a._fields; lists
+  compare by length then element-wise; leaves by ==.
+- replace_file(path, data, before): OSError("Refusing to break hard links; edit this file
+  separately") when before.st_nlink > 1; PermissionError("File is not writable") when not
+  os.access(path, os.W_OK); write bytes via tempfile.mkstemp(dir=dirname, prefix=".pystrip-");
+  os.chmod to stat.S_IMODE(before.st_mode) ignoring EPERM/ENOTSUP; signature(os.lstat(path)) must
+  equal signature(before), where signature(s) = (st_dev, st_ino, st_size, st_mtime_ns,
+  st_ctime_ns); else OSError("File changed during processing; refusing to overwrite it");
+  os.replace(tmp, path);
+  unlink tmp on any failure path.
+
+PARALLELISM & PERFORMANCE
+- default_workers(): len(os.sched_getaffinity(0)) with AttributeError fallback to os.cpu_count()
+  or 4; clamped to max(1, min(8, cpus)).
+- results(workers) yields Result: when total < 4 or count = min(total, workers) < 2 or "fork" not
+  in mp.get_all_start_methods(), fall back to serial map(process, range(total)); else order
+  indices by target size descending, chunk = max(1, min(16, total // (count * 8))), flush
+  stdout/stderr, gc.freeze(), and run mp.get_context("fork").Pool(count, signal.signal,
+  (signal.SIGINT, signal.SIG_IGN)) with imap_unordered(process, order, chunksize=chunk), then
+  close/join. Workers inherit module globals TARGETS: list[Target] and OPTIONS =
+  argparse.Namespace(); process(index) looks up TARGETS[index].
+
+OUTPUT & REPORTING
+- All progress/summary goes to stderr via say(text, code="") ; diffs go to stdout, flushed per
+  file. Colors per stream: enabled iff stream isatty() and "NO_COLOR" not in os.environ.
+  paint(text, code, enabled) wraps in ESC "[{code}m" ... ESC "[0m" (ESC = chr(27)).
+- run(roots): "No Python files found." (code 33) and return 0 when empty; else
+  "Marked {total:,} targets ({size:,} bytes) in {elapsed:.2f}s" (code 1). Per result, row()
+  prints: counter "[{done:>{digits}}/{total}]" (code 2), then display(TARGETS[index].path)
+  left-justified in room = max(8, width - len(counter) - 13) truncated to room-1 chars plus
+  chr(0x2026), then f"{removed:,}" right-aligned width 10 colored 32 when removed else 2.
+  width = os.get_terminal_size(sys.stderr.fileno()).columns, OSError fallback 80.
+- display(path): basename with each non-printable char rendered as repr(c)[1:-1].
+- Failures: say "\n{len(failures)} not written:" (code "1;31") then one line per failure sorted:
+  "  {os.path.relpath(path)!r}: {error}" (code 31).
+- Summary (code 1): "{Would free|Freed} {saved:,} net bytes ({saved/size if size else 0:.1%})
+  across {changed:,}/{total:,} files, {failures} failed, {elapsed:.2f}s." plus
+  "  [dry run: nothing written]" when -n. "Would free" iff dry_run. Return int(bool(failures)).
+- patch(before, after, name): unified_diff over io.StringIO(s, newline="").readlines() with
+  fromfile=tofile=name; color "1" for the 2 header lines, then "@" -> "1;36", "+" -> "32",
+  "-" -> "31"; a diff line with no line terminator appends "\ No newline at end of file".
+
+PUBLIC INTERFACE (exact signatures; all top-level)
+- default_workers() -> int; display(path: str) -> str; has_python_shebang(path: str) -> bool;
+  discover(roots: Sequence[str]) -> list[Target]; looks_like_code(text: str) -> bool;
+  is_commented_code(comments: list[str]) -> bool; scan(source: str, lines: list[str],
+  strip_all: bool) -> tuple[list[tuple[int, int]], set[int]]; continued(lines: list[str],
+  index: int) -> bool; string_statements(tree: ast.Module) -> list[tuple[list[ast.stmt], bool]];
+  is_string(node: ast.AST) -> bool; char_col(line: str, byte_col: int) -> int; cut(lines:
+  list[str], node: ast.stmt, need_pass: bool) -> bool; rewrite(source: str, tree: ast.Module,
+  strip_all: bool) -> str; same_ast(a: object, b: object) -> bool; encoding(data: bytes) -> str;
+  parse(code: str | bytes, name: str, stage: str) -> ast.Module; signature(s: os.stat_result) ->
+  tuple[int, ...]; replace_file(path: str, data: bytes, before: os.stat_result) -> None;
+  patch(before: str, after: str, name: str) -> str; process(index: int) -> Result; paint(text:
+  str, code: str, enabled: bool) -> str; say(text: str, code: str = "") -> None; row(done: int,
+  total: int, result: Result, width: int) -> None; results(workers: int) -> Iterator[Result];
+  run(roots: Sequence[str]) -> int; positive_int(value: str) -> int; build_parser() ->
+  argparse.ArgumentParser; main(argv: Sequence[str] | None = None) -> int.
+- Classes: Target(NamedTuple) with path: str, size: int; InvalidPython(ValueError); Result(
+  NamedTuple) with index: int, changed: bool = False, removed: int = 0, diff: str = "",
+  error: str = "".
+- Module-level state: TARGETS: list[Target] = [], OPTIONS = argparse.Namespace(),
+  COLOR_OUT = COLOR_ERR = False, plus _STARTS/_ENDS frozensets built from token attributes
+  FSTRING_START/TSTRING_START/FSTRING_END/TSTRING_END when they exist on the running Python.
+- TYPE_CHECKING imports Iterator/Sequence from collections.abc.
+
+EDGE CASES & ERROR HANDLING
+- Empty files are skipped silently; unreadable directories are reported, not fatal; per-file
+  errors never abort the batch (collected into failures and reflected in the exit code).
+- Hard-linked files, read-only files, and files changed mid-processing are never written.
+- Preserve: shebang, coding cookies (first two standalone comments), editor/fmt modelines,
+  commented-out code, line endings, missing trailing newline, encoding (exact round-trip check),
+  blank lines inside multi-line strings, and backslash continuations.
+- SIGINT in worker processes is ignored (parent handles it, printing "Interrupted." and exiting
+  130); child invalid/syntactically-changing files surface as failures, not crashes.
+
+NON-FUNCTIONAL
+- Deterministic output; serial mode when multiprocessing would not help; atomic writes (temp
+  file + os.replace, mode preserved, mtime/ctime/size/inode guard); dry-run never writes;
+  per-file unified diffs on stdout; stderr-only progress; ANSI color gated on tty + NO_COLOR."""
+
 from __future__ import annotations
 import argparse
 import ast

@@ -1,4 +1,320 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: git_rewrite_history.py -- "rewrite-plan", a safety-first
+git history-rewrite planner and executor: it inspects a bare mirror clone for everything a
+rewrite breaks (open PRs, release tags, signed commits, leaked secrets, large blobs,
+stale/shallow mirrors, contributors, forks), renders a human-readable plan with blocking
+consequences that require double acknowledgement, then -- never rewriting in place --
+creates a verified mirror backup, rewrites a scratch clone via git-filter-repo, runs
+post-checks (fsck, commit-count bound, tag map, author diff) and prints a report; it never
+pushes.
+
+PURPOSE & SCOPE
+- Single-file CLI, Python 3.11+ (shebang "#!/data/data/com.termux/files/usr/bin/env
+  python"), stdlib only. All git access goes through subprocess ("git" + args) with a
+  controlled environment; the rewrite itself is delegated to the external
+  git-filter-repo executable.
+- Safety model: working trees are refused (only bare mirrors, or --backup-only/--bare);
+  rewriting happens in a scratch clone; blocking consequences (signed commits,
+  release-like tags, secrets, stale or shallow mirrors) require --i-know --i-know (twice,
+  on a TTY); --dry-run guarantees zero writes; the tool never pushes and only contacts a
+  forge via optional read-only "git ls-remote" (--fresh) and best-effort "gh pr list".
+- Exit codes: EXIT_OK = 0, EXIT_ERROR = 1, EXIT_USAGE = 2, EXIT_REFUSED = 3.
+- __version__ = "2.0.0"; DEFAULT_KEEP_BACKUP = "30d"; __all__ exports every public name
+  (constants, classes and the ~45 functions listed below).
+- Messages use an em dash chr(0x2014) in ~20 user-visible strings (plan header, REFUSED
+  line, consequence titles/remedies, error texts).
+
+CLI SURFACE (argparse.ArgumentParser(prog="rewrite-plan", RawDescriptionHelpFormatter,
+description "Safe bulk Git history rewriting: plan, analyse, then execute via
+git-filter-repo.", epilog "Exit codes: 0 ok, 1 error, 2 usage error, 3 refused. See
+--docs-only."))
+- positional: target (nargs="?") -- bare mirror clone (dir.git) or working tree (refused
+  unless --backup-only).
+- -a/--analyze (print plan and consequences only); -d/--dry-run (print plan, zero
+  writes); -b/--backup-only (create mirror backup and stop).
+- -r/--remove PATH (append, default []) -- drop path/prefix from all history.
+- -B/--bigger-than SIZE (e.g. 5M, 1.5G); -R/--rename OLD:NEW (append, default []);
+  -s/--subdirectory-filter DIR (keep only DIR/); -e/--replace-text FILE
+  (git-filter-repo expressions file, must exist).
+- -p/--prune-empty {always, auto, never} default "never"; -E/--refs RANGE (e.g.
+  "main~50..main"); -A/--acknowledge-signatures (flag; signatures still need --i-know
+  twice when present).
+- -i/--i-know (action="count", default 0; must be given TWICE for blocking
+  consequences, only on a TTY).
+- -j/--junit-xml and -P/--report (same dest junit_xml) FILE -- JUnit XML consequences.
+- -f/--fresh FORGE:OWNER/REPO (github|gitlab|bitbucket or full URL) -- verify the
+  mirror matches the forge via ls-remote.
+- -k/--keep-backup DURATION default "30d"; -u/--prune-backups (actually delete expired
+  backups); -S/--strict (exit 3 when any blocking OR warning consequence exists);
+  -F/--filter-repo BIN default "git-filter-repo"; -g/--gh-remote NAME default "origin";
+  --bare (force bare treatment); -D/--docs-only (print the DOCS text, exit 0);
+  -v/--version ("rewrite-plan 2.0.0").
+- main(argv=None) -> int: catches argparse SystemExit and returns its code. Usage errors
+  (exit 2): missing target ("a TARGET repository is required (see --docs-only)"),
+  ValueError from option parsing ("rewrite-plan: error: {error}"),
+  --analyze/--dry-run with --backup-only (mutually exclusive), and a non-analyze run
+  with an empty policy ("nothing to do" listing the rewrite options). --i-know > 0
+  without a TTY raises RewriteRefused ("--i-know refuses to run without a terminal: a
+  human must see the consequences first.") -> exit 3. Flow: build_plan -> print
+  render_plan -> optional JUnit report ("JUnit report written to {path}") -> analyze
+  path returns 0 (or 3 under --strict with a "STRICT: N blocking / M warning
+  consequence(s)" note) -> --backup-only creates the backup and prints "BACKUP CREATED"
+  + restore line + retention hint (pruning is opt-in) -> otherwise execute_plan and
+  print report.render(); return 0 when fsck passed else 1. RewriteRefused -> stderr
+  reason, 3; GitError/OSError -> "rewrite-plan: error: {error}", 1.
+
+MODULE CONSTANTS & VALIDATORS
+- _SECRET_PATH_RE (IGNORECASE): (?:^|/)(?:\.env(?:rc)?|\.npmrc|\.pypirc|\.netrc|id_rsa|
+  id_dsa|id_ecdsa|id_ed25519|secrets?|credentials?|\.aws|\.ssh|private)(?:\.\w+)?(?:$|/).
+- _SECRET_CONTENT_PATTERNS (name, bytes-regex) applied to the first 256 KiB:
+  aws-access-key (?:AKIA|ASIA)[0-9A-Z]{16}; private-key "-----BEGIN [A-Z ]*PRIVATE
+  KEY-----"; github-token \b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,});
+  slack-token \bxox[abprs]-[A-Za-z0-9-]{10,}; google-api-key \bAIza[0-9A-Za-z_\-]{35};
+  generic-assignment (?i)\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|
+  client[_-]?secret)\b\s*[:=]\s*['\"]?[^\s'\"#]{6,}.
+- _OBJECT_KINDS = (commit, tree, blob, tag); _DURATION_UNITS = {s: 1, m: 60, h: 3600,
+  d: 86400, w: 604800}; _REF_SIDE_RE = [A-Za-z0-9_@+./-]+(?:[~^]\d*)*; _REF_BAD_CHARS =
+  ("@{", "\\", ":", "?", "*", "[", "]", chr(0), " ", "\t", "\n"); _SHA_RE =
+  ^[0-9a-f]{40}(?:[0-9a-f]{24})?$ (SHA-1 or SHA-256); _SIZE_RE = ^(\d+(?:\.\d+)?)\s*
+  ([kmgt]?)(?:i?b?)?$ IGNORECASE; _DURATION_RE = ^(\d+)([smhdw])$ IGNORECASE;
+  _FORGE_PR_RE = ^refs/(?:pull/(\d+)/head|merge-requests/(\d+)/head)$; _BAR = "-" * 100.
+- _check_choice(value, allowed, what) raises ValueError(f"invalid {what}: {value!r}
+  (expected one of {sorted(allowed)})").
+- validate_ref(ref): rejects empty refs, leading "-", three-dot ranges, any
+  _REF_BAD_CHARS, more than one "..", empty range sides, "//" or trailing "/", empty/
+  ./.. path components, ".lock"-suffixed components, and sides not fullmatching
+  _REF_SIDE_RE; each error is ValueError(f"invalid ref: {ref!r} (reason)").
+- parse_size(text) -> int bytes (1024-based k/m/g/t, fractional ok) else
+  ValueError("invalid size: ... (expected e.g. 1024, 5M, 1.5G)").
+- parse_duration(text) -> dt.timedelta via _DURATION_RE else ValueError("invalid
+  duration: ... (expected e.g. 30d, 48h, 90m)").
+- parse_i_know(text) -> non-negative int. parse_rename_spec(spec) -> (old, new) split on
+  the first ":", rejecting empty parts, absolute paths and ".." components.
+- is_secret_path(path) -> bool; is_secret_blob(blob, sample=256*1024) -> bool;
+  classify_secret(blob, sample=256*1024) -> kind name or None.
+- parse_signature_status(text): one of G/B/U/X/Y/R/E (stripped) else "N".
+- _human_bytes(count): decimal units ("B" integer, then "KB"/"MB"/"GB"/"TB" with one
+  decimal, 1000-based).
+
+GIT PLUMBING LAYER
+- _GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C",
+  "LANG": "C"} layered over os.environ (+ optional extra) for every invocation.
+- run_git(args: Sequence[str], cwd: Path | None = None, *, check: bool = True,
+  input_bytes: bytes | None = None, env: Mapping[str, str] | None = None, timeout:
+  float = 300.0) -> subprocess.CompletedProcess[bytes]: subprocess.run(["git", *args],
+  capture_output=True, check=False); FileNotFoundError -> GitError("git executable not
+  found on PATH"); TimeoutExpired -> GitError(f"git timed out after {timeout}s"); when
+  check and rc != 0 -> GitError(f"git {' '.join(args)} failed ({rc}): {stderr[:2000]}")
+  carrying args_run, returncode and stderr.
+- _git_text(args, cwd, check=True) -> stripped stdout; _rev_parse(repo, rev) -> sha or
+  None (rev-parse --verify --quiet, must match _SHA_RE).
+- resolve_target(path, *, allow_worktree=False) -> Target: bare repos (rev-parse
+  --is-bare-repository == "true") yield Target(kind="bare", mode="in-place",
+  forge_url from config remote.forge.url, plus a SHALLOW warning when
+  --is-shallow-repository is true: "SHALLOW mirror: history before the shallow boundary
+  is invisible; the rewrite may silently truncate history. Re-clone with --mirror.");
+  non-bare repos need allow_worktree (set for --backup-only/--bare) else RewriteRefused
+  with a multi-line message refusing working trees and suggesting "git clone --mirror"
+  (kind="worktree", mode="detached"); anything else -> RewriteRefused("not a git
+  repository: {path}").
+- @dataclass(frozen=True) Target: repo: Path; kind: str; mode: str; forge_url: str |
+  None = None; warnings: tuple[str, ...] = (); @property scratch_root = sibling
+  directory "{anchor}.rewrite-plan" where anchor is the repo for bare targets else
+  repo/.git.
+- set_forge_remote(repo, url) (git config remote.forge.url). _ls_remote(url) -> {ref:
+  sha} (git ls-remote). _local_refs(repo) -> {ref: sha} (for-each-ref).
+- verify_fresh_mirror(mirror, forge_url) -> (ok, problems): compares every ref except
+  HEAD; problems "missing in mirror: {ref} (remote {sha12})", "not on remote: {ref}
+  (mirror {sha12})", "stale ref {ref}: mirror {a12} != remote {b12}".
+- collect_forge_pull_refs(repo, limit=1000): for-each-ref over refs/pull/ and
+  refs/merge-requests/ filtered by _FORGE_PR_RE -> [{"number", "ref", "source":
+  "local"}] capped at limit.
+- discover_forge_pull_requests(repo, remote="origin", runner=None) -> (prs, status):
+  runs "gh pr list --state=open --json number,author,title --limit 200" in the repo
+  (runner injectable for tests); no gh on PATH -> ([], "unavailable: gh CLI not
+  installed"); non-zero rc or bad JSON -> ([], "unavailable: gh exited {rc}" /
+  "unavailable: gh returned invalid JSON"); else PR dicts (number, author login,
+  title[:120], ref f"refs/pull/{n}/head", source "gh") and status "gh".
+- fetch_pull_refs(repo, remote="origin"): git fetch {remote} +refs/pull/*:refs/pull/*.
+- count_objects(repo) -> {commit, tree, blob, tag: int} (cat-file
+  --batch-all-objects --batch-check=%(objecttype)). count_commits(repo, revs=None)
+  (rev-list --count, default --all).
+- git_dir_digest(repo) -> sha256 hex: walks the git dir (bare repo itself, else
+  rev-parse --absolute-git-dir), hashing each file's relative posix path + NUL + 1 MiB
+  content chunks + NUL (unreadable files contribute b"<unreadable>").
+- collect_authors(repo, revs=None) -> [(name, email, count)] from "git log --format=%an
+  <%ae>" counts, sorted (-count, name lower, email lower).
+- blob_sizes(repo) -> {oid: size} (batch-check); blob_paths(repo, revs) -> {oid:
+  set(paths)} (rev-list --objects, only known blobs); first_touch_by_path(repo, paths,
+  revs) -> {path: (unix ts, sha)} using the LAST line of "git log {revs} --format=%H
+  chr(31) %ct -- path" (oldest commit).
+- classify_secret/scan_removed_blobs(repo, policy, revs=None) -> list[RemovedBlob]:
+  candidates are blobs whose every path is policy-removed or whose size exceeds
+  policy.bigger_than; secrets classified only for blobs with 0 < size <= 4 MiB (git
+  cat-file blob); each RemovedBlob carries oid, size, first path (sorted min), first
+  commit, sorted introducing tags (tags pointing at that commit), secret_kind,
+  secret_path, oversized, path_removed; sorted by severity rank (SECRET=0,
+  SECRET-PATH=1, LARGE=2, BLOB=3) then -size then path.
+
+DATA MODEL
+- GitError(RuntimeError) with args_run/returncode/stderr; RewriteRefused(Exception)
+  with reason and optional plan.
+- @dataclass(frozen=True) TagInfo: name, ref, object_type, commit; @property
+  published: not under refs/tags/dev/, tmp/ or test/. collect_tags parses
+  for-each-ref "%(refname) %(objecttype) %(objectname) %(*objectname)" (peeled
+  object wins as commit).
+- @dataclass(frozen=True) RemovedBlob: oid, size, path, first_commit, introducing_tags,
+  secret_kind, secret_path, oversized, path_removed; @property severity: "SECRET"
+  (classified secret), "SECRET-PATH", "LARGE" (oversized) or "BLOB".
+- @dataclass(frozen=True) Policy: remove: tuple = (); bigger_than: int | None = None;
+  rename: tuple[tuple[str, str], ...] = (); subdirectory_filter: str | None = None;
+  replace_text: Path | None = None; prune_empty: str = "never"; refs: str | None =
+  None; acknowledge_signatures: bool = False. __post_init__ validates prune-empty
+  choices and that remove/rename paths are relative without "..". @property is_empty
+  (nothing requested). removes_path(path): with subdirectory_filter everything
+  outside DIR/ is removed; plus each --remove prefix (path == target or startswith
+  target + "/"). filter_repo_args(*, target_dir) -> ["filter-repo", optional
+  --refs=..., --path each + --invert-paths, --subdirectory-filter=..., --path-rename=
+  old:new each, --strip-blobs-bigger-than=N, --replace-text=FILE, --prune-empty=MODE,
+  "--force", "--prune-degenerate=never"]. describe(): human summary or "analyze only
+  (no rewrite requested)".
+- @dataclass(frozen=True) Consequence: code, severity in (blocking, warning, info),
+  title, details = (), remedy = ""; render() -> ["  [BLOCKING|WARNING|info] {title}",
+  "      - {detail}"..., "      -> {remedy}"].
+- @dataclass(frozen=True) Plan: target, policy, commits_before, objects_before,
+  tags, rewritten_commits (frozenset), authors, removed, signed_count, consequences,
+  head_sha = None, fresh_url = None, stamp (UTC "%Y%m%dT%H%M%SZ") and created_at
+  ("%Y-%m-%dT%H:%M:%SZ") default factories. Properties: blocking / warnings subsets;
+  backup_path = scratch_root/"backup-{stamp}"; scratch_path =
+  scratch_root/"scratch-{stamp}"; planned_args = policy.filter_repo_args(...);
+  consequence(code); has(code) (blocking or warning).
+- @dataclass(frozen=True) ExecutionReport: plan, backup, scratch, command,
+  commits_before/after, objects_before/after, fsck_ok, fsck_output, tag_map,
+  authors_after, warnings = (), pruned_backups = (); @property authors_lost (emails
+  gone); render() -> the multi-section report.
+
+CONSEQUENCE ANALYSIS (build_consequences(target, policy, *, commits_before,
+rewritten_commits, tags, authors, removed, signed_count, fresh_result=None, pull_refs=(),
+gh_prs=(), gh_status=...) -> tuple of 11 Consequences in fixed order)
+- rot-secret: nothing removed -> info; no secret-ish blobs -> info; else BLOCKING "N
+  removed blob(s) look like credentials chr(0x2014) ROTATE THEM, a rewrite does not
+  un-leak" with per-kind counts; remedy: rotate at the provider.
+- signed-commits: any signed commit -> BLOCKING "N of M commit(s) are signed
+  chr(0x2014) signatures will become INVALID (git-filter-repo rebuilds commits;
+  signatures cannot survive)"; else info.
+- tags: tags whose commit is in the rewritten set; BLOCKING when any is published
+  (release-like), else warning; details "name (annotated|lightweight) -> {sha12}",
+  first 25.
+- pull-requests: local PR refs or gh PRs -> WARNING "N open PR/MR head ref(s) will
+  need rebasing onto the rewritten history" (first 20 rows "PR #n @author
+  chr(0x2014) title");
+  gh unavailable and no refs -> info carrying the status; none -> info.
+- storage: WARNING about force-push invalidating CI caches and immutable release
+  archives. contributors: WARNING "N author identit(y/ies) / M email(s) must be
+  notified before the push" (first 15 rows). forks: info (not derivable locally).
+  shas: info "all N commit hash(es) will change, including untouched commits". links:
+  info about permalinks 404ing. freshness: no check -> info "freshness NOT verified";
+  ok -> info "mirror refs match the forge"; stale -> BLOCKING "mirror is STALE
+  relative to {url}" with the problem list. shallow: BLOCKING when the target carries
+  a SHALLOW warning, else info.
+- Signed-commit detection (_signed_count): feeds rev-list SHAs to "git cat-file
+  --batch" and counts commits whose header block contains a gpgsig line.
+
+PLANNING & EXECUTION
+- forge_url_from_spec(spec, host_override=None): URLs ("://" or git@) pass through;
+  "github:OWNER/REPO" / "gitlab:" / "bitbucket:" map to https://github.com/
+  gitlab.com / bitbucket.org + path (+ ".git" unless present); else ValueError.
+- build_plan(target_path, policy, *, allow_worktree=False, fresh_check=False,
+  fresh_url=None, gh_runner=None, gh_remote="origin", verify_fresh=None) -> Plan:
+  resolves the target; revs = [policy.refs] or ["--all"]; gathers commits_before,
+  object counts, tags, authors, rewritten commit set, signed count, removed blobs,
+  local PR refs (bare only) with gh fallback; freshness check via verify_fresh_mirror
+  (or injected verifier) when --fresh given and a URL is known (else ValueError);
+  stale problems are appended to target warnings; builds consequences and returns the
+  Plan (head_sha = rev-parse HEAD).
+- render_plan(plan, command="rewrite-plan") -> str: sections separated by _BAR:
+  "PLAN  rewrite {repo} chr(0x2014) {N} commit(s)"; policy description; "objects before:" counts;
+  removed-content block (up to 12 blobs as "{severity:<11} {path}  ({size})" with
+  optional tags, then "... and N more blob(s)"); "tags: N   authors: M   HEAD:
+  {sha12}"; "CONSEQUENCES" (rendered, or "  (none)"); "SAFE PROCEDURE (generated,
+  reviewed, then executed by YOU or by execute_plan)" numbered steps: mirror-clone
+  backup, cp to scratch, "(cd scratch && git filter-repo {args})", a "ROTATE NOW:
+  revoke and re-issue every credential..." step when secret-ish blobs are removed,
+  fsck --full --no-dangling, commit-count expectation, tag re-creation, announce,
+  "push --mirror --force-with-lease <forge-url>", CI-cache/PR cleanup; "ROLLBACK"
+  (backup location + mv/push restore commands); final "REFUSED: N blocking
+  consequence(s) chr(0x2014) acknowledge with --i-know --i-know (twice) to proceed" when
+  blocking. Paths are printed relative to cwd when possible (_rel) and shell-quoted
+  (_shell_quote: safe char class [A-Za-z0-9_@%+=:,./->~^]+ unquoted, else POSIX
+  single-quote escaping).
+- write_junit_report(plan, path) -> Path: JUnit XML testsuite "git-rewrite-history"
+  (tests = consequence count, failures = blocking, skipped = warnings, timestamp =
+  created_at); one testcase per consequence (classname "consequences.{code}", name =
+  title; failure/skipped child with message and details+remedy text) plus a
+  "plan.removed" testcase when blobs are removed; ET.indent two spaces; utf-8 with XML
+  declaration; parent dirs created.
+- check_authorization(plan, *, acknowledged, interactive): no blocking -> pass;
+  otherwise refuse unless acknowledged >= 2 AND interactive, with distinct messages
+  for zero acknowledgements, non-interactive sessions, and a single --i-know.
+- create_mirror_backup(plan) -> Path: scratch_root created; refuses to overwrite an
+  existing backup (GitError); "git clone --mirror" (timeout 1800 s); verifies the
+  backup's refs equal the source's, else removes it and raises GitError("backup
+  verification failed chr(0x2014) refs differ between source and backup: ...").
+- prune_old_backups(scratch_root, keep, now=None) -> [Path]: removes
+  "backup-YYYYMMDDTHHMMSSZ" directories older than keep.
+- execute_plan(plan, *, acknowledged=0, interactive=None, filter_repo="git-filter-
+  repo", keep_backup=None, prune_backups=False, timeout=1800.0) -> ExecutionReport:
+  interactive defaults to stdin.isatty(); authorization check; resolves the
+  git-filter-repo executable (shutil.which or explicit path, else GitError carrying
+  FILTER_REPO_INSTALL_HINT which explains pip/brew/apt install and that rewriting is
+  never re-implemented here); mirror backup; scratch must not exist; mirror-clone to
+  scratch; runs [executable, *planned args minus "filter-repo"] in the scratch (OSError
+  and TimeoutExpired become GitError mentioning the preserved backup; non-zero rc ->
+  GitError "git-filter-repo failed ({rc}); the source mirror is untouched, backup at
+  {backup}" plus stderr[:4000]); post-checks: "git fsck --full --no-dangling" (failure
+  -> GitError "post-rewrite ... do not use this scratch clone ..."), commit count must
+  not exceed commits_before (warning "commit count grew chr(0x2014) this should be
+  impossible; do NOT push this scratch clone"), signed-commit drop warning; builds the
+  ExecutionReport (commits/objects after, tag map via _tag_map, authors after);
+  optionally prunes expired backups. fsck failure aborts before the report is used.
+- _tag_map(plan): when the scratch does not exist yet, every tag maps to None;
+  otherwise old->new SHAs are matched by (committer timestamp %ct, subject %s) of the
+  tag's commit in the source vs all scratch commits.
+- ExecutionReport.render(): "EXECUTED  rewrite in {scratch}", "COMMAND   git
+  filter-repo {args}", BEFORE/AFTER commit+object counts, "POST-CHECKS" ([ok/FAIL]
+  fsck, [ok/FAIL] commit count within pre-rewrite count, [ok/warn] tags resolved X/Y
+  with unresolved names, [ok/warn] authors preserved N e-mail(s), M lost), warnings,
+  "TAG MAP (old -> new; re-create these on the forge)" rows "{name:<28} {old12} ->
+  {new12 or (gone)}", pruned backups, BACKUP restore line, and NEXT: "this tool never
+  pushes. After review: announce to the authors, then `git -C {scratch} push --mirror
+  --force-with-lease <forge-url>`" (plus a ROTATE reminder when secrets were removed).
+- DOCS: a module-level multi-line string (printed by --docs-only) summarizing the
+  commands, the five-point safety model and the exit codes.
+- __main__ guard: raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Refs from --refs/--fresh are strictly validated (no injection into git commands;
+  every git call uses argument lists, never shell strings).
+- Working trees, missing repos, existing backup/scratch paths, git-filter-repo
+  absence, fsck failures and timeout all raise typed errors mapped to exit codes 3 or
+  1; the source mirror is never modified by a failed execution.
+- parse errors of size/duration/ref/rename/replace-text options exit 2 before any git
+  command runs; --replace-text must reference an existing file.
+- Shallow mirrors and stale mirrors are detected and BLOCKING; freshness problems are
+  capped in display (first 20) but complete in the JUnit report.
+- gh CLI is optional and its failure degrades to an informational consequence, never
+  an error.
+
+NON-FUNCTIONAL
+- Deterministic, read-only analysis: all inspection commands use check=False where a
+  non-zero exit is informative; byte-oriented parsing assumes LC_ALL=C output.
+- All long-running git operations carry timeouts (default 300 s, clone/rewrite 1800 s)
+  and GIT_TERMINAL_PROMPT=0 so nothing hangs on credentials.
+- Backups are verified ref-by-ref before the rewrite proceeds; retention/pruning is
+  opt-in and time-bounded.
+- Performance: batch object enumeration (cat-file --batch-all-objects), single
+  rev-list walks, 1 MiB hashing chunks; git_dir_digest is O(repository size)."""
+
 from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field

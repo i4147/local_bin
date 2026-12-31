@@ -1,11 +1,188 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Find and triage SQLite databases without modifying the source tree.
+r"""PROMPT: sqlite-scout.py -- "sqlite-scout", a standard-library
+CLI that finds and triages SQLite database files under a directory without modifying
+them (read-only connections, WAL-safe copies, schema hashing, duplicate detection,
+table/row census with time-boxed counting); single-file tool for Linux/Termux (shebang
+'#!/data/data/com.termux/files/usr/bin/env python'), Python 3.11+, stdlib only.
 
-Python 3.11+, standard library only.
+PURPOSE & SCOPE
+- Discover candidate database files by name (including backup-suffixed names), sniff
+  their format, open them read-only (optionally immutable), and report status, size,
+  tables, row counts, timestamps, pragmas, and a canonical schema hash. Detect
+  duplicate databases (same schema hash + identical row counts) and WAL-only
+  artifacts. Never writes to the source tree; WAL inspection happens on a temporary
+  copy only.
 
-"""
+FUNCTIONAL REQUIREMENTS
+- Exact argparse surface (main, prog "sqlite-scout", description "Find and triage
+  stray SQLite databases without modifying them."): paths (nargs="*", default None,
+  metavar PATH, "file(s) or director(y/ies) to scan (default: .)"); --since (type
+  duration_seconds, metavar DURATION, e.g. 30d -- only files modified within that
+  window); --json (print JSON); --csv (metavar FILE, write CSV to FILE or - for
+  stdout); --dupes-only (show only duplicate groups); --explain (nargs="?",
+  const="", metavar DB -- show full details of one database as JSON; the path comes
+  from the option value or the first positional, else parser.error("--explain needs
+  a database path")); --find-tables (metavar NAMES, comma-separated; keep only
+  databases containing any of those tables, case-insensitive); --copy-wal (inspect a
+  temporary copy when a WAL exists); --fast (dbstat estimates instead of full row
+  counts); --integrity-check (run PRAGMA integrity_check(1)).
+- Missing scan roots print "sqlite-scout: path does not exist: {p}" to stderr and
+  exit 2. --explain on a non-file prints "sqlite-scout: not a file: {path}" and
+  exits 2; otherwise it prints the inspection dict as json.dumps(item, indent=2,
+  default=str) and exits 0 only when status == "valid" (else 1).
+- Text report: "FOUND {n} files ({valid} valid SQLite, {wal} WAL-only, {empty}
+  empty, {notsqlite} not-SQLite)" where notsqlite counts statuses not_sqlite,
+  unreadable and corrupt; then a box-drawing table with headings path, size, table,
+  rows, modified, notes; then, unless --dupes-only, a "DUPLICATES:" section (preceded
+  by a blank line) with one line per group: "  {a} {approx} {b} ({c}/{c} tables,
+  same schema + row counts)" where {approx} is chr(0x2248) (approximately-equals)
+  joining all group paths. --find-tables with no matches prints "No matching
+  databases found.". Exit 0.
+- --json prints the list of item dicts (json.dumps, indent=2, default=str) and exits
+  0; --csv writes the CSV and exits 0 (both bypass the text report).
+- Row summary rendering: no tables or no counts -> chr(0x2013) (en dash); a total
+  formatted "{:,}"; prefixed with chr(0x2265) (>=) when any table's count was
+  sampled, "~" when any was an estimate, plain otherwise.
+- Table borders use Unicode box characters: cells as chr(0x2502) + " " +
+  " " + chr(0x2502) + " " separators + " " + chr(0x2502); top border chr(0x250C),
+  middle chr(0x251C), bottom chr(0x2514), joined with chr(0x252C)/chr(0x253C)/
+  chr(0x2534) respectively over chr(0x2500) * (width + 2) segments, ending
+  chr(0x2510)/chr(0x2524)/chr(0x2518); every column padded to the max width of the
+  heading and all rows.
+
+PUBLIC INTERFACE
+- Constants: SQLITE_MAGIC: bytes = b"SQLite format 3\x00"; COUNT_LIMIT: int =
+  5_000_000; SAMPLE_LIMIT: int = 50_000; COUNT_TIMEOUT_SECONDS: float = 0.35;
+  DB_SUFFIXES: set[str] = {".db", ".sqlite", ".sqlite3", ".db3"}; BACKUP_SUFFIXES:
+  set[str] = {".bak", ".copy", ".backup", ".old"}; SIDECAR_SUFFIXES: tuple[str, str,
+  str] = ("-wal", "-shm", "-journal").
+- sniff_format(path: Path) -> str: read the first 64 bytes (OSError ->
+  f"unreadable: {exc}"); empty -> "empty"; then magic prefixes in order: SQLite
+  magic -> "SQLite"; PK\x03\x04 or PK\x05\x06 -> "Zip"; \x7fELF -> "ELF"; \x1f\x8b ->
+  "gzip"; \xfd7zXZ\x00 -> "xz"; 7z\xbc\xaf\x27\x1c -> "7-Zip"; Rar!\x1a\x07 ->
+  "RAR"; all bytes printable ASCII (9, 10, 13, or 32-126, no NUL) -> "text"; else
+  "unknown".
+- is_database_candidate(path: Path) -> bool: lowercase name; reject names ending
+  -wal/-shm/-journal; accept suffix in DB_SUFFIXES; also accept any name ending with
+  a DB suffix immediately followed by a backup suffix (e.g. app.db.bak).
+- is_sidecar(path: Path) -> bool; sibling_sidecar(database: Path, suffix: str) ->
+  Path (string concatenation); file_size(path: Path) -> int (OSError -> 0).
+- read_only_connection(path: Path, *, immutable: bool = True) -> sqlite3.Connection:
+  URI "file:{quote(absolute.as_posix(), safe='/')}?mode=ro" plus "&immutable=1"
+  when immutable, connected with sqlite3.connect(uri, uri=True, timeout=0.25).
+- quote_identifier(identifier: str) -> str: wrap in double quotes, doubling inner
+  quotes. normalize_schema(sql: str | None) -> str: collapse whitespace to single
+  spaces and casefold (empty for falsy input).
+- duration_seconds(value: str) -> float: argparse type; fullmatch
+  \s*(\d+(?:\.\d+)?)\s*([smhd])\s* case-insensitive; multipliers s 1, m 60, h 3600,
+  d 86400; otherwise argparse.ArgumentTypeError "duration must look like 30d, 12h,
+  15m, or 30s".
+- modified_ago(timestamp: float) -> str: "now" under 60 s; "{m}m ago" under 1 h;
+  "{h}h ago" under 1 d; "{d}d ago" under 30 d; else "{n}mo ago" (30-day months,
+  floored, never negative).
+- human_size(size: int) -> str: "{size}B" under 1000; else divide by 1000 through
+  KB/MB/GB/TB, returning "{value:.1f}{unit}" when under 1000 or at TB; final
+  fallback "{size}B".
+- dbstat_row_estimates(conn) -> dict[str, int] | None: SELECT name, SUM(ncell) FROM
+  dbstat WHERE pagetype = 'leaf' GROUP BY name; None on sqlite3.DatabaseError.
+- count_rows(conn, table: str, *, estimate: int | None, fast: bool) -> tuple[int |
+  None, str]: with fast, return the dbstat estimate or (None, "count skipped
+  (--fast; dbstat unavailable)"); with estimate >= COUNT_LIMIT return (estimate,
+  "dbstat estimate; count skipped (large table)"); otherwise run SELECT COUNT(*)
+  with a progress handler that interrupts after COUNT_TIMEOUT_SECONDS (checked every
+  10_000 vm steps): success -> (count, "exact"); a non-interrupt DatabaseError ->
+  (None, f"count unavailable: {exc}"); a timeout falls back to SELECT 1 ... LIMIT
+  {SAMPLE_LIMIT + 1} scanning: more than SAMPLE_LIMIT -> (SAMPLE_LIMIT,
+  f">={SAMPLE_LIMIT} (sampled)"), else (count, "exact (bounded fallback)"); the
+  progress handler is always cleared.
+- get_timestamps(conn, table: str, columns: list[str]) -> dict[str, dict[str, Any]]:
+  per column SELECT MIN/MAX, storing {"first": ..., "last": ...} or {"error": str}.
+- inspect_database(path: Path, *, fast: bool = False, integrity_check: bool = False,
+  copy_wal: bool = False) -> dict[str, Any]: base keys path, size, modified, format,
+  status "unknown", notes, tables, schema_hash, row_counts. Zero size -> status
+  "empty" note "empty"; non-SQLite format -> status "not_sqlite" note f"not SQLite
+  ({format})"; a live -wal sidecar (exists, size > 0) without --copy-wal -> status
+  "sqlite_wal" note "SQLite header valid; WAL present; skipped (use --copy-wal to
+  inspect a copy)". With --copy-wal, copy the database plus every existing sidecar
+  into a TemporaryDirectory(prefix="sqlite-scout-") via shutil.copy2 and open the
+  copy non-immutable (note "inspected temporary copy including WAL"; OSError ->
+  status "error" note f"could not copy WAL files: {exc}"). Then, read-only
+  connection with sqlite3.Row: pragmas user_version, application_id, page_size,
+  journal_mode, encoding, freelist_count (errors stored as f"unavailable: {exc}");
+  optional "integrity_check" from PRAGMA integrity_check(1) (or f"error: {exc}");
+  schema rows from sqlite_master excluding sqlite_% names ordered by (type, name);
+  schema_hash = sha256 of the canonical text "{type}|{name}|{tbl_name}|{normalized
+  sql}" lines joined with newlines; a "schema" list of {type, name, table, sql}
+  dicts; dbstat estimates with a "dbstat_available" flag. Per user table (ordered by
+  name): virtual tables (CREATE VIRTUAL TABLE prefix) get row_count_kind "virtual
+  table; count skipped"; real tables use count_rows and populate row_counts;
+  columns via PRAGMA table_info with created_at/updated_at (case-insensitive)
+  triggering get_timestamps; PRAGMA errors stored under "columns_error". Success ->
+  status "valid" (plus note "no user tables" when empty). sqlite3.DatabaseError:
+  message containing "not a database" -> status "unreadable" note "not a readable
+  SQLite database (possibly encrypted/SQLCipher)"; otherwise status "corrupt" note
+  f"SQLite error: {message}". OSError -> status "error" note "could not inspect:
+  {exc}". The connection and temp directory are always cleaned up.
+- find_databases(root: Path, since_seconds: float | None = None) -> list[Path]: a
+  file root yields itself; directories are walked with os.walk(followlinks=False);
+  files older than the cutoff are skipped; -wal files whose base database is absent
+  are kept as WAL-only candidates; sidecars and non-candidates are skipped; results
+  deduplicated by (st_dev, st_ino); OSError per path is skipped.
+- wal_only_result(path: Path) -> dict: format "WAL", status "wal_only", notes
+  ["WAL file without a matching database"], empty tables/row_counts, schema_hash
+  None, path/size/modified.
+- display_path(path: str, root: Path) -> str: posix path relative to root when
+  possible. row_summary, table_count, notes_for as described above.
+- render_table(items: list[dict[str, Any]], root: Path) -> str as described above.
+- duplicate_groups(items) -> list[list[dict]]: group items with status "valid", a
+  schema_hash, and no None row counts, keyed by (schema_hash, tuple(sorted(
+  row_counts.items()))); return groups with more than one member.
+- write_csv(items, root: Path, destination: str) -> None: stdout when destination
+  is "-", else a file opened "w" with newline="" and utf-8; csv.DictWriter with
+  fieldnames path, size, modified, status, format, table_count, row_total, notes,
+  pragmas, schema_hash (modified as modified_ago, row_total as row_summary, pragmas
+  as json.dumps(..., sort_keys=True)); close only real files.
+- explain_database(path: Path, *, fast: bool, integrity_check: bool, copy_wal:
+  bool) -> int as described above.
+- main(argv: list[str] | None = None) -> int: full CLI -- --explain shortcut;
+  discovery over every root (default ["."], expanduser; candidates deduplicated by
+  resolved path across roots); per-candidate inspection with a WAL-only branch and
+  an OSError fallback error item; --find-tables filtering; sort by (-size, path);
+  --dupes-only filtering to duplicate-group members; --json/--csv/text outputs.
+- Guard "if __name__ == '__main__': raise SystemExit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Immutability ladder: open immutable when possible (never even reads the WAL),
+  fall back to a copied database in the system temp directory when --copy-wal is
+  requested; originals and sidecars are never written.
+- Row counting is time-boxed (0.35 s) via a progress handler, with a documented
+  degradation ladder: dbstat estimate -> exact COUNT -> bounded sample (>= 50000) ->
+  unavailable.
+- Schema identity: sha256 over normalized (whitespace-collapsed, casefolded) CREATE
+  statements joined with type/name/table prefixes; duplicates additionally require
+  identical row-count maps.
+- All SQL identifiers quoted via quote_identifier; table_info results fetched per
+  table.
+- stdlib only: argparse, csv, hashlib, json, os, pathlib, re, shutil, sqlite3, sys,
+  tempfile, time, typing; urllib.parse.quote imported lazily.
+
+EDGE CASES & ERROR HANDLING
+- Empty files, non-SQLite files, encrypted/SQLCipher databases, corrupt databases,
+  virtual tables, and unreadable paths each map to distinct statuses/notes instead
+  of crashing.
+- Hardlinked duplicates are reported once (inode dedup); WAL-only files without a
+  base database get their own status and row.
+- COUNT(*) on hostile virtual tables or damaged pages degrades to "count
+  unavailable" rather than hanging.
+- The explain path may be given by --explain or the first positional argument.
+
+NON-FUNCTIONAL
+- Read-only guarantees: mode=ro URIs, immutable=1 where possible, temp copies for
+  WAL inspection, no writes to the scanned tree.
+- Deterministic output: tables ordered by name, items sorted by (-size, path),
+  schema canonicalized before hashing, duplicate groups in first-seen order.
+- Bounded work: count deadline, sample limit, 0.25 s connect timeout."""
 
 from __future__ import annotations
 import argparse

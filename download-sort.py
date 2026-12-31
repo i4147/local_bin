@@ -1,9 +1,185 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Rule-based file organization with planning, journaling, and undo.
+r"""PROMPT: download-sort.py, a rule-based file sorter CLI with journaling.
 
-"""
+PURPOSE & SCOPE
+- Single-file CLI "sortplan" for Linux and Termux/Android; shebang
+  "#!/data/data/com.termux/files/usr/bin/env python".
+- Organizes files under a root (default the current directory; Downloads-style usage) by
+  TOML-configured rules into destination templates, with a two-phase workflow: "plan" builds a
+  JSON plan (dry run), "apply" executes a plan with a write-ahead journal, "undo" reverses a
+  journal, "dedupe" quarantines content duplicates, "explain" shows the rule decision for one
+  file. State lives under {root}/.download-sort (APP_DIR).
+- Stdlib plus lazily imported optional packages: python-magic (mime sniffing), PIL (EXIF),
+  pypdf (PDF metadata). Their imports sit at the top of the using functions unguarded (see
+  ARCHITECTURE), so absence surfaces as per-file planning errors, not crashes.
+
+FUNCTIONAL REQUIREMENTS
+- Subcommands (argparse, prog "sortplan", description = the module docstring, i.e. this spec
+  text; subparsers required):
+  - plan [root] [-c CONFIG] [-o OUTPUT] [-j] [-r] [-f]: scan, plan, print, save.
+  - apply -p/--plan PLAN [-y/--yes]: execute without --yes prints "Would apply {n}
+    operations. Re-run with --yes to proceed." and exits 2.
+  - undo (-l/--last | -P/--plan-id ID) [-R/--root ~/Downloads] [-s/--state-dir DIR].
+  - dedupe [-O/--root ~/Downloads] [-b/--by content] [-k/--keep oldest|newest|shallowest]
+    [-e/--recursive] [-F/--follow-symlinks] [-Y/--yes]; without --yes prints "Dedupe moves
+    duplicate files into a reversible quarantine. Re-run with --yes to proceed." and exits 2.
+  - explain FILENAME [-C/--config CONFIG] [-t/--root ROOT].
+- Exit codes: 0 success; 1 for any per-operation failure or for a caught OSError/ValueError/
+  KeyError/JSONDecodeError at top level (stderr "sortplan: {exc}"); 2 for the --yes gates.
+- plan: loads config, walks the root (optionally recursive; symlinked files only with -f;
+  never descends symlinked directories), skips files younger than general.min_age_days (default
+  1 day), the state dir and the plan file itself; skips count as "skipped".
+- Duplicate detection (plan and dedupe): group by lstat size, hash (SHA-256, 1 MiB chunks)
+  only groups of two or more; the keeper is the oldest by (mtime_ns, casefolded path) in plan
+  mode and per --keep in dedupe (oldest/newest by (mtime_ns, casefold), shallowest by
+  (path depth, casefold)); duplicates are journalled and moved into
+  {state_dir}/duplicates/{plan_id}/ preserving root-relative paths.
+- Rules: config key "rule" is a list of tables; each has a "dest" template and optional
+  "name"; matching uses the "match" table with keys "glob" (str or list, fnmatchcase on the
+  basename), "extension"/"extensions" (str or list, case-insensitive, leading dot optional),
+  "filename" (regex searched against the basename; named groups become template captures),
+  "mime" (str or list, exact match), "min_size"/"max_size" (inclusive, parsed as "10", "1.5MB"
+  etc. with decimal KB/MB/GB/TB multipliers). Rules are evaluated in priority order (glob or
+  extension first, then filename, then mime, then anything else), preserving config order
+  within a tier; the first full match wins.
+- Destination: rule["dest"].format_map(context) where context holds regex captures plus
+  defaults: name = stem, ext = suffix without dot lowercased or "no-extension", mime = sniffed
+  mime with "/" replaced by "-", year/month/day from the date context. The moved file keeps its
+  original basename inside that directory. Unknown fields raise ValueError "Rule {name!r}
+  uses unknown template field {exc}".
+- Date context priority: regex captures containing both year and month -> "filename-regex";
+  filename date patterns r"(?<!\d)(20\d{2})[-_. ]([01]\d)(?:[-_. ]([0-3]\d))?(?!\d)" and
+  r"(?<!\d)(20\d{2})([01]\d)([0-3]\d)(?!\d)" -> "filename-date"; embedded metadata (PDF
+  creation date or first-page 20YY[-/]MM[-/]DD text, JPEG/TIFF EXIF DateTimeOriginal/DateTime
+  parsed as "%Y:%m:%d %H:%M:%S", OOXML docProps/core.xml dcterms:created) bounded by
+  general.max_inspect_ms (default 200) -> "embedded-metadata"; else file mtime ->
+  "mtime-fallback" ("unknown" values when stat fails).
+- Plan output (non-JSON): lines "PLAN {id}", "WOULD MOVE ({n} files, {GB:.2f} GB)", per action
+  "  {dst}  <-  {src}"-style "  {dst}  <- {src}  [{rule}; date: {date_source}]", then
+  "DUPLICATES ({n} files, {GB:.2f} GB; reversible quarantine)" with "  {path} == {keep}  keep
+  oldest", then "UNSORTED ({n}) {ARROW} leave in place" ({ARROW} = chr(8594)), optionally
+  "SKIPPED ({n}) {EM} recent, inaccessible, or unreadable" ({EM} = chr(8212)), "Plan saved to
+  {plan_path}", "Run: sortplan apply --plan {plan_path} --yes". -j prints the plan JSON
+  (ensure_ascii=False, indent=2) instead.
+- apply: for each action then each duplicate: refuse when the source is missing; refuse when
+  size or (when present) mtime_ns differs from the plan ("source changed since the plan was
+  created"); resolve name collisions per general.on_conflict (rename/skip/conflicts_dir, see
+  ARCHITECTURE; "SKIP collision: {src}" for skip); append the move record to the journal
+  BEFORE moving (write-ahead); move without overwriting; print "MOVED {src} -> {dst}".
+  Summary "Apply finished: {n} moved, {n} failed. Journal: {journal}"; exit 1 on failures.
+- undo: reads the JSONL journal (ignoring torn lines with "Warning: ignoring incomplete
+  journal line"), processes records newest-first; skips non-"move" ops; idempotent
+  ("ALREADY RESTORED {src}" when the original already matches the recorded sha256); refuses to
+  overwrite a modified destination ("destination was modified; refusing to restore: {dst}") or
+  an occupied original ("original path is occupied; refusing to overwrite: {src}"); restores
+  mtime via os.utime; prints "RESTORED {src}"; summary "Undo finished: {n} restored, {n}
+  failed."; exit 1 on failures. -l picks the newest journal-*.jsonl by mtime_ns.
+- explain: prints "File: {path}", "Size: {size} bytes", "MIME: {mime}", then either "Result:
+  no rule matched; file would be left in place." or "Matched rule: {name}", "Captures: {json}",
+  "Date source: {source}", "Destination: {dir}/{name}"; any error prints "Could not explain
+  file: {exc}" to stderr and exits 1.
+
+PUBLIC INTERFACE
+- Constants: APP_DIR = ".download-sort"; CHUNK_SIZE = 1024 * 1024.
+- Functions (exact signatures):
+  - utc_now() -> str: UTC ISO-8601 seconds with "+00:00" replaced by "Z".
+  - expand_path(value: str | os.PathLike[str]) -> Path: expanduser + expandvars + absolute.
+  - sha256_file(path: Path) -> str: chunked content hash; symlinks hash the link text
+    (readlink, utf-8/surrogateescape) without following.
+  - file_size(path: Path) -> int: lstat().st_size.
+  - is_regular_file(path: Path) -> bool: stat.S_ISREG of lstat mode.
+  - iter_files(root: Path, recursive: bool, include_symlinks: bool): deterministic
+    casefold-sorted file iterator; symlinked files only when include_symlinks; symlinked
+    directories never descended; OSError-safe per entry.
+  - sniff_mime(path: Path) -> str: "import magic" at the top, then try magic.from_file(
+    mime=True); on error or empty fall back to signature checks over the first 4096 bytes
+    (%PDF- -> application/pdf, PNG signature -> image/png, \xff\xd8\xff -> image/jpeg,
+    GIF87a/GIF89a -> image/gif, PK\x03\x04 -> application/zip, \x7fELF ->
+    application/x-executable, "ustar" at offset 257 -> application/x-tar, "#!" ->
+    text/x-script), then mimetypes.guess_type, else "application/octet-stream".
+  - parse_size(value: Any) -> int | None: None passthrough; numbers cast; strings must
+    fullmatch r"\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB)?\s*" case-insensitively with decimal
+    multipliers; else ValueError "Invalid size: {value!r}".
+  - metadata_date(path: Path, max_inspect_ms: int) -> dt.datetime | None: bounded
+    best-effort inspection ("from PIL import ExifTags, Image" and "from pypdf import
+    PdfReader" imported unguarded at function top; all body exceptions swallowed -> None).
+  - date_context(path: Path, captures: dict[str, str], max_inspect_ms: int) ->
+    tuple[dict[str, str], str].
+  - load_config(path: Path | None, root: Path) -> dict[str, Any]: tomllib; seeds
+    general.root/on_conflict/min_age_days/max_inspect_ms defaults; validates on_conflict
+    against {rename, skip, conflicts_dir} else ValueError "general.on_conflict must be
+    rename, skip, or conflicts_dir".
+  - rule_priority(rule: dict[str, Any]) -> int: 0 glob/extension(s), 1 filename, 2 mime,
+    3 other.
+  - evaluate_rule(path: Path, rules: list[dict[str, Any]], mime: str, size: int) ->
+    tuple[dict[str, Any] | None, dict[str, str]].
+  - target_for(path: Path, rule: dict[str, Any], captures: dict[str, str], max_inspect_ms:
+    int) -> (Path, str): expanded destination directory + date source.
+  - stat_signature(path: Path) -> dict[str, int]: {"size", "mtime_ns"} from lstat.
+  - read_plan(plan_path: Path) -> dict[str, Any]; write_json_atomic(path: Path, data:
+    dict[str, Any]) -> None (tmp file "{name}.tmp", json ensure_ascii=False indent=2 plus
+    trailing newline, fsync, os.replace); append_journal(path: Path, record: dict[str, Any])
+    -> None (compact JSON line, flush + fsync, parents created).
+  - collision_destination(destination: Path, policy: str, root: Path) -> Path | None.
+  - move_without_overwrite(source: Path, destination: Path) -> None: parents created;
+    FileExistsError when the destination exists (or is a symlink); os.rename, falling back to
+    shutil.move only on EXDEV with a final existence re-check.
+  - build_plan(args: argparse.Namespace) -> int; apply_plan(plan_path: Path, yes: bool) ->
+    int; undo_journal(journal_path: Path) -> int; find_last_journal(state_dir: Path) -> Path;
+  dedupe_command(args: argparse.Namespace) -> int; explain_command(filename: str,
+  config_path: Path | None, root_arg: Path | None) -> int; make_parser() ->
+  argparse.ArgumentParser; main() -> int; guard "if __name__ == '__main__':
+  raise SystemExit(main())".
+- Plan JSON schema: {"version": 1, "id", "created_at", "root", "state_dir", "journal",
+  "on_conflict", "recursive", "actions": [{"src", "dst", "rule", "captures", "mime", "size",
+  "mtime_ns", "date_source", "sha256" (nullable)}], "duplicates": [{"path", "keep", "sha256",
+  "size", "src", "dst"}], "unsorted": [str], "skipped": int}.
+- Journal record schema (JSONL): {"ts", "op": "move", "src", "dst", "sha256", "size",
+  "mtime_ns", "rule"}.
+
+ARCHITECTURE & ALGORITHMS
+- Plan ids: "{strftime %Y%m%d-%H%M%S}-{uuid4 hex[:8]}"; state files "plan-{id}.json",
+  "journal-{id}.jsonl" under APP_DIR.
+- build_plan pipeline: expand config root (config general.root overrides the CLI root;
+  non-directory -> ValueError "Root is not a directory: {root}") -> iter_files with age
+  filtering (lstat mtime within min_age_days window) -> size grouping -> selective hashing
+  (only same-size groups) -> rule evaluation and template expansion (per-file exceptions
+  become unsorted entries with stderr "Warning: could not plan {path}: {exc}") -> duplicate
+  quarantine destinations -> atomic plan write -> human or JSON output. Exit 0.
+- Collision resolution (collision_destination): compare casefolded names in the destination
+  parent; free name wins; policy "skip" -> None; policy "conflicts_dir" tries
+  {root}/_conflicts/{name} first; otherwise (policy "rename" or an occupied conflicts path)
+  append " ({n})" before the suffix, incrementing n until free.
+- Apply safety: write-ahead journaling (record appended before the move), source signature
+  check, sha256 recorded from the plan or computed on the fly, no-overwrite moves, duplicate
+  actions carry rule "duplicate-quarantine" when absent.
+- Undo safety: reverse order, sha256 verification of the moved file before restore, refusal
+  when either side changed or the original path is occupied, mtime restoration.
+- iter_files ordering: casefold-sorted names; os.walk with followlinks=False and symlinked
+  directories pruned from dirnames; per-entry OSError tolerated.
+- All writes are atomic or append+fsync; the tool never deletes files (duplicates are
+  quarantined, i.e. moved into the state dir, recoverable via undo).
+
+EDGE CASES & ERROR HANDLING
+- Files that cannot be stat/read/hash are counted as skipped (plan) or errors (dedupe/apply),
+  never abort the run.
+- Symlinked files are hashed by link text and only processed with --follow-symlinks.
+- Hard-to-parse journals: torn trailing lines are ignored with a warning; unknown ops skipped.
+- EXDEV cross-device moves fall back to shutil.move after a re-check.
+- Root must be a directory (ValueError); missing journal/plan files raise FileNotFoundError,
+  reported by main as "sortplan: {exc}" with exit 1.
+- Empty state dir for undo -l: FileNotFoundError "No journals found in {state_dir}".
+
+NON-FUNCTIONAL
+- Determinism: sorted iteration everywhere; keepers chosen by stable (mtime_ns, casefold)
+  keys; plans carry full signatures for later verification.
+- Performance: hashing limited to same-size candidate groups; 1 MiB chunks; metadata
+  inspection bounded by max_inspect_ms.
+- Durability: fsync on every journal append and atomic JSON write; write-ahead ordering makes
+  interrupted applies recoverable.
+- Portability: pure stdlib core; optional python-magic/PIL/pypdf; Termux shebang; no
+  platform-specific calls beyond os.rename/shutil.move fallback."""
 
 from __future__ import annotations
 import argparse

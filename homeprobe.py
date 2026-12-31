@@ -1,9 +1,174 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Homeprobe: a small, concurrent health checker for homelab services.
+r"""PROMPT: homeprobe.py -- "homeprobe", a concurrent homelab
+health checker driven by a TOML config of [[check]] tables (tcp, http, cron, command,
+ping, udp) that runs all checks under a global deadline and reports text, JSON or
+Prometheus metrics with a status-derived exit code; single-file tool for Linux/Termux
+(shebang '#!/data/data/com.termux/files/usr/bin/env python'), Python 3.11+ (tomllib,
+asyncio), standard library only.
 
-"""
+PURPOSE & SCOPE
+- Read a TOML config (default homeprobe.toml) containing an array of [[check]]
+  tables; execute every check concurrently (asyncio wrapper over thread-executed
+  blocking probes); never let one broken check abort the dashboard.
+- Statuses: ok, warn, fail, unknown, config_error. Exit codes: 2 when any fail or
+  config_error, 1 when any warn or unknown, else 0.
+
+FUNCTIONAL REQUIREMENTS
+- Exact argparse surface (main, description "One dashboard for the services you
+  run."): -c/--config (default "homeprobe.toml", "TOML config file"); -j/--json
+  (store_true, "emit JSON"); -f/--format (choices text|prometheus, default None;
+  --json implies json, plain default is text); -d/--deadline (float, default 30.0,
+  "global deadline in seconds (default: 30)"); -i/--insecure (store_true, disable
+  TLS certificate verification (unsafe)); -s/--sni (override TLS SNI name for HTTPS
+  checks). A non-positive deadline is parser.error("--deadline must be greater than
+  zero").
+- Config loading: open binary + tomllib.load; OSError or TOMLDecodeError prints
+  "homeprobe: cannot read {config}: {exc}" to stderr and exits 2; config["check"]
+  must be a list ("homeprobe: top-level 'check' must be an array of tables", exit 2).
+- Execution model: asyncio.run(run_checks(...)) -- one asyncio task per check, each
+  running the blocking probe via asyncio.to_thread; asyncio.wait with the global
+  deadline; unfinished tasks are cancelled and produce a fail Result with detail
+  f"global deadline exceeded ({deadline:g}s); result unavailable" and error "global
+  deadline exceeded"; any unexpected exception becomes a fail Result named
+  "unknown". Results are sorted back into config order.
+- Check kinds (kind field, case-insensitive; every check needs a non-empty name,
+  validated first so config errors are consistent; a check that is not a table,
+  misses required fields, or has invalid values yields a config_error Result with
+  detail "CONFIG ERROR: {exc}"):
+  - tcp: required name, host, port (int); optional timeout (default 5 s).
+    socket.create_connection((host, port), timeout); ok with connect latency and
+    detail "{host}:{port} accepting"; OSError/ValueError -> fail with the error.
+  - http: required name, url (absolute http/ or https:// URL with hostname); tables
+    expect and tls; headers table; retries int 1-10 (default 3). GET via a custom
+    opener (HTTPSHandler with the SSL context; insecure disables verification),
+    HTTPError responses count as responses (never retried); body capped at 256 KiB;
+    transport errors (URLError, TimeoutError, socket.timeout, OSError) retried with
+    backoff min(0.2 * 2**attempt, 1.0); exhausted -> fail "request failed after
+    {retries} attempt(s): {reason}". Expectations: expect.status (single or list)
+    -> "expected status {codes}, got {code}"; expect.body_contains -> "body does not
+    contain {x!r}"; expect.stdout_matches (regex over the decoded body) -> "body
+    does not match {x!r}" (invalid regex -> config error "invalid
+    expect.stdout_matches regex: {exc}"); expect.max_ms -> warning "slow response
+    ({ms:.0f} ms > {max} ms)". Status >= 400 adds "HTTP {code}". For https, a
+    separate TLS handshake (see _tls_expiry) yields remaining days: expired ->
+    "certificate expired {-days:.1f} days ago"; within tls.warn_days (default 21) ->
+    "certificate expires in {days:.1f} days" (warn); detail gains "cert {days:.0f}d";
+    handshake failures add "TLS certificate check failed: {exc}". Problems starting
+    with "expected status", "body does not", "HTTP ", "TLS certificate", or
+    "certificate expired" are hard (fail); others are warnings. Detail joins status
+    code, cert days, "{KB:.1f} KB", optional "INSECURE TLS verification disabled"
+    with " " + chr(0xB7) + " " separators, then " " + chr(0x2014) + " " plus the
+    problem list when present.
+  - cron: required name, success_file, max_age. Missing heartbeat file -> warn
+    "heartbeat file missing: {file}"; other OSError -> fail; age = max(0, now -
+    mtime); stale (age > max_age) -> warn f"last success {age_hours:.1f}h ago
+    (expected {<=} {max_hours:g}h)" with {<=} being chr(0x2264) and error
+    "heartbeat is stale"; fresh -> ok f"last success {age_hours:.1f}h ago (max
+    {max_hours:g}h)".
+  - command: required name, command; runs via subprocess.run(shell=True, text=True,
+    captured, timeout, check=False). Timeout -> fail "command timed out after
+    {timeout:g}s" (error "timeout"); OSError -> fail. Non-zero exit adds "exit code
+    {rc}"; expect.stdout_matches regex over stdout -> "stdout does not match {x!r}";
+    expect.max_ms -> "slow command ({ms:.0f} ms > {max} ms)". Non-zero exit or a
+    stdout mismatch is fail; other problems warn. Detail is stdout[:200] or
+    stderr[:200] or f"exit {rc}", plus problems appended after " " + chr(0x2014)
+    + " ".
+  - ping: required name, host; count int 1-20 (default 3, else "'count' must be
+    between 1 and 20"). Runs ["ping", "-c", "{count}", "-W", "2", host] with
+    timeout max(4, count * 2 + 2). Missing ping binary -> config_error "ping
+    executable not found"; timeout -> fail "ping timed out". Loss parsed from
+    r"(\d+(?:\.\d+)?)%\s*packet loss" (case-insensitive); RTT from
+    r"=\s*([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+)\s*ms" (avg = group 2, jitter = group
+    3 - group 1). Non-zero exit or no loss figure -> fail with the last output line
+    (or "host unreachable"). Detail "{host}, {loss:g}% loss" plus ", avg {avg:g}
+    ms, jitter {jitter:g} ms" (jitter floored at 0); ok when loss == 0 else warn.
+  - udp: always an unknown Result: "UDP cannot be reliably probed; use a handshake
+    file or TCP fallback".
+  - any other kind -> config error f"unsupported check kind {kind!r}".
+- Text output: header "SERVICE", "KIND", "STATUS" columns sized to content, latency
+  right-aligned width 8 ("LATENCY" header), then "DETAIL"; rows print
+  "{name}  {kind}  {STATUS}  {latency}  {detail}" with latency "{ms:.0f} ms" or
+  chr(0x2014); summary line "SUMMARY {ok}/{n} ok {sep} {fail} fail {sep} {warn}
+  warn {sep} {unknown} unknown {sep} {config_error} config error {sep} exit {code}"
+  where {sep} is " " + chr(0xB7) + " "; with --insecure an extra line "WARNING:
+  --insecure disables TLS certificate verification.".
+- JSON output: json.dumps(indent=2) of {"version": 1, "generated_at": current UTC
+  datetime isoformat, "summary": {"total": n, "exit_code": code, "counts": {ok,
+  warn, fail, unknown, config_error}}, "checks": [asdict(result), ...]}.
+- Prometheus output: HELP/TYPE headers for gauges homeprobe_check_status (0=ok,
+  1=warn, 2=fail, 3=unknown, 4=config_error), homeprobe_check_latency_seconds,
+  homeprobe_tls_days_remaining; per result "homeprobe_check_status{name=...,kind=...
+  } {value}", latency seconds as "{v:.6f}" when present, tls days as "{v:.3f}"; label
+  values escape backslash, double quote and newline.
+
+PUBLIC INTERFACE
+- @dataclass Result(name: str, kind: str, status: str, latency_ms: float | None,
+  detail: str, error: str | None = None, tls_days_remaining: float | None = None).
+- _STATUS_ORDER: dict[str, int] = {"ok": 0, "warn": 1, "unknown": 2, "fail": 3,
+  "config_error": 4} (module-level status ranking).
+- parse_duration(value: Any, *, default: float | None = None) -> float: accepts
+  numbers (seconds; negative -> ValueError "duration cannot be negative"), or
+  strings matching \s*(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?\s* (unit default s;
+  multipliers ms 0.001, s 1, m 60, h 3600, d 86400); None uses default or raises
+  "duration is required"; anything else raises f"invalid duration: {value!r}".
+- _config_error(check: dict, index: int, exc: Exception) -> Result (name defaults to
+  f"check-{index + 1}", kind to "unknown"); _required(check, key) -> Any (raises
+  f"missing required field {key!r}" for None or ""); _check_timeout(check) -> float
+  (timeout field, default 5.0); _expect(check) -> dict ("'expect' must be a table").
+- _run_tcp(check) -> Result; _tls_expiry(url: str, timeout: float, insecure: bool,
+  sni: str | None = None) -> float: urlsplit the URL, host required ("HTTPS URL has
+  no hostname"), port or 443; default SSL context (verification disabled when
+  insecure); raw socket + context.wrap_socket(server_hostname=sni or host); missing
+  peer certificate raises ssl.SSLError "peer did not provide a certificate"; return
+  (ssl.cert_time_to_seconds(cert["notAfter"]) - time.time()) / 86400.
+- _http_request(url, timeout, headers: dict[str, str], insecure) -> tuple[int, bytes,
+  float]: opener with HTTPSHandler(context) + HTTPHandler; HTTPError becomes the
+  response; read at most 256 * 1024 + 1 bytes, return the first 256 * 1024 and the
+  time-to-first-byte in ms.
+- _resolve_headers(raw_headers) -> dict[str, str]: values matching
+  ${ENV:([A-Za-z_][A-Za-z0-9_]*)} are replaced from os.environ (unset ->
+  f"environment variable {name!r} is not set"); a value merely containing "${ENV:"
+  raises f"invalid environment reference in header {key!r}".
+- _run_http(check, insecure: bool, sni: str | None) -> Result; _run_cron(check, now:
+  float) -> Result; _run_command(check) -> Result; _run_ping(check) -> Result;
+  _run_check(check, index, insecure, sni, now) -> Result (dispatch + config-error
+  wrapping of KeyError, TypeError, ValueError, OSError).
+- async _run_one(check, index, insecure, sni, now) -> Result (asyncio.to_thread plus
+  exception guard); async run_checks(checks: list[dict], *, insecure: bool, sni:
+  str | None, deadline: float) -> list[Result] as described above.
+- _exit_code(results) -> int; _format_text(results, insecure: bool) -> str;
+  _prometheus(results) -> str.
+- main(argv: list[str] | None = None) -> int as described above.
+- Guard "if __name__ == '__main__': raise SystemExit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Hybrid concurrency: asyncio event loop scheduling one thread per check via
+  to_thread, so blocking socket/subprocess probes stay responsive under one deadline.
+- Duration handling is centralized in parse_duration and reused for timeouts and
+  max_age.
+- Lazy imports inside functions: ssl, subprocess, asyncio, tomllib; module level
+  stays stdlib-light (argparse, dataclasses, datetime, json, os, pathlib, re,
+  socket, sys, time, typing, urllib).
+- Header secrets are only accepted via ${ENV:NAME} references -- never literals.
+- Latency semantics: http reports time-to-first-byte as latency; command and ping
+  report total wall time; tcp reports connect time.
+
+EDGE CASES & ERROR HANDLING
+- Broken checks (missing fields, bad tables, invalid regexes, unsupported kinds)
+  produce config_error results, never abort the run.
+- HTTP status responses are never retried; only transport errors are.
+- Ping output without a parseable loss percentage is a fail (last output line as
+  detail); missing ping binary is a config_error, not a fail.
+- The global deadline converts stragglers into explicit failures.
+- File-read errors, bad TOML and non-array check tables exit 2 before probing.
+
+NON-FUNCTIONAL
+- Deterministic ordering: results keep config order regardless of completion.
+- Bounded resource use: 256 KiB body cap, ping count capped at 20 with a computed
+  subprocess timeout, one retry backoff curve capped at 1 s.
+- Config values may embed secrets only through environment references; the text
+  report warns loudly when --insecure is active."""
 
 from __future__ import annotations
 import argparse

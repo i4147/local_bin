@@ -1,10 +1,347 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Find duplicate Python files, definitions, and near-duplicates using
-normalized AST fingerprints.
+r"""PROMPT: pydup.py - a CLI that finds duplicate, near-duplicate and
+similar Python files (and duplicate function/class definitions) across directory trees using
+normalized AST fingerprints, with optional parallel processing, caching, reporting in four
+formats, and interactive or scripted duplicate removal.
 
-"""
+PURPOSE & SCOPE
+- Implement a standalone Python 3.11+ CLI tool "pydup" (shebang for Termux:
+  #!/data/data/com.termux/files/usr/bin/env python) that scans files/directories for duplicate
+  Python source under four normalization modes, detects near-duplicates (token n-gram Jaccard)
+  and fuzzy-similar pairs (ssdeep / tlsh / MinHash / SimHash), and can delete, trash or
+  quarantine the redundant copies.
+- Must import from a sibling helper module "dh": MAX_WORKERS (int, upper bound on worker count)
+  and atomic_write(path, text, encoding) (atomic text-file write).
+- Logging via loguru ("from loguru import logger"); LOGGER = logger. Optional third-party
+  deps each with graceful degradation: xxhash (fallback: hashlib.blake2b(digest_size=8)
+  .hexdigest() for every digest), pathspec (fallback: built-in simplified gitignore matcher),
+  ssdeep, tlsh (py-tlsh), tomllib/tomli, rich, send2trash, joblib, watchdog, and
+  concurrent.futures.InterpreterPoolExecutor (Python 3.14+ only; absent elsewhere).
+
+FUNCTIONAL REQUIREMENTS - CLI SURFACE (argparse; description is the fixed string
+"Find duplicate Python files, definitions, and near-duplicates using normalized AST
+fingerprints." which is also the module docstring text)
+- positional: paths, nargs="*", metavar PATH - files or directories; the exact string "-"
+  reads newline-separated paths from stdin (blank lines dropped).
+- -R/--root DIR, action append, type Path, default None - extra scan roots (repeatable).
+- -r/--remove (store_true): delete duplicates (confirmation required unless -y).
+- -y/--yes (store_true): skip confirmation prompts.
+- -d/--dry-run (store_true): print a verbose deletion plan, remove nothing.
+- -s/--save-similar (store_true): ssdeep fuzzy-hash all files; pairs scoring above 70 go to
+  simz.json in the CWD.
+- -t/--tlsh, -m/--minhash, -S/--simhash (store_true): add TLSH / 128-bit MinHash / 64-bit
+  SimHash comparisons, same simz.json output; -t requires the tlsh package; -s alone requires
+  ssdeep; when combined, a missing ssdeep only downgrades that method (with a warning).
+- -M/--mp-method NAME, type validating against a canonical list, default
+  "cf.ProcessPoolExecutor"; canonical values: cf.ProcessPoolExecutor, cf.ThreadPoolExecutor,
+  cf.InterpreterPoolExecutor, mp.pool.{map,imap,imap_unordered,apply,apply_async,map_async,
+  starmap,starmap_async}, joblib; matching is case-insensitive on the stripped value with
+  extra aliases (mp.map -> mp.pool.map, cf.process/cf.thread/cf.interpreter, bare
+  processpoolexecutor/threadpoolexecutor/interpreterpoolexecutor, mp.pool.starmao_async ->
+  mp.pool.starmap_async, mp.pool.imap_async -> mp.pool.imap_unordered, joblib.parallel ->
+  joblib); unknown value raises argparse error "unknown mp method {value!r}; available: ..."
+  followed by the canonical names joined with ", ".
+- -T/--to-trash (store_true): send2trash instead of unlink (requires send2trash, else exit 2).
+- -Q/--quarantine DIR (type Path): move duplicates into DIR instead of deleting.
+- -k/--keep POLICY, choices first (default), oldest, newest, shortest, longest, pattern,
+  prefer - keeper selection per group.
+- -p/--pattern GLOB (default None) for --keep pattern; -P/--prefer PREFIX (default None) for
+  --keep prefer; using those policies without the option is a validation error (exit 2).
+- -e/--exclude GLOB (append, default []) - exclude matching paths (repeatable).
+- -o/--mode M, choices strict, default, loose, structural; default "loose":
+  strict = raw byte digest; default = AST with docstrings/type comments stripped; loose =
+  also annotations stripped; structural = AST hash + token-stream hash combined.
+- -i/--similarity FLOAT (default None): report near-duplicate pairs with token n-gram Jaccard
+  >= FLOAT; validator rejects anything outside (0, 1] with message
+  "must be a float in (0, 1]".
+- -f/--functions (store_true): report duplicate function/class definitions.
+- -I/--ignore-imports (store_true): files differing only in import order/unused imports count
+  as duplicates.
+- -c/--changed-since REF: only scan files changed since git ref REF (git diff --name-only
+  --diff-filter=d -z REF -- . plus git ls-files --others --exclude-standard -z -- . per root;
+  any git failure logs an error and the run exits 2; needs at least one directory root inside
+  a git repository).
+- -n/--notebooks (store_true): include .ipynb files (code cells extracted).
+- -N/--min-lines N (non-negative int, default 0): skip files with fewer non-blank lines.
+- -b/--min-bytes N (non-negative int, default 0): skip files smaller than N bytes.
+- -K/--skip-empty (store_true): skip files that normalize to an empty module.
+- -F/--fail-on-dupes and -E/--exit-code (same store_true dest): exit 1 when duplicate groups
+  are found.
+- -a/--fail-on-error (store_true): exit 1 when files fail to parse.
+- -O/--format (dest output_format), choices text, json, ndjson, csv; default text.
+- -C/--rich (store_true): rich progress bar while processing (on stderr).
+- -A/--no-cache (store_true): disable the fingerprint cache file .cache.json in the CWD
+  (help text names it .pydup-cache.json; the actual filename is .cache.json).
+- -B/--baseline FILE: only report groups not present in FILE (a prior JSON report).
+- --print-keep (store_true): print only keeper paths, one per line (text format only; other
+  formats log a warning and drop it).
+- --manifest FILE: write a machine-readable deletion manifest (JSON).
+- -D/--diff A B (nargs 2, type Path): print a unified diff of the two files after
+  normalization under the chosen -o mode (strict mode diffs decoded sources verbatim; other
+  modes diff ast.unparse(normalized)+"\n"); identical files print
+  "{A} and {B} are identical under mode {mode}" and exit 0; differences exit 1; unreadable or
+  unparseable input exits 2.
+- --stats (store_true): print a run summary at the end.
+- -w/--watch (store_true): watch roots and rescan (report-only; --remove forced off with a
+  warning); needs the watchdog package and at least one directory; debounces events 0.5 s via
+  threading.Timer; only reacts to .py/.pyi/.ipynb file events; Ctrl-C returns 130.
+- -v/--verbose (count, default 0), -q/--quiet (store_true),
+  -l/--log-format {text,json} default text: stderr logging; quiet=ERROR, -v=INFO,
+  -vv+=DEBUG, default WARNING; log_format json turns on loguru serialization.
+- -V/--version: prints "pydup {__version__}" (version constant "1.0.0") and exits 0.
+- Must also expose a --follow-symlinks store_true flag (default False) controlling whether
+  symlinked directories and files are followed during the walk.
+
+FUNCTIONAL REQUIREMENTS - SCAN SEMANTICS
+- Path collection: positional dirs + -R roots are walked (dedup by string; nonexistent root
+  reported as issue "missing path" or treated as a single file if it exists as a file);
+  explicit file arguments are always scanned regardless of suffix filters; no paths at all
+  means the CWD. Walk uses os.scandir, always skips directories named .venv, .git,
+  __pycache__, node_modules, .tox, .mypy_cache, .pytest_cache, respects .gitignore,
+  .pydupignore, and pyproject.toml [tool.pydup] ignore (list of globs; needs tomllib/tomli,
+  otherwise a warning), applies -e exclude globs; symlinked dirs/files skipped unless
+  --follow-symlinks (with (st_dev, st_ino) loop protection when following); broken symlink
+  candidates recorded as issues "broken symlink".
+- Per-file processing pipeline: read bytes (errors -> failure); decode (notebooks: JSON,
+  concatenated code-cell source with lines stripped when they start with % or !, blank line
+  after each cell; .py: tokenize.detect_encoding); min-lines check (non-blank line count);
+  strict mode: skip-empty checks raw.strip(); compute digest = digest of raw bytes;
+  other modes: parse with ast.parse(type_comments=True), retry without type comments on
+  SyntaxError, then normalize, skip-empty checks the normalized module (empty body or a
+  single Pass), digest = hash of normalized AST; structural mode additionally hashes the
+  joined significant token stream and uses key "ast_hash:token_hash".
+- Fingerprinting: every digest is xxhash xxh64 when available, else blake2b 8 bytes.
+  AST hash = digest of ast.dump(tree, annotate_fields=True, include_attributes=False).
+  Significant tokens = tokenize token strings excluding ENCODING, NL, NEWLINE, COMMENT,
+  INDENT, DEDENT; tokenizer errors yield an empty list.
+- Near duplicates (-i): set of int hashes of 3-grams (tokens joined by chr(31), digest parsed
+  as hex int, deduped, sorted); candidate pruning by size-sorted ascending sets (break when
+  len(left)/len(right) < threshold); Jaccard = |and|/|or| kept when >= threshold, excluding
+  pairs already in the same duplicate group; similarity rounded to 4 decimals; output sorted
+  by (-similarity, paths).
+- Fuzzy similarity: threshold constant SIMILARITY_THRESHOLD = 70; scores must be strictly
+  greater than 70. ssdeep: bucket by the block-size prefix (before the first ":") of the
+  fuzzy hash, skip pairs whose min/max byte size ratio < 0.5, score = ssdeep.compare.
+  tlsh: only pairs whose byte sizes are within ratio 2.0, score = 100 - tlsh.diff.
+  simhash: pairs within size ratio 4.0, score = round(100 * (64 - popcount(xor)) / 64).
+  minhash: LSH banding - 128-value signatures split into 32 bands of 4 rows; candidate pairs
+  share a full band; score = round(100 * equal positions / 128).
+  Shingles: token windows of 4 (pairs of tokens when only 2-3 tokens, single tokens
+  otherwise), hashed with blake2b(digest_size=16) read big-endian. MinHash signature: for
+  each of 128 (a, b) pairs - generated once from random.Random(0x5EED) with a forced odd -
+  min over shingles of (a*v+b) & MASK64 where MASK64 = 2**64-1. SimHash: 64-bit weighted
+  majority vote over folded shingle values (v ^ (v >> 64)) & MASK64.
+- Results of all enabled fuzzy methods are merged, sorted by (-score, method, paths), and
+  written atomically to simz.json in the CWD: {"version": 2, "threshold": 70, "generated":
+  <UTC isoformat>, "methods": [...], "pairs": [{"method", "paths", "score"}, ...]} with
+  indent=2.
+- Duplicate groups: bucket by fingerprint key; only buckets with 2+ members are reported;
+  structural mode additionally uses union-find to merge files sharing either the AST hash or
+  the token hash, with group digest = digest of "|".join(sorted("ast:token" keys)).
+  Before reporting, every member of a candidate group is re-stat'ed and re-processed; any
+  file whose size/mtime_ns/inode changed, that now fails, or whose fresh fingerprint differs
+  is dropped with a "changed during run: ..." failure instead of being reported.
+- Duplicate definitions (-f): for every FunctionDef/AsyncFunctionDef/ClassDef whose body
+  (after dropping a leading docstring) is non-empty and not just Pass, deep-copy the node,
+  normalize it with the mode's normalizer, and hash its ast.dump; groups of 2+ identical
+  digests are reported sorted by (first member path, lineno); members sorted by
+  (path, lineno).
+- Cache: .cache.json in the CWD; payload {"version": 1 (CACHE_VERSION), "mode": mode_key,
+  "entries": {abs_path: {mtime_ns, size, digest, ast_hash, token_hash, fuzzy, tlsh_hash,
+  minhash_sig, simhash_hash}}}; mode_key = json.dumps({"mode", "ignore_imports",
+  "skip_empty", "min_lines", "version": 1}, sort_keys=True); a stale/other-mode/unreadable
+  cache is ignored; a hit requires equal mtime_ns and size, a digest, and every hash field
+  the current run needs; hits skip processing; cache is not used for hits (but still
+  refreshed) when -i or -f is active; entries whose files no longer exist are purged;
+  written atomically (temp file + os.replace).
+- Keeper selection: first = lexicographically smallest path string; oldest/newest = min/max
+  of (mtime_ns, path); shortest/longest = min/max of (len(path), path); pattern = smallest
+  matching path where the glob is matched against the full path, the file name, and every
+  trailing "/".join(parts[i:]) suffix; prefer = smallest path where any of those variants
+  startswith PREFIX; no match falls back to "first" with a warning. Keepers are assigned
+  before reporting and each group's path list is re-sorted keeper-first.
+- Removal flow: build one manifest record per non-keeper path ({"path", "digest", "keeper",
+  "size", "action" in {unlink, trash, quarantine}, "removed": false, "error": None,
+  "target": None}); write the manifest before acting when --manifest is given; unless -r,
+  nothing is deleted (message "Manifest written to ..." on stderr when applicable); with -r
+  and not -d: per group, if not -y and interactive (stdin and stderr are TTYs) prompt on
+  stderr "Group {i}: keep {keeper}, delete {n} other(s)? [y/N/a/q] " - y proceeds, a proceeds
+  for all remaining groups, q or EOF aborts the rest, anything else declines the group; when
+  stdin is not a TTY and -y is absent, all removals are skipped with one warning
+  ("stdin is not a TTY; pass -y to confirm deletions. Skipping all removals."); each deletion
+  re-checks size/mtime_ns/inode first ("file changed since scan" / "unknown file" guards);
+  quarantine moves into DIR (created with parents; name collisions resolved as
+  stem_1.suffix, stem_2.suffix, ...); to-trash calls send2trash; otherwise unlink. The
+  manifest is rewritten with outcomes; per-file failures log errors and force final exit 2;
+  summary lines on stderr ("{path} removed; kept {keeper}" or "{path} moved via {action};
+  kept {keeper}", "{n} duplicate files removed." / "No duplicate files were removed.").
+- Baseline (-B): load prior JSON report, collect sorted path tuples from its "groups" arrays,
+  drop matching groups from the current report, recompute the affected stats, log the number
+  of suppressed groups; unreadable baseline exits 2.
+- Exit codes: 0 success (also when BrokenPipeError is raised); 1 when -D found differences,
+  or -F with groups found, or -a with failures; 2 for validation errors, scan/processing
+  errors, unwritable manifest, missing send2trash with -T, git failures, or any failed
+  removal; 130 on KeyboardInterrupt (message "\nInterrupted." on stderr) and after a watch
+  session interrupt.
+- stdout/stderr contract: reports and diffs on stdout; logs, progress, prompts, removal
+  chatter and "Skipped {path}: {error}" failure lines on stderr.
+
+OUTPUT FORMATS
+- text: failures on stderr; --print-keep prints keeper paths only; otherwise "No duplicate
+  files found." or a group listing - rich Table (columns #, Hash, Files, Wasted, Paths; hash
+  truncated to 12 chars, keeper prefixed "* ") with plain-text fallback (rich missing) that
+  prints "Duplicate group {i} (normalized hash: {digest[:16]}, {n} files, {wasted} wasted):"
+  then "  [keeper] {path} ({size})" / "  [dup   ] {path} ({size})"; then optional
+  "Duplicate definitions ({n} groups):" section ("  hash {digest[:12]}:" and
+  "    {path}:{lineno} ({kind} {name})"); optional near-duplicates section (header includes
+  the -i threshold; lines "  {similarity:.4f}  {a} ~ {b}"); optional fuzzy summary
+  ("Most similar (score > 70, via {methods}): {n} pair(s) -> simz.json" plus lines
+  "  {score:>3}  {method:<8} {a} ~ {b}"); totals line "{g} groups, {f} files, {w} recoverable"
+  (suppressed by -q); without -r and with groups: "No files removed. Re-run with -r to remove
+  duplicates."; -d prints the verbose dry-run plan (action, keep policy, confirmation mode,
+  per-group keep/remove lines with sizes and quarantine/trash suffixes, totals, and the
+  follow-up hint); --stats prints the stats block. Sizes use a human formatter: integral
+  bytes below 1024 as "{n} B", then one decimal "KB/MB/GB/TB".
+- json: {"version": 1, "groups": [{"digest", "paths", "keeper", "bytes_wasted"}], "failures":
+  [{"path", "error"}]} plus optional "near_duplicates" [{"paths", "similarity"}],
+  "definitions" [{"digest", "members": [{"path", "lineno", "name", "kind"}]}], and "stats";
+  json.dump with indent=2 followed by a newline.
+- ndjson: one compact JSON object per line (ensure_ascii=False), starting with {"type":
+  "meta", "version": 1, "generated": <UTC iso>}, then type group / failure / near_duplicate /
+  definition_group / stats records in that order.
+- csv: header group,digest,path,is_keeper,size_bytes,bytes_wasted; one row per member,
+  lineterminator "\n".
+- stats payload keys: files_scanned, files_parsed, cache_hits, skipped, failures,
+  duplicate_groups, duplicate_files, wasted_bytes, elapsed_seconds (rounded to 3).
+
+PUBLIC INTERFACE (exact names and signatures; internal helpers grouped below)
+- __version__: str = "1.0.0"; LOGGER = loguru logger.
+- Constants: DEFAULT_EXCLUDE_DIRS frozenset{".venv",".git","__pycache__","node_modules",
+  ".tox",".mypy_cache",".pytest_cache"}; PYTHON_SUFFIXES frozenset{".py",".pyi"};
+  NOTEBOOK_SUFFIX ".ipynb"; CACHE_FILENAME ".cache.json"; SIMILAR_FILENAME "simz.json";
+  SIMILARITY_THRESHOLD 70; MINHASH_SIG_BITS 128; MINHASH_BANDS 32; MINHASH_ROWS
+  = SIG_BITS // BANDS (4); MASK64 (1<<64)-1; CACHE_VERSION 1; NGRAM_SIZE 3;
+  SKIP_TOKEN_TYPES frozenset of the six non-significant token types; MP_METHOD_CANONICAL
+  tuple of the 12 parallel-engine names; ScanIssue = Failure = TypeAlias tuple[str, str].
+- Dataclasses (all slots): FileEntry(path: Path, size, mtime_ns, ino, dev); DefinitionRef
+  (frozen; digest, path: str, lineno, name, kind) with __getstate__/__setstate__ dicts;
+  WorkerResult(path: str, digest=None, error=None, skipped=None, ast_hash=None,
+  token_hash=None, ngrams=None, definitions=None, fuzzy=None, tlsh_hash=None,
+  minhash_sig=None, simhash_hash=None, from_cache=False) with pickle-dict state methods;
+  DuplicateGroup(digest, paths: list[Path], sizes: dict[str,int], keeper=None); NearPair
+  (paths: tuple[str,str], similarity: float); DefinitionGroup(digest, members);
+  SimilarPair(paths, score: int, method: str); RunStats(scanned, parsed, cache_hits,
+  skipped, failures, duplicate_groups, duplicate_files, wasted_bytes, elapsed_seconds - all
+  defaulting to 0/0.0); ScanOutcome(entries: dict[str, FileEntry], groups, near_pairs,
+  definition_groups, similar_pairs, failures, stats); CacheEntry(mtime_ns, size, digest,
+  ast_hash, token_hash, fuzzy=None, tlsh_hash=None, minhash_sig=None, simhash_hash=None);
+  WorkerConfig(frozen; mode: str, ignore_imports, skip_empty, min_lines: int, need_ngrams,
+  need_definitions, need_ssdeep=False, need_tlsh=False, need_minhash=False,
+  need_simhash=False) with pickle-dict state methods; ScanConfig(follow_symlinks,
+  include_notebooks, min_bytes, exclude_patterns: list[str]).
+- class SourceNormalizer(ast.NodeTransformer) with __init__(strip_annotations:
+  bool, strip_type_nodes: bool): normalizer used by all non-strict modes.
+- class _SimpleGitignore(patterns: Sequence[str]): minimal gitignore engine (negation "!",
+  dir-only trailing "/", anchoring when any "/" remains, "**" -> ".*", "*" -> "[^/]*",
+  "?" -> "[^/]"; last matching rule wins); .matches(rel: str, is_dir: bool) -> bool.
+- class _PathMatcher(patterns: Sequence[str], gitignore_style: bool): uses pathspec
+  (GitIgnoreSpec when gitignore_style else PathSpec.from_lines("gitignore", ...)) or falls
+  back to _SimpleGitignore; blanks and "#"-comments dropped; .matches(rel, is_dir) probes
+  rel and rel + "/" for directories.
+- class _RootFilter (exclude/vcs/local matchers) with .ignored(rel, is_dir) = any match.
+- get_pyfiles(root: Path, cfg: ScanConfig) -> tuple[list[Path], list[ScanIssue]]: iterative
+  scandir walk applying all filters; returns candidate paths plus (path, error) issues.
+- significant_tokens(source: str) -> list[str]: significant token strings, [] on errors.
+- process_file(path_text: str, cfg: WorkerConfig) -> WorkerResult: full per-file pipeline
+  (top-level worker unit; must be picklable-friendly and side-effect free apart from reads).
+- process_files(entries: Sequence[FileEntry], cfg: WorkerConfig, cache:
+  dict[str, CacheEntry], use_cache: bool, workers: int, show_progress: bool, method:
+  str = "cf.ProcessPoolExecutor") -> tuple[list[WorkerResult], int]: cache-filtered
+  dispatch returning results and cache-hit count.
+- main(argv: list[str] | None = None) -> int: parse args, configure logging, run, map
+  exceptions to exit codes; entry point "if __name__ == '__main__': raise SystemExit(main())".
+- Internal helpers grouped by responsibility (exact names must be kept): digests/normalization
+  (_digest, _strip_lines, _decode_source, _parse_source, _filter_imports, _normalize_tree,
+  _tree_hash, _module_is_empty, _definition_refs, _ngram_hashes, _hash_fuzzy, _hash_tlsh,
+  _shingle_values, _minhash_signature, _simhash64); ignore loading (_load_ignore_patterns,
+  _load_gitignore_patterns, _build_root_filter, _is_candidate_file); execution engines
+  (_run_serial, _executor_class, _run_executor, _run_mp_pool, _run_joblib, _run_jobs,
+  _print_progress_line, _notify); grouping (_fingerprint_key, _union_find, _find, _union,
+  _verify_candidates, _build_groups, _make_group, _build_definition_groups,
+  _build_near_pairs, _sized_results, _ssdeep_pairs, _sweep_pairs, _tlsh_pairs,
+  _simhash_pairs, _minhash_pairs, _build_similar_pairs, _write_simz, _iter_group_pairs);
+  cache (_load_cache, _save_cache); arg parsing/validation (_nonneg_int, _mp_method_value,
+  _similarity_value, _build_parser, _parse_args, _configure_logging, _validate_args,
+  _resolve_fuzzy_methods); reporting (_human_bytes, _group_wasted, _choose_keeper,
+  _assign_keepers, _load_baseline, _filter_baseline, _print_groups_plain,
+  _print_groups_rich, _group_payload, _report_text, _print_verbose_dry_run, _report_json,
+  _report_ndjson, _report_csv, _stats_payload, _report); removal (_interactive, _prompt,
+  _guard_unchanged, _quarantine_target, _delete_one, _write_manifest, _manifest_record,
+  _apply_removals); orchestration (_run_diff, _scan, _exit_code, _emit_outcome, _watch,
+  _run); collection (_changed_since_paths, _stat_entry, _finalize_entries, _split_paths,
+  _collect_entries).
+
+ARCHITECTURE & ALGORITHMS
+- Layout: module-level constants; dataclasses; normalizer/matcher classes; pure per-file
+  functions; parallel dispatch layer; grouping layer; cache layer; argparse layer; report
+  layer; removal layer; orchestration (_scan -> _emit_outcome -> _apply_removals); main().
+- Normalization invariants: docstrings removed from Module and every def/class body;
+  strip_type_nodes clears type_comment, type_params, type_ignores and drops ast.TypeAlias
+  statements; strip_annotations removes return and argument annotations and rewrites
+  AnnAssign to Assign (valueless annotations dropped entirely). Mode mapping: strict uses no
+  AST; default strips type nodes only; loose and structural strip both.
+- _filter_imports (only with -I): keep import statements whose bound names appear as ast.Name
+  usages or in a literal __all__; "from x import *" always kept; kept imports are re-sorted
+  by their ast.dump and hoisted before the remaining statements.
+- Parallelism: workers = max(1, min(pending, MAX_WORKERS if MAX_WORKERS > 0 else
+  os.cpu_count() or 1)); workers <= 1 with the default engine runs serially in-process;
+  mp.pool.* ops map onto multiprocessing.Pool (map/imap/imap_unordered/starmap/starmap_async/
+  map_async/apply/apply_async with pool.close() on success and terminate() on error);
+  joblib uses Parallel(n_jobs, prefer="processes") over absolute paths then restores the
+  original path strings; executor engines submit process_file and consume as_completed.
+- Progress: with -C use a rich Progress (Spinner, description, Bar, completed/total, elapsed,
+  remaining) on a stderr console; if rich is unavailable fall back to a carriage-return line
+  "Processing Python files: {done}/{total}" when stderr is a TTY, else no progress.
+- Determinism: group members, candidate pairs, definitions and failure lists are sorted;
+  near-pair and similar-pair orderings are total orders; MinHash coefficients are derived
+  from a fixed seed 0x5EED.
+- Files written: .cache.json and simz.json in the CWD; --manifest file; quarantine dir.
+  All JSON writes with indent=2 except NDJSON lines; cache and manifest and simz writes must
+  be atomic (temp file + os.replace, using dh.atomic_write).
+
+EDGE CASES & ERROR HANDLING
+- Empty path list: scan the CWD. No duplicates: "No duplicate files found." and exit 0
+  (unless -a with failures).
+- Unreadable/broken paths during walk become (path, "TypeName: message") issues surfaced as
+  failures; per-file read/decode/parse errors become failures without aborting the run.
+- Hardlinked duplicates: files sharing (st_dev, st_ino) are deduplicated, keeping the first
+  encountered (explicit files are stat'ed too; ordering: walked candidates then explicit
+  files).
+- Empty modules with -K: strict mode checks raw bytes; other modes check the normalized AST
+  (body empty or a single Pass); notebooks decoded before checks.
+- min-lines/min-bytes: skipped files count into stats.skipped (min-bytes skips happen at
+  collection; min-lines skips during processing with reason "min-lines").
+- Signals: KeyboardInterrupt anywhere maps to exit 130 with "\nInterrupted." on stderr;
+  BrokenPipeError maps to exit 0; executor/pool errors shut workers down without hanging.
+- Non-interactive stdin with -r but without -y never deletes (single warning); EOF on the
+  prompt counts as "q".
+- --watch ignores --remove, requires watchdog, requires at least one directory among the
+  positional/-R roots, runs one scan immediately, then debounced rescans; exit 130 on Ctrl-C.
+- Platform: pure stdlib plus optional deps; no GNU-only assumptions; paths handled as
+  pathlib.Path; git invocation must tolerate missing git (logged, exit 2 under
+  --changed-since).
+
+NON-FUNCTIONAL
+- Must not execute or import any scanned file; only read bytes, decode and parse.
+- Atomic writes for cache, simz.json and the manifest; manifest written before mutations and
+  re-written after with per-entry outcomes.
+- Dry-run must be side-effect free apart from the manifest and report writes.
+- Performance model: single pass per file; cache short-circuits unchanged files; near-pair
+  detection prunes by set-size ratio; fuzzy sweeps pruned by byte-size ratios (2.0 tlsh,
+  4.0 simhash) and ssdeep by block-size buckets; MinHash uses LSH banding to avoid O(n^2)
+  signature comparisons; parallel engines optional and never required for correctness.
+- All timestamps in UTC (datetime.now(UTC).isoformat())."""
 
 from __future__ import annotations
 import argparse

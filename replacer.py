@@ -1,67 +1,310 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-replacer-pure 2.1 - fast, safe find & replace over directory trees.
+r"""PROMPT: replacer.py - replacer-pure 2.1, a fast safe find & replace CLI.
 
-Pure-Python variant of replacer 2.1: NO compiled dependencies (no
-rignore Rust wheel needed) - directory traversal uses only
-os.scandir().
-Ideal for environments where binary wheels are unavailable (termux,
-py3.14).
+PURPOSE & SCOPE
+- Implement a single-file CLI (Python 3.10+, primary target Termux/py3.14 on Android;
+  shebang "#!/data/data/com.termux/files/usr/bin/env python") that searches and
+  replaces text across files or directory trees ("replacer-pure 2.1", an argparse
+  port of a former typer CLI), with safety guards: atomic writes,
+  backups, an undo journal, a .py syntax guard, dry-run, diffs, interactive prompting,
+  parallel workers and a literal-bytes fast-scan prefilter.
+- Directory traversal uses only os.scandir (no compiled walker); VERSION string is
+  "replacer-pure 2.1".
 
-Rewrite of replacer 2.0 (typer) for CPython 3.10+ (primary target:
-termux, py3.14).
+DEPENDENCIES
+- Hard: loguru (imported as "from loguru import logger"; at import time call
+  logger.remove() then logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL",
+  "INFO"), format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>"); no logger calls occur elsewhere).
+- Hard: a shared sibling helper module imported as "from dh import SKIP_DIRS", where
+  SKIP_DIRS is a frozenset[str] of built-in junk directory names pruned during walks.
+- Optional: charset_normalizer (from_bytes, aliased to _detect_encoding_fn; None on
+  ImportError) for better non-UTF-8 detection; tomllib, falling back to tomli, else
+  None (_toml), for TOML config/rules files.
+- Lazy imports inside functions: subprocess (git check), tempfile (atomic write),
+  concurrent.futures (main).
 
-Changes vs 2.0 -------------- CLI - Migrated typer -> argparse (stdlib
-only, no click/typer dependency). - New flags: --no-py-check (disable
-the .py syntax guard), --no-fast-scan (disable the literal-bytes
-prefilter, for benchmarking).
+CLI SURFACE (_build_parser() -> argparse.ArgumentParser; exact)
+- ArgumentParser(prog="replacer", description="Fast, safe find & replace over
+  directory trees.", allow_abbrev=False).
+- Positionals: search (nargs="?", default ""), replace (nargs="?", default ""),
+  paths (nargs="*", metavar="PATH"; use "--" before them when REPLACE is omitted;
+  default: current directory, recursive).
+- Flags: -r/--remove; --dry-run; --write (invert dry-run default); -f/--file
+  (dest="files", append, metavar="FILE"); --files-from (default None; file or "-");
+  -g/--glob (dest="globs", append, metavar="GLOB"); --exclude (dest="excludes",
+  append, metavar="GLOB"); --type (dest="types", append, metavar="TYPE"; help lists
+  sorted TYPE_MAP keys); --include-hidden (BooleanOptionalAction, default None);
+  --follow-symlinks (BooleanOptionalAction, default None); --symlink-policy
+  (default None; skip|follow|error); --max-depth (int, default None); --max-filesize
+  (int, default None, metavar="BYTES"); --ignore-file (default None); --no-ignore;
+  --skip-dir (dest="skip_dirs", append, metavar="NAME"); --no-default-skip-dirs
+  (help lists the first 6 of sorted(SKIP_DIRS)); -F/--fixed-strings; -E/--regex;
+  -i/--ignore-case; -s/--case-sensitive; -S/--smart-case; -w/--word; -U/--multiline;
+  --preserve-case; --upper; --lower; --capitalize; --env (dest="env_expand");
+  --replace-from (default None); --literal-replace; --max-count (int, default None);
+  --rules (dest="rules_file", default None); -p/--prompt; --backup (default None,
+  metavar="SUFFIX"); --backup-dir (default None, implies --backup); --undo-journal
+  (default None); --undo; --require-clean-git; --confirm; --diff (implies dry-run);
+  --color (default None; auto|always|never); -q/--quiet; -v/--verbose; --json
+  (dest="json_out"); -c/--count; --stats; --context (int, default None); --exit-code;
+  --check; -l/--files-with-matches; -L/--files-without-match; -j/--jobs (int, default
+  None); --config (default None); --encoding (default None); --no-py-check;
+  --no-fast-scan; --version (action="version", version=VERSION).
+- All store_true except where noted.
 
-Speed - Traversal: pure-python `os.scandir` walker (iterative DFS,
-cycle-safe).
-Symlinks are skipped by default (opt in with --follow-symlinks or
---symlink-policy follow|error).
-A built-in set of junk directories (.git, node_modules, __pycache__,
-...) is pruned; extend it with --skip-dir NAME or disable it with
---no-default-skip-dirs. - Single read: each candidate file is read
-exactly once (2.0 stat'ed, then is_binary() re-read, then read_bytes()
-again).
-Binary sniff is now an in-memory NUL-byte check on the raw buffer. -
-Prefilter ("fast scan"): when SEARCH is a literal ASCII string (the
-default non-regex mode), a byte-level `probe in raw` test runs before
-decoding and regex work.
-Files that cannot match are skipped without decoding.
-The probe is conservative: it is only used when it provably cannot
-produce false negatives (ASCII literal, no BOM/NUL in raw).
-`--no-fast-scan` disables it. - subn() instead of finditer()+sub() in
-the non-interactive path (one scan instead of two). - Parallelism: -j
-N>1 now uses a ProcessPoolExecutor (GIL-free), falling back to threads
-if process pools are unavailable (e.g. restricted termux/Android). -
-The undo journal is written once at the end of the run instead of a
-read-modify-write of the whole JSON file per modified file (O(N) vs
-O(N^2)). - cli output: mp mode uses executor.map, which also makes
-output order stable.
+FUNCTIONAL REQUIREMENTS
+- Exit codes: EXIT_OK=0, EXIT_NO_MATCH=1, EXIT_USAGE=2, EXIT_IO=3, EXIT_ABORT=4.
+- main(argv: Sequence[str] | None = None) -> int first validates, via _fail(msg,
+  code=EXIT_USAGE) which prints "error: {msg}" to stderr and raises SystemExit(code):
+  --fixed-strings + --regex; more than one of -i/-s/-S; -l + -L; --dry-run + --write.
+- Config: _load_config(Path(args.config) if given) else search ".replacerrc"
+  (DEFAULT_CONFIG_FILENAME) in the CWD then every parent; parse as TOML when the
+  suffix is ".toml" or empty and _toml is available, else as JSON; keys are
+  hyphen-normalized to underscores (_normalize_config); unreadable/invalid -> {}.
+- Merge helpers over config: booleans OR (_b), three-way bool with CLI winning (_tb),
+  string/int with CLI winning (_s/_i), list with CLI winning (_l). Effective values:
+  undo_journal; color (default "auto", validated); symlink_policy (default "skip",
+  validated; follow-symlinks or policy "follow" make both follow); backup +
+  backup_dir (backup_dir without backup implies backup ".bak"); ignore_file
+  (defaults to ".replacer_ignore" in the CWD when it exists, unless --no-ignore or
+  config no_ignore); jobs (default 1, clamped to >= 1); prompt forces jobs=1 with
+  stderr note "--prompt with --jobs>1 unsupported; forcing jobs=1" when jobs > 1;
+  dry_run = args.dry_run or config dry_run, unless --write; --diff forces dry_run;
+  include_hidden default True; max_filesize default 10*1024*1024; context default 20;
+  search from arg or config; neither search nor rules file -> _fail("provide SEARCH
+  or --rules"). opts.files = -f/config files + positional paths.
+- --undo requires --undo-journal, then returns _do_undo(Path(journal)).
+- --require-clean-git: run "git status --porcelain" (subprocess, capture output);
+  non-clean or git failure-other-than-missing aborts: print "Working tree is not
+  clean; aborting" to stderr, return EXIT_ABORT (git binary missing counts as clean).
+- rules = _build_rules(opts); empty -> print "No rules to apply" to stderr, return
+  EXIT_USAGE.
+- opts.files == ["-"] -> stdin mode (_process_stdin): read sys.stdin fully, apply
+  every rule via pattern.subn(fn or empty-string deleter, count=rule.max_count or 0);
+  with --check return EXIT_OK when the text changed else EXIT_NO_MATCH; otherwise
+  write the result to stdout and return EXIT_OK.
+- --confirm with a non-dry run: print "Proceed with modifications? [y/N] " (no
+  newline) to stderr; an answer other than y/yes returns EXIT_ABORT.
+- Dry run prints the yellow banner "--- DRY RUN (no files will be modified) ---"
+  (unless --json) before processing.
+- Serial mode (jobs == 1): for each candidate file, run _file_allowed; rejected files
+  yield FileResult(skipped=True, reason="filtered"); accepted files run _process_one
+  with the shared prompt_state; with --verbose, print "skip {path}: {reason}" (yellow)
+  to stderr for every skipped result.
+- Parallel mode (jobs > 1): parent-side fast scan when safe (not --no-fast-scan, not
+  regex/word/remove/ignore-case/smart-case, search non-empty and ASCII): read each
+  allowed file once; binary -> FileResult(reason="binary"); probe miss ->
+  reason="prefilter"; hits are dispatched to workers WITH their raw bytes. Run
+  concurrent.futures.ProcessPoolExecutor(max_workers=jobs).map(_work, wargs,
+  chunksize=8); on (OSError, ImportError, ValueError) print "process pool unavailable
+  ({exc}); using threads" to stderr and retry with ThreadPoolExecutor(submit +
+  as_completed; a raised exception becomes FileResult(reason="error: {exc}")).
+- After processing, append all collected undo entries to the journal in one write
+  (_append_journal_entries).
+- Output: --json prints {"files_scanned", "files_skipped", "files_changed",
+  "files_matched", "elapsed_seconds" (round 3), "results": [{"path", "matches",
+  "changed", "skipped", "reason", "diff"}...]} with indent=2. --stats (unless --json)
+  prints a cyan line preceded by a blank line: "Stats: scanned={a} skipped={b}
+  matched={c} changed={d} elapsed={e:.2f}s".
+- Final exit: --check -> EXIT_OK when any file matched else EXIT_NO_MATCH;
+  --exit-code -> (dry run: matched; otherwise: changed) else EXIT_NO_MATCH;
+  otherwise EXIT_OK.
 
-Safety - .py/.pyi files are syntax-checked with ast.parse before being
-written: a replacement that turns valid Python into invalid Python is
-refused (reason=py_syntax).
-Only regressions are blocked - if the original file was already
-invalid the write is allowed. - Atomic writes, backups and the undo
-journal are kept from 2.0.
-Journal now accepts both the old single-JSON format and
-newline-delimited JSON.
+FILE PROCESSING (_process_one(path, rules, opts, root, prompt_state, pre_meta=None,
+pre_raw=None) -> FileResult)
+- Read once: use pre_meta when given; else raw = pre_raw or path.read_bytes() (OSError
+  -> skipped reason "unreadable"); worker-side fast probe (_fast_probe_is_safe) whose
+  miss -> skipped reason "prefilter"; decode via _decode_meta (None -> "unreadable").
+- Decoding (_decode_meta): BOM prefix -> "utf-8-sig"; else try "utf-8"; on
+  UnicodeDecodeError use charset_normalizer from_bytes(raw).best() when available
+  (its encoding, else "latin-1"); final decode failure (UnicodeDecodeError or
+  LookupError) -> None. Returns (text, encoding, had_bom, raw).
+- Fast probe (_fast_probe_is_safe(search, opts, raw, enc)): returns the ASCII-encoded
+  search bytes only when the mode is plain (not no_fast_scan/regex/word/remove/
+  ignore_case/smart_case), the search is non-empty pure-ASCII, the encoding (when
+  known) is UTF-8 family or latin-1/iso-8859-1/ascii/us-ascii, and the first 8 KiB of
+  raw contains no NUL byte; otherwise None (caller must fully process).
+- Rules application: for each rule, replacement fn = _make_replacement_fn(rule):
+  expand backreferences with match.expand(text) unless rule.literal (re.error
+  suppressed); then preserve_case mirrors the matched text's shape (_apply_case: all
+  upper -> upper, all lower -> lower, leading capital -> capitalize first letter,
+  else unchanged); then upper/lower/capitalize flags. Non-interactive path uses
+  pattern.subn(fn, text, count=rule.max_count or 0) (max_count 0 means unlimited,
+  inherited re.sub semantics); --remove substitutes empty strings. Prompt mode (only
+  when jobs == 1): iterate matches with finditer; for each, show
+  "{path}:{line}\n  {context}\nApply? [y]es/[n]o/[a]ll/[q]uit: " on stderr (context =
+  opts.context characters around the match with newlines replaced by spaces; line =
+  1-based via counting "\n" before the offset); y applies, n skips, a applies this and
+  all later matches in all files, q sets quit (result skipped reason "prompt_quit").
+- Report-only modes return before writing: --check; -l prints matching paths (unless
+  --json); -L prints non-matching paths; -c prints "{path}:{count}".
+- Zero matches or unchanged text -> skipped reason "unchanged". Changed results:
+  --diff builds and prints a unified diff (_make_diff: n = max(0, context // 20)
+  context lines, fromfile/tofile both str(path)); dry run prints "[DRY] {path}:
+  {n} match(es)" unless quiet/diff/json; nothing is written.
+- Writes: encode with the detected encoding (failure -> skipped "encode: {exc}");
+  .py/.pyi syntax guard unless --no-py-check and the edit is not provably neutral:
+  neutral means neither the search text nor any non-empty replacement contains any of
+  the risky characters double quote, single quote, backtick, hash, backslash,
+  newline, "(", ")", "[", "]", "{", "}", ":", ";", "=" (_PY_RISKY); when not neutral,
+  if ast.parse(new) fails while ast.parse(original) succeeded -> skipped reason
+  "py_syntax" plus red stderr "Refusing to write {path}: result is invalid Python"
+  (unless quiet). Backups: --backup-dir copies the raw bytes to backup_dir/relative
+  path (fallback: file name only), else --backup SUFFIX writes "{name}{suffix}".
+  Undo journaling: blob directory = journal path + ".d" (UNDO_BLOB_DIR_SUFFIX); blob
+  name = first 16 hex chars of sha256("{path}:{time_ns()}"); write the raw bytes as
+  the blob and record JournalEntry(path, blob, old_hash=sha256(raw), new_hash=
+  sha256(new_bytes), ts=time.time()); OSError -> "Journal write failed for {path}:
+  {exc}" on stderr. Finally _atomic_write(path, new_bytes) (OSError -> skipped
+  "write: {exc}"); success prints "Updated: {path}" unless quiet.
 
-Fixes (bugs found in 2.0) - 2.0 passed `count=rule.max_count or 0` to
-re.sub: max_count=0 meant "unlimited" (inherited re.sub semantics) -
-documented, kept. - 2.0 counted files_skipped only for futures that
-had already completed in thread mode; every yielded file is now
-counted. - 2.0's --jobs used a ThreadPoolExecutor, which gives no
-speedup for CPU-bound regex/decode work under the GIL; see ProcessPool
-above. - 2.0 re-read every file for is_binary(); see single-read
-above. - Options.write existed but was never used beyond the
-mutual-exclusion check; kept for config compatibility.
+FILTERS, DISCOVERY, IGNORE
+- _file_allowed(path, opts, root, st=None, raw=None): symlink policy (skip -> False;
+  error -> print "Error: symlink encountered: {path}" to stderr and False); regular
+  files only; size <= max_filesize; hidden names (leading ".") only when
+  include_hidden; globs: include only when any glob matches name, root-relative path
+  or full path (fnmatch); excludes: drop on any match (same three targets); --type:
+  suffix must be in the union of TYPE_MAP entries for the given types; binary sniff:
+  NUL byte in the first 8192 bytes (_NULL_SCAN_LIMIT) of raw (or a fresh read) -> not
+  allowed.
+- TYPE_MAP (exact): py {".py",".pyi"}; js {".js",".mjs",".cjs",".jsx"}; ts
+  {".ts",".tsx"}; rs {".rs"}; go {".go"}; c {".c",".h"}; cpp {".cpp",".cc",".cxx",
+  ".hpp",".hh",".hxx"}; java {".java"}; kt {".kt",".kts"}; rb {".rb"}; php {".php"};
+  html {".html",".htm"}; css {".css",".scss",".sass",".less"}; md {".md",".markdown"};
+  json {".json"}; yaml {".yaml",".yml"}; toml {".toml"}; xml {".xml",".svg"}; sh
+  {".sh",".bash",".zsh"}; txt {".txt",""}.
+- _walk_dir(root, opts, ignore_patterns, start_depth): iterative DFS with an explicit
+  stack over os.scandir; skip directories whose name is in the effective skip set
+  (frozenset(opts.skip_dirs) when --no-default-skip-dirs, else SKIP_DIRS union
+  opts.skip_dirs); skip hidden entries unless include_hidden; apply ignore patterns;
+  directory entries follow symlinks only when requested, respect --max-depth
+  (children of a directory at depth >= max_depth are not descended), and are
+  deduplicated by resolved path (cycle-safe); non-directory entries are yielded.
+- _iter_files(opts): --files-from ("-" reads NUL-free newline-separated paths from
+  stdin, else from the file; unreadable -> "Cannot read files-from: {exc}" and stop);
+  else the opts.files list ("-" entries are ignored; files/symlinks yielded
+  directly; directories walked from depth 0; missing -> "Skip (not found): {p}" on
+  stderr); else walk the CWD.
+- Ignore file (_load_ignore_patterns + _is_ignored): one glob per line, blank lines
+  and lines starting with "#" skipped; last-wins matching with "!" negation and
+  trailing "/" stripped; a pattern matches the root-relative path or the file name.
 
-"""
+RULES AND PATTERNS
+- _build_pattern(search, opts): flags re.IGNORECASE when ignore_case or (smart_case
+  and the search has no uppercase); re.MULTILINE | re.DOTALL when multiline; the
+  source is the raw search when --regex else re.escape(search); --word wraps it in
+  word boundaries ("\b" on both sides). Compile errors _fail("invalid pattern:
+  {exc}", EXIT_USAGE).
+- _build_rules(opts): --rules delegates to _load_rules_file; else the replacement is
+  opts.replace, "" with --remove, or the contents of --replace-from (unreadable ->
+  _fail("cannot read --replace-from: {exc}")); --env expands "$VAR" and "${VAR}"
+  against os.environ (unset variables stay literal); one Rule is returned.
+- Rules file (TOML then JSON fallback; "rules" or "rule" key, a dict becomes a
+  one-element list): each entry needs "search" (or "pattern"); "replace" (or
+  "replacement", default ""); "regex" defaults True (rules files are regex by
+  default, the opposite of the CLI); optional ignore_case, multiline, word,
+  preserve_case, upper, lower, capitalize, literal_replace, max_count. Invalid
+  patterns print "Bad rule pattern: {src!r}" to stderr and are skipped.
+
+UNDO JOURNAL
+- Format: JSON list of JournalEntry dicts at the --undo-journal path; blobs (original
+  raw bytes) live in a sibling directory named "{journal}.d" (UNDO_BLOB_DIR_SUFFIX
+  ".d"); written once per run by _append_journal_entries (read existing entries,
+  append, rewrite with json.dumps(..., indent=2)); _read_journal accepts both a
+  single JSON list and newline-delimited JSON, skipping bad entries.
+- _do_undo(journal_path) -> int: missing journal -> "No journal at {path}" (stderr),
+  EXIT_IO; empty -> "Empty journal at {path}", EXIT_IO. Walk entries newest-first;
+  missing blob -> "Missing blob: {blob}"; a file whose current sha256 differs from
+  the recorded new_hash -> "Skip (modified since): {path}"; otherwise atomically
+  write the blob bytes (OSError -> "Restore failed {path}: {exc}"). Prints
+  "Restored {n} file(s)" and returns EXIT_OK.
+
+PUBLIC INTERFACE (module top level; exact)
+- Constants: EXIT_OK, EXIT_NO_MATCH, EXIT_USAGE, EXIT_IO, EXIT_ABORT (0-4);
+  UNDO_BLOB_DIR_SUFFIX=".d"; DEFAULT_CONFIG_FILENAME=".replacerrc";
+  DEFAULT_IGNORE_FILENAME=".replacer_ignore"; VERSION="replacer-pure 2.1";
+  PY_SUFFIXES=frozenset({".py", ".pyi"}); TYPE_MAP; _color_lock (threading.Lock);
+  _NULL_SCAN_LIMIT=8192; _ANSI_CODES {red 31, green 32, yellow 33, blue 34, magenta
+  35, cyan 36, bold 1}; _PY_RISKY (see above); _detect_encoding_fn (callable or None).
+- Type aliases: PromptState = dict[str, bool]; ReadMeta = tuple[str, str, bool,
+  bytes] (text, encoding, had_bom, raw); WorkerArgs = tuple[str, list[Rule], Options,
+  str, bytes | None, bool].
+- class JournalEntry(TypedDict): path: str; blob: str; old_hash: str; new_hash: str;
+  ts: float.
+- @dataclass Options - fully resolved run options (CLI + config merged) with fields:
+  search="", replace="", regex=False, ignore_case=False, smart_case=False,
+  word=False, multiline=False, remove=False, dry_run=False, apply=False,
+  files/globs/excludes/types/skip_dirs=list, include_hidden=True,
+  follow_symlinks=False, symlink_policy="skip", max_depth=None,
+  max_filesize=10*1024*1024, ignore_file=None, no_ignore=False,
+  preserve_case=False, upper=False, lower=False, capitalize=False,
+  env_expand=False, replace_from=None, literal_replace=False, max_count=None,
+  prompt=False, backup=None, backup_dir=None, undo_journal=None, undo=False,
+  require_clean_git=False, confirm=False, diff=False, color="auto", quiet=False,
+  verbose=False, json_out=False, count=False, stats=False,
+  files_with_matches=False, files_without_match=False, context=20, exit_code=False,
+  check=False, jobs=1, rules_file=None, files_from=None, encoding=None,
+  no_py_check=False, no_fast_scan=False, no_default_skip_dirs=False. (apply is kept
+  for config compatibility only.)
+- @dataclass Rule: pattern: re.Pattern[str]; replacement: str; preserve_case=False;
+  upper=False; lower=False; capitalize=False; max_count: int | None = None;
+  literal=False.
+- @dataclass FileResult: path: str; matches=0; changed=False; skipped=False;
+  reason: str | None = None; diff: str | None = None; undo_entry:
+  JournalEntry | None = None.
+- Key functions: _colorize(text, color, when) -> str (ANSI wrap chr(27)+"[{code}m"+
+  text+chr(27)+"[0m"; "never" plain; "auto" plain when stdout is not a TTY or
+  NO_COLOR is set); _safe_print(*a, **k) (print under _color_lock);
+  _apply_case(matched, replacement); _make_replacement_fn(rule);
+  _build_pattern(search_text, opts); _looks_binary(raw); _decode_meta(raw, encoding);
+  _read_with_meta(path, encoding); _fast_probe_is_safe(...); _make_diff(path, old,
+  new, context); _file_allowed(path, opts, root, *, st=None, raw=None);
+  _load_ignore_patterns(opts); _is_ignored(path, patterns, root); _walk_dir(root,
+  opts, ignore_patterns, start_depth); _iter_files(opts);
+  _append_journal_entries(journal_path, entries); _read_journal(journal_path);
+  _do_undo(journal_path); _git_is_clean(); _prompt_decision(path, line_no, context);
+  _line_of(text, pos); _atomic_write(path, data); _edit_syntactically_neutral(search,
+  replacements); _py_check_ok(new_text, path); _process_one(...); _work(args);
+  _process_stdin(rules, opts); _normalize_config(data); _load_config(path);
+  _load_rules_file(path); _build_rules(opts); _fail(msg, code=EXIT_USAGE) -> NoReturn
+  (prints "error: {msg}" to stderr, raises SystemExit(code)); _build_parser();
+  main(argv=None) -> int.
+- _atomic_write(path, data): tempfile.mkstemp(prefix=".replacer_", dir=path.parent),
+  write, copystat from the original (OSError suppressed), os.replace; unlink the
+  temp file on any failure and re-raise.
+- _work(args) (pool worker): unpacks WorkerArgs; not allowed ->
+  FileResult(reason="filtered"); else _process_one with a fresh empty prompt_state.
+- Entry point: "if __name__ == '__main__': raise SystemExit(main())".
+
+EDGE CASES & ERROR HANDLING
+- Unreadable/undecodable files are skipped with reason "unreadable"; oversized,
+  non-regular, hidden, excluded, type-mismatched and binary files with "filtered" or
+  "binary"/"prefilter" as described; no run aborts on per-file errors.
+- The .py guard only blocks regressions: files that were already syntactically
+  invalid remain writable.
+- Re-encoding failures (UnicodeEncodeError/LookupError) skip the write with reason
+  "encode: {exc}".
+- --undo restores only files whose current sha256 equals the recorded post-write
+  hash; everything else is reported and skipped.
+- Symlinked directories are pruned during descent unless followed; symlinked files
+  are subject to the symlink policy.
+- Prompt mode is single-threaded by force; EOF on stdin answers "q".
+- Traversal is cycle-safe (resolved-path dedupe) and OSError-tolerant per directory.
+
+NON-FUNCTIONAL
+- Determinism: executor.map preserves input order for output; every file is read at
+  most once per mode (single-read design).
+- Performance: literal-bytes prefilter skips decoding for provably non-matching
+  files (only when it cannot produce false negatives: ASCII literal, no NUL);
+  process pools preferred (GIL-free), thread fallback for restricted environments;
+  journal written once per run (O(N) appends, not O(N^2) rewrites).
+- Atomicity: all writes go through mkstemp + os.replace with metadata copied via
+  copystat; blobs and journal written before/around the file write so undo is
+  always possible after a successful run.
+- Output uses _safe_print (lock) so parallel workers never interleave lines; color
+  honors NO_COLOR and TTY detection in auto mode."""
 
 from __future__ import annotations
 import argparse

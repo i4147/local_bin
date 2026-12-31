@@ -1,18 +1,158 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Create a redacted, shareable Markdown or ZIP report from a local
-command.
+r"""PROMPT: repro.py -- "repro", a CLI that runs a local command, captures
+its bounded stdout/stderr, and produces a redacted, shareable Markdown report (optionally
+wrapped in a ZIP) with git/dependency/environment context, plus a hardened "inspect"
+subcommand that safely prints report.md from such archives.
 
-Exit codes: 0 The command succeeded.
-1–125 The command's exit code, unchanged.
-126 The command could not be started (for example, permission denied).
-127 The command executable was not found.
-128+N The command was terminated by signal N.
-130 The run was interrupted with Ctrl-C.
-2 repro encountered invalid arguments or an output/inspection error.
+PURPOSE & SCOPE
+- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python");
+  stdlib only. Subcommands: run (default workflow) and inspect; a "subcommand" is required.
+- Exit-code contract (documented in the module docstring AND the argparse epilog): 0 command
+  succeeded; 1-125 the command's exit code unchanged; 126 command could not start; 127
+  executable not found; 128+N terminated by signal N; 130 interrupted (Ctrl-C); 2 repro's own
+  argument/output/inspection errors. The epilog text uses an en dash chr(8211) in "1-125"
+  (rendered "1" + chr(8211) + "125").
+- Privacy posture: heuristic secret redaction is ON by default; --no-redact is an explicit
+  opt-out; reports are written with 0600 permissions and never overwrite without --force.
 
-"""
+PUBLIC INTERFACE (exact)
+- Constants: OUTPUT_LIMIT_BYTES: int = 1_048_576 (per stream); DEPENDENCY_FILE_LIMIT_BYTES:
+  int = 262_144; ENV_VALUE_LIMIT_BYTES: int = 8_192; MAX_ARCHIVE_REPORT_BYTES: int =
+  10 * 1024 * 1024; GIT_TIMEOUT_SECONDS: float = 3.0; DEPENDENCY_FILES: tuple = (pyproject.
+  toml, requirements.txt, requirements-dev.txt, requirements-test.txt, Pipfile, Pipfile.lock,
+  poetry.lock, uv.lock, pdm.lock, setup.cfg, setup.py, tox.ini); ENV_KEY_RE = ^[A-Za-z_]
+  [A-Za-z0-9_]*$; SECRET_OPTION_RE = (?i)(?:api[_-]?key|access[_-]?key|client[_-]?secret|
+  secret|token|password|passwd|pwd|credential|private[_-]?key).
+- REDACTION_PATTERNS: tuple of compiled regexes applied in order, each with a fixed
+  replacement: (1) verbose+icase assignment pattern (\b(?:api[_-]?key|access[_-]?key|
+  client[_-]?secret|secret|token|password|passwd|pwd|credential|private[_-]?key)\b\s*[:=]
+  \s*)(["']?)([^\s,;'"<>]+) -> r"\1[REDACTED]"; (2) (?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+ ->
+  r"\1[REDACTED]"; (3) \b(AKIA)[A-Z0-9]{16}\b -> "[REDACTED TOKEN]"; (4)
+  \b(gh[pousr]_[A-Za-z0-9_]{20,})\b -> "[REDACTED TOKEN]"; (5) (?is)-----BEGIN [^-]*PRIVATE
+  KEY-----.*?-----END [^-]*PRIVATE KEY----- -> "[REDACTED PRIVATE KEY]"; (6)
+  (?i)(https?://[^:/\s]+:)[^@/\s]+(@) -> r"\1[REDACTED]\2".
+- @dataclass(frozen=True) CapturedStream(data: bytes, discarded_bytes: int).
+- @dataclass(frozen=True) CommandResult(result_code: int, stdout: CapturedStream, stderr:
+  CapturedStream, launch_error: str | None, interrupted: bool) -- result_code is the
+  CLI-compatible code (127 missing executable, 126 other launch failures, 128+signal).
+- redact_text(text: str, enabled: bool = True) -> str: identity when disabled; otherwise
+  apply every REDACTION_PATTERNS pattern with its replacement.
+- redact_arguments(arguments: Sequence[str], enabled: bool = True) -> list[str]: identity
+  copy when disabled; otherwise: a "-...=value" argument whose key part matches
+  SECRET_OPTION_RE becomes "{key}=[REDACTED]"; a "-..." argument matching SECRET_OPTION_RE
+  is kept and the NEXT argument is replaced with "[REDACTED]"; every other argument passes
+  through redact_text.
+- _read_capped(stream: BinaryIO, limit: int, storage: bytearray, discarded: list[int]) ->
+  None: read 64 KiB chunks until EOF, retaining at most `limit` bytes in storage and
+  counting everything beyond it in discarded[0]; the child keeps running after the cap.
+- _capture_command(arguments: Sequence[str]) -> CommandResult: subprocess.Popen with
+  stdin=None, both pipes, shell=False. Launch errors map to 127 ("Command executable was
+  not found." on FileNotFoundError), 126 ("Command could not be started because permission
+  was denied." on PermissionError, "Command could not be started." on other OSError) with
+  empty captures. Two daemon reader threads drain stdout/stderr via _read_capped. On
+  KeyboardInterrupt during wait(): terminate the child, wait up to 3 s, then kill, and mark
+  interrupted with code 130. Final result code: 130 when interrupted, 128 + abs(code) for
+  negative return codes (signals), else the return code.
+- _decode(data: bytes, redact: bool) -> str: UTF-8 decode with errors="replace", then
+  redact_text.
+- _fenced(text: str) -> str: a backtick fence longer than the longest backtick run in the
+  text (minimum 3), text.rstrip() inside: "{fence}\n{text}\n{fence}".
+- _stream_section(name: str, captured: CapturedStream, redact: bool) -> str: "## {name}\n\n
+  {fenced text}"; when bytes were discarded append the notice "[repro truncated {n}
+  additional bytes; the per-stream capture limit is {OUTPUT_LIMIT_BYTES} bytes.]"
+- _git_context(cwd: Path) -> str: run (3 s timeout, DEVNULL stdin/stderr) "git branch
+  --show-current" and "git rev-parse HEAD" (stdout capped at 4096 bytes, stripped, only when
+  returncode 0 and nonempty), rendering "- **Branch:** `{value}`" / "- **Commit:**
+  `{value}`" with redaction; then "git status --porcelain --untracked-files=no" renders
+  "- **Tracked working-tree status:** changes detected" or "... clean" plus "- Untracked
+  files are not included in this status."; no details -> "Unavailable (Git not found or not
+  a repository).".
+- _dependency_context(cwd: Path, redact: bool) -> str: for each DEPENDENCY_FILES name in the
+  cwd: skip symlinks and non-files; read up to 256 KiB + 1 byte; truncated content gets
+  "[repro truncated this dependency file at 256 KiB.]"; sections are "### `{filename}`\n\n
+  {fenced}"; empty -> "No supported dependency files found.".
+- _environment_context(keys: Sequence[str], redact: bool) -> str: no keys -> "Not collected.
+  Use `--include-env KEY1,KEY2` to opt in."; per key: "[not set]" when missing from
+  os.environ, else the value capped at 8 KiB (UTF-8 bytes) with " [truncated at 8 KiB]"
+  appended when truncated, rendered as "- `{key}`: {fenced value}".
+- _build_report(arguments, result: CommandResult, started_at: datetime, elapsed_seconds:
+  float, include_env: Sequence[str], redact: bool) -> str: Markdown sections in order: "#
+  Local command reproduction report"; a blockquote warning to review before sharing and that
+  --no-redact disables redaction; "## Command" with the redacted argv as JSON (indent=2,
+  ensure_ascii=False) and the shlex.join rendering, both fenced; "## Run" bullets:
+  **Started:** ISO timestamp, **Elapsed:** "{:.3f} seconds", **Result code:**, **Python:**
+  (sys.version first token, redacted), **Platform:** (platform.platform(), redacted),
+  **Working directory:** fenced cwd; "## Git"; "## Selected environment variables"; "##
+  Dependency files"; "## Standard output" and "## Standard error" via _stream_section; plus
+  "## Launch note" (redacted launch_error) and "## Interruption" ("The run was interrupted.
+  The child process was asked to stop.") when applicable; joined with "\n", rstripped, plus
+  a final "\n".
+- _safe_archive_name(name: str) -> bool: reject empty names, backslashes, absolute paths,
+  empty/./.. components (PurePosixPath), and a ":" in the first component (drive-like).
+- _make_archive(report: str) -> bytes: in-memory ZIP (ZIP_DEFLATED) with a single
+  zipfile.ZipInfo("report.md") whose external_attr is (stat.S_IFREG | 0o600) << 16.
+- _write_output(path: Path, data: bytes, force: bool) -> None: parent directory must exist
+  (else OSError "The output directory does not exist."); write via tempfile.mkstemp(prefix
+  ".repro-", dir=parent), chmod 0600, write + flush + fsync; with force use os.replace
+  (atomic overwrite), otherwise os.link + unlink of the temp file (atomic no-overwrite that
+  raises FileExistsError when the target exists); chmod the final path 0600 (OSError
+  suppressed); finally unlink the temp file if it still exists.
+- _parse_env_keys(value: str) -> list[str]: empty/whitespace -> []; comma-separated
+  stripped nonempty keys; every key must fully match ENV_KEY_RE else ValueError
+  "Environment variable names must be valid identifiers."; deduplicate preserving order.
+- run_command(args: argparse.Namespace) -> int: drop a leading "--" from the command;
+  empty command -> stderr "repro: provide a command after `--`." and 2; env-key parse
+  errors -> stderr "repro: {error}" and 2; output path = --output or the default
+  ("repro-report.zip" for zip format else "repro-report.md"); capture timing with
+  time.monotonic around _capture_command; build the report (redact = not --no-redact);
+  zip-format output goes through _make_archive else UTF-8 bytes; write via _write_output --
+  FileExistsError -> stderr "repro: {output} already exists; choose another path or pass
+  --force." and 2; OSError -> stderr "repro: could not write the report to {output}. Check
+  the path and permissions." and 2 (deliberately generic, no exception details); then print
+  "Report written to {output}" and "Review the report for sensitive information before
+  sharing." and return result.result_code.
+- inspect_archive(args: argparse.Namespace) -> int: open the ZIP; every member must pass
+  _safe_archive_name ("unsafe archive path") and not be a symlink (external_attr >> 16 with
+  stat.S_ISLNK -> "symlinks are not allowed"); must contain report.md ("archive does not
+  contain report.md"); its declared size and a MAX_ARCHIVE_REPORT_BYTES + 1 read must both
+  stay within the limit ("report.md exceeds the inspection size limit"); any OSError/
+  BadZipFile/RuntimeError/ValueError -> stderr "repro: cannot inspect this archive. It may
+  be invalid, unsafe, or missing report.md." and 2; otherwise write the UTF-8 (replace)
+  decoded report to stdout and return 0.
+- build_parser() -> argparse.ArgumentParser; main(argv: Sequence[str] | None = None) -> int
+  (parse and return int(args.handler(args))); __main__ guard: raise SystemExit(main()).
+
+CLI SURFACE (argparse; prog "repro"; description "Create a redacted Markdown or ZIP report
+from a local command run."; epilog documenting the exit codes above)
+- Subparsers dest="subcommand", required=True.
+- run: -o/--output ("report path (default: repro-report.md/.zip)"); -f/--format choices
+  ("markdown", "zip") default "markdown" ("report format (default: markdown)"); -F/--force
+  store_true ("allow overwriting the output"); -i/--include-env default "" metavar
+  "KEY1,KEY2" ("include only these environment variables (values are still redacted)");
+  -n/--no-redact store_true ("disable automatic secret redaction (explicit privacy
+  opt-out)"); positional command with nargs=argparse.REMAINDER ("command and arguments;
+  place them after `--`"); handler run_command.
+- inspect: positional archive ("ZIP archive to inspect"); handler inspect_archive.
+
+EDGE CASES & ERROR HANDLING
+- Oversized streams are drained (child never blocks) but truncated with an explicit notice;
+  both streams are capped independently.
+- Interrupted runs still produce a report, marked interrupted, exit 130.
+- Launch failures (127/126) produce a report with a "Launch note" section and the mapped
+  exit code.
+- Output writing never overwrites silently (atomic link) and never leaks paths in errors.
+- Malicious archives (traversal, absolute, drive-like, backslash, symlink members, oversized
+  or missing report.md) are rejected by inspect without extraction.
+- Empty --include-env collects nothing; invalid env names exit 2 with the exact message.
+
+NON-FUNCTIONAL
+- Deterministic report layout; secret redaction applied uniformly to argv, streams, env
+  values, git output, and launch errors.
+- Bounded memory: 1 MiB per stream, 256 KiB per dependency file, 8 KiB per env value, 10 MiB
+  inspection cap.
+- Atomic, permission-hardened (0600) writes with fsync; no shell interpolation anywhere
+  (Popen with a list, shell=False)."""
 
 from __future__ import annotations
 import argparse

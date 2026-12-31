@@ -1,15 +1,126 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Check local Markdown links and heading anchors in a repository.
+r"""PROMPT: markdown-lint.py, a CLI that checks local Markdown
+links and heading anchors across a repository using markdown-it-py.
 
-Requires Python 3.11+ and markdown-it-py: python -m pip install
-markdown-it-py
+PURPOSE & SCOPE
+- Single-file CLI for Python 3.11+ (first line is the env-python shebang pointing at
+  /data/data/com.termux/files/usr/bin/env). It walks a repository's Markdown files,
+  parses each with markdown-it (commonmark preset), verifies that local links resolve
+  to existing Markdown sources (with MkDocs route awareness) and that fragment anchors
+  match a heading slug in the target file.
+- Third-party dep: markdown-it-py (class MarkdownIt; Token only under TYPE_CHECKING).
+  No PyYAML: the MkDocs config subset is parsed with regexes.
 
-Examples:
-    python doclink.py . python doclink.py docs/ --slug-fn mkdocs
+PUBLIC INTERFACE
+- MARKDOWN_SUFFIXES: set[str] = {".md", ".markdown", ".mdown", ".mkd"}.
+- IGNORED_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "node_modules",
+  "__pycache__", "site", "build", "dist"}.
+- @dataclass(frozen=True) MkDocsConfig with config_file: Path, docs_dir: Path,
+  use_directory_urls: bool.
+- @dataclass(frozen=True) Link with href: str, line: int.
+- @dataclass(frozen=True) Problem with source: Path, line: int, message: str.
+- _is_markdown(path: Path) -> bool: suffix.lower() in MARKDOWN_SUFFIXES.
+- _read_mkdocs_config(root: Path) -> MkDocsConfig | None: pick the first existing of
+  root/mkdocs.yml then root/mkdocs.yaml; return None when neither exists or reading
+  fails (OSError, UnicodeError); parse docs_dir with the regex
+  (?m)^\s*docs_dir\s*:\s*(['\"]?)([^#\r\n]*?)\1\s*(?:#.*)?$ keeping the default "docs"
+  when absent or empty; parse use_directory_urls with
+  (?m)^\s*use_directory_urls\s*:\s*(true|false)\s*(?:#.*)?$ (IGNORECASE; default True;
+  true when the matched value lowercased is "true"); docs_dir is
+  (root / value).resolve(). The use_directory_urls field is parsed and stored but not
+  otherwise consulted.
+- _github_slug(text: str) -> str: unicodedata.normalize("NFC", text).casefold().strip();
+  per character: whitespace -> "-", characters "-" and "_" kept, characters whose
+  unicodedata category starts with L, N or M kept, everything else dropped.
+- _mkdocs_slug(text: str) -> str: unicodedata.normalize("NFC", text).strip().lower();
+  whitespace -> "-", "-" and "_" kept, str.isalnum() characters kept, rest dropped.
+- _heading_text(token: Token) -> str: concatenate visible text from an inline token's
+  children: "text" and "code_inline" contribute child.content, "image" contributes
+  attrGet("alt") or "", "html_inline" contributes its content with all tags stripped
+  via re.sub(r"<[^>]*>", "", content).
+- _collect_links(tokens: list[Token]) -> list[Link]: for each "inline" token, line =
+  token.map[0] + 1 when token.map else 1; each "link_open" child contributes
+  Link(href=child.attrGet("href"), line=line) when the href attribute exists.
+- _collect_headings(tokens: list[Token], slug_fn: Any) -> set[str]: for each
+  "heading_open" token immediately followed by an "inline" token, compute
+  base = slug_fn(_heading_text(inline)); track a seen-count per base; the first
+  occurrence adds base; later duplicates add f"{base}_{n}" when slug_fn is
+  _mkdocs_slug else f"{base}-{n}" (n = 1-based duplicate number).
+- _markdown_files(root: Path) -> list[Path]: os.walk with dirnames pruned in place to
+  the sorted names not in IGNORED_DIRS; collect files whose suffix is a Markdown
+  suffix, resolved; return sorted list.
+- _inside_root(path: Path, root: Path) -> bool: True when path.relative_to(root)
+  succeeds else False.
+- _candidate_paths(source: Path, link_path: str, root: Path, mkdocs: MkDocsConfig |
+  None) -> list[Path]: unquote the link path; empty -> [source]; a leading "/" makes
+  the base root-relative (root / decoded.lstrip("/")), otherwise base is
+  source.parent / decoded; a private add(path) appends path.resolve() only when it is
+  inside root and not already present; add(base); when the base suffix is .html/.htm
+  and mkdocs exists, add(mkdocs.docs_dir / (base.stem + ".md")); when the base has no
+  suffix, add(base.with_suffix(".md")), add(base / "index.md"), add(base / "README.md")
+  and, with mkdocs, also the route variants add(route_base.with_suffix(".md")),
+  add(route_base / "index.md"), add(route_base / "README.md") where route_base =
+  mkdocs.docs_dir / decoded.lstrip("/").rstrip("/") (only when the route is non-empty).
+- _resolve_markdown_target(source, link_path, root, mkdocs) -> tuple[Path | None,
+  bool]: return the first candidate from _candidate_paths that is an existing Markdown
+  file, with False; otherwise compute the suffix of the unquoted path and return
+  (None, should_report) where should_report is True when the suffix is a Markdown
+  suffix, or the suffix is .html/.htm while a MkDocs config exists, or the path has no
+  suffix at all while a MkDocs config exists (site routes); anything else (arbitrary
+  assets, images) is not reported.
+- _parse_markdown(path: Path, parser: MarkdownIt) -> list[Token]:
+  parser.parse(path.read_text(encoding="utf-8")).
+- check_repository(root: Path, slug_choice: str | None = None) ->
+  tuple[list[Problem], str]: resolve root; read the MkDocs config; slug selection:
+  slug_choice "github" -> _github_slug, "mkdocs" -> _mkdocs_slug, otherwise _mkdocs_slug
+  when a MkDocs config exists else _github_slug; the chosen name ("github"/"mkdocs") is
+  returned alongside the problems. Parse every Markdown file once with
+  MarkdownIt("commonmark") collecting headings and links (read failures become
+  Problem(path, 1, f"could not read Markdown file: {error}") and skip the file). Then
+  for every link in every file: skip when urlsplit gives a scheme or netloc (external
+  URLs, mailto:, data:); fragment = unquote(parts.fragment), path = parts.path; resolve
+  the target; when no target and reporting is warranted append
+  Problem(source, line, f"Markdown link target does not exist: {link.href}"); when a
+  target exists and the link has a fragment, compare fragment.casefold() against the
+  target file's heading slugs casefolded and append
+  Problem(source, line, f"heading anchor #{fragment} not found in {relative_target}")
+  on mismatch, where relative_target is target.relative_to(root).as_posix(); missing
+  target files in the heading map are skipped.
+- main(argv: list[str] | None = None) -> int: argparse(description="Check local
+  Markdown links and heading anchors.") with positional roots (nargs="*",
+  default=["."], help "repository or documentation director(ies) to scan (default:
+  current directory, recursive)") and -s/--slug-fn (choices=("github", "mkdocs"), help
+  "override slug algorithm; otherwise detect mkdocs.yml/mkdocs.yaml"). For each root:
+  resolve; a non-directory prints f"doclink: not a directory: {root}" to stderr and
+  returns 2; run check_repository and print each problem as
+  f"{display_path}:{problem.line}: {problem.message}" (display path relative to the
+  root as posix, falling back to the full path). When any problems exist print
+  f"doclink: {total} problem(s) found (slug algorithm: {slug_name})" to stderr and
+  return 1; otherwise print f"doclink: no problems found (slug algorithm: {slug_name})"
+  to stdout and return 0.
 
-"""
+ENTRY POINT
+- Standard guard: if __name__ == "__main__": raise SystemExit(main()).
+
+ARCHITECTURE & ALGORITHMS
+- Two passes: parse all files once (headings and links per file), then validate the
+  link graph so anchors can point at any file, not just later ones.
+- urllib.parse unquote/urlsplit are imported inside the functions that use them.
+- Heading slug comparison is case-insensitive (casefold on both sides) because GitHub
+  and MkDocs ids are lowercase.
+
+EDGE CASES & ERROR HANDLING
+- Fragment-only links resolve against the current document (empty path -> source).
+- Links outside the repository root are dropped from candidates; unmappable non-
+  Markdown assets are never reported as broken.
+- Duplicate headings get -1/-2 (GitHub style) or _1/_2 (MkDocs style) suffixes in the
+  heading set; the slug function choice changes that separator.
+- Unreadable Markdown files are reported as problems at line 1 rather than crashing.
+
+NON-FUNCTIONAL
+- Pure read-only checker (writes nothing); deterministic traversal (sorted walk and
+  sorted file list); exit codes 0 (clean), 1 (problems), 2 (bad root argument)."""
 
 from __future__ import annotations
 import argparse

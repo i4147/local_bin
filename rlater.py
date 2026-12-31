@@ -1,29 +1,328 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-rlater - a local-first, terminal-native "read it later" app.
+r"""PROMPT: rlater.py -- "rlater", a local-first, terminal-native
+read-it-later CLI that saves URLs into a SQLite database, fetches and distills each page to
+a readable Markdown core (Readability-style extraction with a tiny forgiving HTML parser),
+and renders articles for reading in the terminal or a pager, with tagging, full-text search
+(SQLite FTS5 with substring fallback), archiving, export and backup subcommands.
 
-Save a URL into a local SQLite database, strip the page down to its
-readable core (Reader-Mode style), and read it later in your terminal
-through `less`.
+PURPOSE & SCOPE
+- Single-file CLI, Python 3.12+ (shebang "#!/data/data/com.termux/files/usr/bin/env python",
+  Termux-first). Stdlib plus loguru (configured at import, only stderr sink) plus
+  atomic_write imported from "dh", an external personal helper module (not in the repo;
+  provides atomic_write(path: Path, text: str, encoding: str) writing via temp file +
+  rename -- reimplement equivalently if unavailable).
+- State: single SQLite database at $RLATER_DB, else $XDG_DATA_HOME/rlater/rlater.db, else
+  ~/.local/share/rlater/rlater.db (default_db_path(); RLATER_DB value is expanduser'd).
+- At import: sys.setrecursionlimit(max(current, 4000)); loguru logger.remove() then
+  logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format
+  "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>").
+- Exit codes: 0 ok; 1 soft failure (fetch failures, unknown ids, no matches); 2 usage
+  errors via die(); 130 KeyboardInterrupt; 141 BrokenPipeError (stdout redirected to
+  /dev/null first).
 
-Requires Python 3.12+.
-Standard library only (SQLite FTS5 is used for search when your
-Python's SQLite build has it, which almost all do).
+MODULE CONSTANTS
+- __version__ = "1.0.0"; APP = "rlater"; WORDS_PER_MINUTE = 230.
+- DEFAULT_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0
+  rlater/1.0.0".
+- TRACKING_PARAM (re, IGNORECASE): ^(utm_.*|fbclid|gclid|dclid|msclkid|yclid|mc_cid|
+  mc_eid|igshid|ref_src|_hsenc|_hsmi|mkt_tok|oly_.*|vero_.*|spm|share)$.
+- URL_RE = https?://[^\s<>"'`]+ (IGNORECASE); META_CHARSET = <meta ... charset=...> over
+  the first 4096 raw bytes.
+- VOID = {area base br col embed hr img input link meta param source track wbr};
+  HEADINGS = h1..h6; AUTO_CLOSE = {p li dt dd tr td th option thead tbody}; P_CLOSERS =
+  {div ul ol table blockquote pre section article aside header footer nav figure form hr}
+  + HEADINGS; MAX_DEPTH = 120.
+- DROP_TAGS = {script style noscript template svg canvas iframe object embed button select
+  textarea input nav footer aside dialog audio video map datalist head title meta link
+  base}; NOISE_ROLES = {navigation banner contentinfo complementary search dialog};
+  NEG_TOKENS = {comment comments sidebar footer nav navbar navigation menu ad ads advert
+  advertisement promo share sharing social cookie cookies popup modal newsletter subscribe
+  subscription related breadcrumb breadcrumbs toolbar banner outbrain taboola sponsored
+  recommended}; POS_TOKENS = {article content post entry story body main text hentry prose};
+  TOKEN_SPLIT = [^a-z0-9]+; HIDDEN_STYLE = display:none|visibility:hidden (IGNORECASE);
+  SCORE_TAGS = {p pre td blockquote}; TAG_WEIGHT = {article: 10.0, div: 5.0, section: 3.0,
+  pre: 3.0, blockquote: 3.0, td: 3.0, form: -3.0, ul: -3.0, ol: -3.0, dl: -3.0, li: -3.0,
+  address: -3.0, th: -5.0}.
+- BLOCK_TAGS = {address article aside blockquote body center dd details div dl dt fieldset
+  figcaption figure footer form header hgroup html main nav section summary tbody thead
+  tfoot caption p table tr td th "#root"}; BLOCKISH = BLOCK_TAGS + HEADINGS + {ul ol li
+  pre hr}; MD_START = ^(#{1,6} |[-*+] |\d+[.)] |>|\||`{3}); HEADING_MARK = ^#{1,6} ;
+  LINK_RE = \[([^\]]+)\]\((https?://[^)\s]+)\); BULLET_RE = ^(\s*)([-*+]|\d+\.)\s+(.*)$;
+  QUOTE_PREFIX = ^(?:>\s?)+.
+- SNIP_OPEN = chr(2); SNIP_CLOSE = chr(3).
+- Non-ASCII literals used in output (specify via chr()): ellipsis chr(0x2026), middle dot
+  chr(0xB7), em dash chr(0x2014), bullet chr(0x2022), filled circle chr(0x25CF), star
+  chr(0x2605), heavy check chr(0x2713), heavy ballot X chr(0x2717), guillemets chr(0xAB)/
+  chr(0xBB), almost-equal chr(0x2248), horizontal box drawing chr(0x2500), vertical
+  chr(0x2502), double horizontal chr(0x2550), right single quote chr(0x2019) (inside the
+  count_words regex character class [\w'chr(0x2019)-]).
 
-Quick start ----------- rlater add https://example.com/some-article #
-save echo https://example.com/post | rlater add # pipe a URL in xclip
--o | rlater add -t to-read # or pbpaste on macOS curl -s URL | rlater
-add --html - URL # you fetched the HTML rlater ls # unread queue
-rlater read 3 # read #3 in $PAGER rlater read # read the oldest unread
-rlater search "sqlite wal" # full-text search rlater ls --ids -t
-python | xargs rlater archive # scripting-friendly
+PUBLIC INTERFACE - HELPERS
+- now_iso() -> datetime.now(UTC).isoformat(timespec="seconds").
+- die(message: str, code: int = 1) -> NoReturn: prints f"{APP}: {message}" to stderr,
+  raises SystemExit(code). warn(message) prints the same prefix, returns.
+- truncate(text, width): returns text unchanged when short, else
+  text[:max(width - 1, 0)] + chr(0x2026).
+- clean_ws(text) = " ".join(text.split()).
+- color_enabled(no_color_flag) = not flag and "NO_COLOR" not in os.environ and
+  sys.stdout.isatty(). Style(enabled): callable(text, *codes) wrapping text in
+  ESC[{";".join(codes)}m ... ESC[0m; no-op when disabled or text empty (codes used: "1"
+  bold, "2" dim, "4" underline, "36" cyan, "33" yellow).
+- terminal_width(requested: int | None): requested -> max(20, requested); else
+  $RLATER_WIDTH when all digits -> max(20, int); else
+  shutil.get_terminal_size((80, 24)).columns -> max(30, min(cols - 2, 80)).
+- page(text, enabled): ensure trailing newline; when not enabled or stdout not a tty just
+  write; else pager = $RLATER_PAGER or $PAGER or "less", shlex.split (ValueError ->
+  ["less"]), if argv empty or shutil.which(argv[0]) is None write plain; when the pager
+  basename is "less" append ["-R", "-F", "-i"]; run subprocess.Popen(argv, stdin=PIPE,
+  text=True, encoding="utf-8", env with LESSCHARSET defaulting to utf-8), feed text via
+  communicate (KeyboardInterrupt suppressed), then proc.wait() in a loop ignoring
+  KeyboardInterrupt so the pager can finish.
+- normalize_url(raw): strip; prepend "https://" when "://" absent; urlsplit; scheme
+  (lowercased) must be http/https and netloc non-empty else ValueError("empty URL") /
+  ValueError(f"not an http(s) URL: {raw!r}"); drop query params whose name matches
+  TRACKING_PARAM (keep_blank_values); rebuild with lowercased scheme and netloc, path or
+  "/", re-encoded query, empty fragment.
+- extract_urls(text): per non-empty, non-"#" line: URL_RE matches with trailing chars
+  ".,;:)]}>" stripped; else a line with no spaces and at least one "." is taken whole.
+- dedupe / dedupe_ints: order-preserving via dict.fromkeys.
+- normalize_tags(raw): split each item on ",", strip, lowercase, inner whitespace -> "-",
+  drop empties, dedupe.
+- decode_html(raw: bytes, declared: str | None = None): UTF-8 BOM -> utf-8-sig replace;
+  else try declared encoding, then <meta charset> from the first 4096 bytes, then utf-8;
+  return the first that codecs.lookup and decode accept; fallback utf-8 with replace.
+- fetch(url, opts: FetchOptions) -> Page: urllib Request with headers User-Agent
+  (opts.user_agent), Accept "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5,*/*;
+  q=0.1", Accept-Language "en;q=0.9,*;q=0.5", Accept-Encoding "gzip, deflate"; urlopen
+  with opts.timeout; content type must start "text/" or contain "xml" else FetchError
+  f"unsupported content type: {ct}"; read at most opts.max_bytes + 1 bytes, oversize ->
+  FetchError f"page larger than {N} MB"; transparently zlib-decompress gzip/x-gzip (wbits
+  MAX_WBITS|16) or deflate (MAX_WBITS) capped at max_bytes ("bad compressed response:
+  {exc}"); wrap HTTPError -> f"HTTP {code} {reason}", URLError -> f"{reason}",
+  TimeoutError/OSError -> f"{type}: {exc}". Returns Page(final_url=resp.geturl(),
+  text=decode_html(raw, charset), content_type).
+- reading_minutes(words) = max(1, math.ceil(words / WORDS_PER_MINUTE)).
+- slugify(text, limit=60): lowercase, [^a-z0-9]+ -> "-", strip "-", cut to limit,
+  fallback "article".
 
-Data lives in $RLATER_DB, or $XDG_DATA_HOME/rlater/rlater.db
-(~/.local/share/rlater/rlater.db).
-Run `rlater COMMAND -h` for details.
+PUBLIC INTERFACE - DATA TYPES
+- FetchError(Exception). FetchOptions (frozen, slots): timeout: float = 20.0; max_bytes:
+  int = 10 * 1024 * 1024; user_agent: str = DEFAULT_UA; jobs: int = 4. Page (frozen,
+  slots): final_url, text, content_type.
+- Node (dataclass, eq=False, slots): tag: str; attrs: dict[str, str]; parent: Node |
+  None; children: list[Node | str]; attr(name) -> attrs.get(name, "").
+- Extracted (slots): url, final_url, title, author, site, published, content, word_count.
+- Hit (frozen, slots): id, title, site, archived, snippet.
+- class Library: SQLite wrapper (see ARCHITECTURE).
 
-"""
+ARCHITECTURE & ALGORITHMS
+- HTML tree: TreeBuilder(HTMLParser(convert_charrefs=True)) builds Nodes under a
+  "#root". handle_starttag: pop the open element when the new tag is in AUTO_CLOSE and
+  equals the top tag, or the new tag is in P_CLOSERS and the top is "p"; attrs values
+  None -> ""; append under the top; push unless tag in VOID or stack depth >= MAX_DEPTH.
+  handle_endtag: ignore VOID tags; pop back to the nearest matching open tag if present.
+  handle_data: append non-empty strings.
+- Clutter pruning: is_noise(node, in_article) true when tag in DROP_TAGS, tag "header"
+  outside an article, "hidden" attribute present, aria-hidden="true", HIDDEN_STYLE in the
+  style attribute, role in NOISE_ROLES, or class/id tokens hit NEG_TOKENS without hitting
+  POS_TOKENS; article/main/body/html never noise. prune() recursively drops noise
+  children, propagating in_article or child.tag == "article".
+- Main-content detection (find_main): cached text_stats gives (stripped text length, text
+  length inside <a> subtrees) per node; link_density = link/total, 1.0 when total 0. For
+  every node with tag in SCORE_TAGS or (div with direct text >= 80) and total text >= 25:
+  points = 1.0 + min(length / 100.0, 3.0) added to the parent, grandparent and
+  great-grandparent divided by 1.0/2.0/3.0 (stopping at html/#root); each ancestor starts
+  from TAG_WEIGHT + 25.0 when its class/id tokens hit POS_TOKENS + 30.0 when
+  itemprop.lower() == "articlebody". Best = max score * (1 - link_density); no scores ->
+  body itself. Override: the largest <article> by text length wins when its length >= 400,
+  within [0.6, 1.5] x best length, and link density < 0.5.
+- Markdown rendering (Renderer(base_url)): walks the pruned tree emitting blocks
+  (kind, text) with kinds h / li / p / code / quote / table. flush() collapses
+  whitespace; headings "#"*level + " " + text; list items get marker "- " or "{n}. "
+  indented "  " * (depth - 1); paragraphs starting with a Markdown marker char get one
+  leading backslash escaped. <pre> -> code block (raw text with <br> as newlines,
+  stripped); <blockquote> -> each line prefixed "> "; <hr> -> paragraph "---"; <img> with
+  alt >= 12 chars -> "[image: alt]"; <code> -> backtick spans; tables -> "| cell | cell |"
+  rows (layout tables with block children fall back to plain blocks); links render
+  [label](absolute http(s) URL) with urljoin(base, href), spaces -> %20, ")" -> %29,
+  brackets in the label swapped to parentheses; href schemes #, javascript:, mailto:,
+  tel:, data: (case-insensitive) drop the link. markdown() joins blocks with blank lines,
+  single newline between consecutive li/table blocks, and fences code blocks with three
+  backtick characters on their own lines. render_markdown drops a leading heading (within
+  the first 3 blocks) whose text repeats the page title (case-insensitive containment).
+  count_words counts regex [\w'chr(0x2019)-]+ after replacing links with their labels.
+- extract(page_text, url, final_url) -> Extracted: parse (exceptions swallowed, partial
+  tree kept); collect first <title>, first <h1>, first <time datetime=...>, <body>, and
+  meta keyed by property|name|itemprop (lowercased, first non-empty wins). title =
+  og:title/twitter:title, else h1 when < 200 chars and (no doc title or h1 contained in
+  it, case-insensitive), else doc title or h1, else host (final URL hostname minus
+  "www."), else url. author from author/article:author/parsely-author/dc.creator/
+  twitter:creator (cleared when it starts with "http"). published from
+  article:published_time/og:published_time/datepublished/date/dc.date/pubdate or the
+  <time> datetime, truncated to the leading YYYY-MM-DD when it matches, capped at 40
+  chars. site = og:site_name/application-name or host. body (or root) is pruned,
+  find_main'd and rendered; when the result has < 80 words and main is not body, re-render
+  the whole body and keep it when it has more than 2x the words.
+- acquire(url, opts, html_override=None) -> Extracted | FetchError: never raises;
+  html_override bypasses the network (extract(html, url, url)); text/plain responses go
+  through extract_plain (title = last path segment or host, author "", site host,
+  published "", body = stripped text); any exception becomes FetchError.
+- Database (Library): sqlite3.connect(path) with row_factory sqlite3.Row, PRAGMA
+  foreign_keys = ON, journal_mode = WAL (DatabaseError suppressed, e.g. read-only FS);
+  parent dir created unless ":memory:". SCHEMA: articles(id INTEGER PRIMARY KEY, url TEXT
+  NOT NULL UNIQUE, final_url, title NOT NULL, author/site/published NOT NULL DEFAULT '',
+  content NOT NULL, word_count INTEGER NOT NULL DEFAULT 0, added_at TEXT NOT NULL,
+  fetched_at TEXT NOT NULL, read_at TEXT, archived INTEGER NOT NULL DEFAULT 0, starred
+  INTEGER NOT NULL DEFAULT 0) and tags(article_id REFERENCES articles(id) ON DELETE
+  CASCADE, tag, PRIMARY KEY(article_id, tag)) plus indexes on articles(added_at) and
+  tags(tag). Migration gated on PRAGMA user_version (0 -> run SCHEMA, then FTS_SCHEMA,
+  set 1). FTS_SCHEMA: virtual table articles_fts USING fts5(title, content, author,
+  site, content='articles', content_rowid='id', tokenize='porter unicode61') kept in sync
+  by triggers articles_ai (insert), articles_ad (delete), articles_au (update); when
+  FTS5 is missing, warn "SQLite FTS5 is unavailable; search will fall back to slow
+  substring matching" and continue with has_fts False.
+- Library methods: find(*urls) matches url or final_url (first hit: id, url, title);
+  get(ids, quiet=False) preserves order, warns "no article with id {n}" for misses;
+  tags_of (sorted), all_tags (count DESC, tag); pick(mode) selects the next unread
+  unarchived id ordered oldest/newest (added_at then id) / RANDOM() / shortest
+  (word_count); save(ex, article_id=None) inserts (added_at = fetched_at = now_iso()) or
+  updates (fetched_at = now) returning the id; add_tags (INSERT OR IGNORE) / remove_tags;
+  apply_flag(action, ids) runs the FLAG_ACTIONS SQL per id (archive "archived = 1",
+  unarchive "archived = 0", star "starred = 1", unstar "starred = 0", unread
+  "read_at = NULL", done "read_at = COALESCE(read_at, :now)" with :now = now_iso()) and
+  returns the changed count; mark_read = apply_flag("done", ids); delete returns the
+  removed count.
+- Search: _search uses FTS5 when available: MATCH expression is the raw query with
+  --raw, else every whitespace token quoted (inner quotes doubled) and suffixed "*";
+  SELECT a.id, a.title, a.site, a.archived, snippet(articles_fts, -1, chr(2), chr(3),
+  chr(0x2026), 16) joined on articles by rowid, ORDER BY bm25(articles_fts, 8.0, 1.0,
+  2.0, 1.0) LIMIT n; sqlite3.OperationalError -> die(f"bad search query ({exc}); try
+  again without --raw"). Substring fallback: AND of LIKE %token% over lower(title) and
+  lower(content), ORDER BY added_at DESC, snippet = 160 chars of cleaned content starting
+  60 chars before the first token. search() post-processes hits with tidy_snippet
+  (strips "](url)" and "(http..." fragments, removes "[", swaps chr(2)/chr(3) for the
+  highlight markers).
+
+CLI SURFACE (argparse, prog "rlater", RawDescriptionHelpFormatter; epilog documents env
+vars RLATER_DB, RLATER_PAGER/PAGER, RLATER_WIDTH, RLATER_USER_AGENT, NO_COLOR)
+- Global: --db PATH (database file override), --version ("rlater 1.0.0"); subparsers
+  required, dest "command", metavar COMMAND.
+- Shared network parent (add, import, refetch): --timeout SEC (float, 20.0), --max-size
+  MB (float, 10.0), --user-agent UA (default $RLATER_USER_AGENT or DEFAULT_UA),
+  -j/--jobs N (int, 4).
+- add (alias a): urls* (URL; "-" or nothing reads stdin), -t/--tag (append, comma
+  lists ok), -s/--star, -f/--force (re-download), --title (override title), --html FILE
+  ("-" = stdin; use this HTML instead of fetching; requires exactly one URL argument),
+  -r/--read (open in pager right after saving).
+- import: file ("-" = stdin), -t/--tag. Detects bookmarks/Pocket HTML exports via
+  <a and extracts href values (with &amp; -> &), else extract_urls.
+- ls (alias list): -a/--all, --archived, -u/--unread, --read, --starred, -t/--tag
+  (repeatable, AND), --site SUBSTR, --max-minutes N (word_count <= N * 230), --sort
+  {newest, oldest, title, longest, shortest} default newest, -n/--limit N (0 = all),
+  --ids (print only ids), --json, --no-color.
+- read (alias r): ids* (plain ids, #ids, comma lists, ranges 4-9 capped at 10000 span,
+  "-" reads ids from stdin), --pick {oldest, newest, random, shortest} default oldest
+  (used when no id given), -w/--width, -l/--links (number links + reference list),
+  --no-pager, --no-color, --no-mark (don't mark read), --archive, --raw (dump stored
+  Markdown unwrapped).
+- search (alias s): query+ (joined with spaces), -n/--limit (20), --raw (pass query
+  straight to FTS5 syntax), --no-color.
+- Flag commands, one per FLAG_ACTIONS key (archive, unarchive, star, unstar, unread,
+  done): ids+ (ID metavar).
+- tag: id, tags+ (TAG), -d/--remove. tags: lists "count tag" lines.
+- rm (alias delete): ids+, -y/--yes (skip confirmation).
+- refetch: ids*, --all (parents: network).
+- open: ids+ (webbrowser.open each original URL).
+- export: ids* (default: everything not archived; -a/--all includes archived),
+  --format {json, markdown} default json, -o/--out (file for json, directory for
+  markdown).
+- backup: dest (must not exist; uses sqlite3 Connection.backup). stats: aggregate
+  counts. path: prints the resolved database path without opening it.
+
+COMMAND SEMANTICS & OUTPUT (stdout formats)
+- add_urls(lib, urls, *, tags, star, force, opts, html_override=None, title=None) ->
+  (ids, failures): normalize each URL (ValueError -> warn "skipping: {exc}", count as
+  failure); already-saved (url match) without --force prints "= #{id}  already saved:
+  {title<=70}" and just applies tags/star; new URLs are fetched concurrently with a
+  ThreadPoolExecutor of min(jobs, len(todo)) workers (sequential when jobs <= 1 or a
+  single item); a redirect to an already-saved final_url prints "= #{id}  already saved
+  (redirects there): {title<=60}"; saved articles print chr(0x2713) + f" #{id}
+  {title<=70}  ({site} * chr(0xB7) * {n} min)" and warn "  note: only {n} words
+  extracted - the page may need JavaScript or a login" when word_count < 50; fetch
+  failures warn chr(0x2717) + f" {url}: {error}".
+- add: no URLs and stdin is a tty -> die("no URL given (pass one, or pipe URLs on
+  stdin)", 2); stdin with no URLs -> die("no URLs found on stdin", 2); URL arguments are
+  expanded through extract_urls (a bare "example.com/foo" still works). Exit 1 when any
+  fetch failed.
+- import: prints "importing {n} URLs" + chr(0x2026) to stderr; die("no URLs found in
+  input") when nothing found.
+- ls: default shows unarchived articles. Pretty rows: "{id:>4} {unread}{star}
+  {added_at[:10]} {minutes:>3}m  {site<=16 ljust 16}  {title}{  [tags]}" where unread =
+  chr(0x25CF) or space, star = chr(0x2605) or space; id bold, meta dim, title dim when
+  already read, tags cyan; title truncated to the remaining terminal width (min 20).
+  Empty result prints "nothing here" to stderr, exit 0. --json dumps an array of row
+  dicts (tags as sorted list), ensure_ascii False, indent 2.
+- read: renders via render_terminal: bold wrapped title; dim line "{site} * chr(0xB7) *
+  {author} * {published} * {n} min read" (non-empty parts joined); dim+underlined URL;
+  "tags: a, b"; dim rule of chr(0x2500) * min(width, 72). Blocks: headings bold (+cyan
+  when level <= 2, with a chr(0x2500) underline rule), list items with chr(0x2022)
+  bullets and hanging indents, quotes with "{chr(0x2502)} " * level bars, code indented
+  4 spaces in yellow, tables re-joined with two-space + chr(0x2502) separators,
+  paragraphs wrapped (break_long_words off); leading "\" escapes removed; "---" becomes
+  a 40-char rule. Multiple articles are separated by a dim chr(0x2550) * min(width, 72)
+  divider. With -l, links become "label[n]" and a References section lists "[n] url".
+  After reading, articles are marked read (unless --no-mark) and optionally archived.
+  --raw prints "# {title}\n\n{url}\n\n{content}" blocks unpaged. Exit 1 when no rows.
+- search: exit 1 with "no matches" on stderr; each hit prints "{id:>4}  {title}
+  {chr(0x2014)} {site}" (dim site, "(archived)" suffix when archived) and the snippet
+  wrapped at terminal_width(None) with 6-space indent; highlight markers are
+  ESC[1;33m/ESC[0m when color is on, else chr(0xAB)/chr(0xBB).
+- tag prints "#{id}: {comma-joined tags or '(no tags)'}" per article; exit 1 when any id
+  was unknown (same for flag commands, which print "{past participle}: #1, #2" or
+  "... : nothing"). rm refuses to delete without --yes when stdin is not a tty
+  ("refusing to delete without --yes when not interactive"), otherwise asks
+  "delete {n} article(s)? [y/N] " after listing candidates; "aborted" exits 1.
+- export: json payload is a list of full row dicts plus "tags"; markdown documents get
+  YAML-ish front matter ("---" fenced, keys title/url/site/author/published/saved/tags
+  with JSON-encoded values) then "# {title}" and content; files named
+  "{id:04d}-{slugify(title)}.md", written with atomic_write; status lines go to stderr.
+- backup prints "backed up to {dest}". stats prints "articles/unread/archived/starred/
+  words" counts (words thousands-separated), unread reading time with chr(0x2248), and
+  "database   {path}  ({size KiB}, search: FTS5|substring)".
+- main(argv=None): no arguments -> ["ls"] when stdin is a tty else ["add"]; a first
+  argument containing "://" and not starting with "-" gets "add" prepended; "path" is
+  intercepted before opening the database; command dispatch via func set on each
+  subparser; BrokenPipeError -> dup2 /dev/null onto stdout, return 141;
+  KeyboardInterrupt -> 130; sqlite3.Error -> die(f"database error: {exc}").
+- __main__ guard: raise SystemExit(main()).
+
+EDGE CASES & ERROR HANDLING
+- Fetching never crashes a batch: acquire converts every failure into FetchError;
+  per-URL failures warn and count; exit code reflects them.
+- Malformed HTML: TreeBuilder auto-closes (p, li, td, ...), caps nesting at 120, ignores
+  stray end tags; extract swallows parser exceptions and keeps the partial tree.
+- Encodings: BOM, declared charset, meta charset and utf-8 tried in order with a
+  replace-decode final fallback; gzip/deflate bodies decompressed transparently; page
+  size capped (default 10 MB) to avoid memory blowups.
+- Database: FTS5 absence degrades to substring search; WAL unavailable on some
+  filesystems is ignored; foreign keys ON so tag rows cascade on delete.
+- Empty stdin / tty detection guards add; confirmation guards rm; ids parser rejects
+  junk with die(f"not an article id: {token!r}") and supports ranges with a 10 000-span
+  cap to prevent accidents.
+- Duplicates: identical or redirecting URLs are detected (find by url or final_url) and
+  only retagged (unless --force).
+- Pager: falls back to plain stdout when the pager binary is missing; Ctrl-C in the
+  pager does not kill the wait loop.
+
+NON-FUNCTIONAL
+- Concurrency: parallel downloads via ThreadPoolExecutor bounded by --jobs; all database
+  writes transactional (with self.conn blocks).
+- Determinism and safety: atomic_write for export artifacts; backup uses SQLite's online
+  backup API for a consistent copy; NO_COLOR / --no-color / non-tty all disable styling.
+- Portability: Termux-friendly paths (XDG), no external binaries except the optional
+  pager and webbrowser module; pure stdlib networking (urllib) with a browser-like
+  User-Agent to avoid bot blocks."""
 
 from __future__ import annotations
 import argparse

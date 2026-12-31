@@ -1,4 +1,354 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: reformatter.py -- a python indentation/newline autofixer CLI.
+
+PURPOSE & SCOPE
+- Implement a single-file tool (first line: Termux shebang invoking env python from
+  /data/data/com.termux/files/usr/bin), python 3.11+, whose job is to reconstruct missing newlines
+  and 4-space indentation in broken Python files -- e.g. sources whose line breaks and leading
+  whitespace were collapsed or destroyed, and code accidentally swallowed by '#' comments.
+- The pipeline is: normalize newlines -> validity check -> isolate embedded shell heredoc bridges as
+  comments -> string-aware lexical splitting into physical lines -> token/AST-validated segmentation
+  into logical chunks (decorators, compound headers, simple statements; optionally recovering code
+  hidden after '#' comments) -> per-chunk static AST/dataflow analysis -> beam search over 4-space
+  indent levels guided by grammar legality and dataflow scoring -> render -> re-validate by
+  parse+compile -> atomic in-place write.
+- Doubles as a library: reformat_source/reformat_file/reformat_paths plus the
+  segmentation/analysis/search internals, and an argparse CLI that scans files or directories and
+  prints a table report or JSON.
+- Deps: stdlib only (argparse, ast, builtins, dataclasses asdict/dataclass/replace, functools, io,
+  json, os, pathlib, re, sys, time, tokenize; typing.TYPE_CHECKING gating collections.abc.Sequence),
+  plus two external imports: from dh import atomic_write (shared sibling helper module, NOT part of
+  this file; contract: atomic_write(path, text, encoding='utf-8') writes via temp file + flush +
+  fsync + os.replace, preserving the existing file mode and removing the temp file on failure) and
+  loguru (at import: logger.remove() then logger.add(sys.stderr,
+  level=os.environ.get('LOGURU_LEVEL', 'INFO'), format '<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>'); the logger is never used again).
+
+FUNCTIONAL REQUIREMENTS -- CLI
+- build_arg_parser(): argparse.ArgumentParser(description='Reconstruct missing newlines and 4-space
+  indentation in broken Python files.') with: 'paths' nargs='*' type=pathlib.Path help 'Python files
+  or directories; defaults to a recursive scan of the current directory.'; '--dry-run' / '--check'
+  (aliases, action='store_true') help 'Analyze and report changes without writing files.'; '--force'
+  (store_true) help 'Re-infer indentation even when a file already compiles.'; '--beam-width'
+  type=_positive_int default=64 metavar='N' help 'Beam width for dataflow-guided indentation search
+  (default: 64).'; '--json' dest='json_output' store_true help 'Output batch statistics as JSON.'; a
+  mutually exclusive group '--indent-hints' (dest='indent_hints', store_true,
+  default=argparse.SUPPRESS, help 'Use retained source indentation as a weak search hint.') and
+  '--no-indent-hints' (store_false, default=argparse.SUPPRESS, help 'Ignore retained source
+  indentation during inference.') followed by parser.set_defaults(indent_hints=True);
+  '--exclude-dir' action='append' default=[] metavar='NAME' help 'Also skip this directory name
+  during recursive scans; may be repeated.'
+- _positive_int(value: str) -> int is the argparse type: int(value) or raise
+  argparse.ArgumentTypeError('must be an integer'); values < 1 raise
+  argparse.ArgumentTypeError('must be at least 1').
+- main(argv: Sequence[str] | None = None) -> int: parse args. With explicit paths: every path must
+  exist; each missing one prints 'error: path does not exist: {path}' to stderr and the function
+  returns 2. Without paths: discover_python_files([Path()]); when that finds nothing print 'No paths
+  specified and no Python files found in current directory.' to stderr and return 2. excluded_dirs =
+  EXCLUDED_SCAN_DIRS | frozenset(args.exclude_dir). Run reformat_paths(target_paths, in_place=not
+  args.dry_run, force=args.force, beam_width=args.beam_width, indent_hints=args.indent_hints,
+  excluded_dirs=excluded_dirs). With --json print json.dumps(asdict(stats), indent=2); else print
+  format_stats_report(stats, dry_run=args.dry_run). Return 1 if stats.failed_files else 0. Module
+  guard: raise SystemExit(main()).
+- Report format (format_stats_report(stats, dry_run=False)) is fixed-width text: first line 'Python
+  Indentation Autofixer Report [DRY-RUN (no files written)]' when dry_run else '...[IN-PLACE]', then
+  a line of 92 '='; column header exactly: File left-padded 18, Status 10, Lines right 11, Bytes
+  right 15, Stmts right 6, Cmts right 5, MaxInd right 6, AST right 6, Time(ms) right 9; then 92 '-'.
+  One row per file: name (truncated to first 14 chars + '...' when longer than 17), status,
+  'orig->fixed' line and byte counts, logical statements, comments preserved, max indent, AST nodes,
+  elapsed ms with 2 decimals; a failed file adds an extra line '  ERROR: {error}'. Then 92 '-', a
+  TOTAL row whose Status column is '{fixed}/{total} fixed', then 92 '=', then one summary line:
+  'Summary: files={total} (fixed={fixed}, unchanged={unchanged}, failed={failed}),
+  inline_comments_recovered={n}, shell_bridges_commented={n}, functions={n}, classes={n}, loops={n},
+  conditionals={n}, try_blocks={n}'.
+- Dry-run never writes files (in_place=False); the normal mode writes only files whose repaired
+  source differs from the original, via atomic_write.
+
+PUBLIC INTERFACE
+- Module constants, exact: BUILTIN_NAMES=frozenset(dir(builtins));
+  STRING_PREFIXES=frozenset({'r','u','f','b','fr','rf','br','rb'});
+  ALWAYS_COMPOUND_KEYWORDS=frozenset({'def', 'class', 'elif', 'try', 'except', 'finally', 'while',
+  'with', 'async', 'for'}); METHOD_DECORATOR_NAMES=frozenset({'staticmethod', 'classmethod',
+  'property', 'cached_property', 'abstractmethod', 'overload'}); HEREDOC_BRIDGE_RE = a compiled
+  regex matching (PY|EOF|HEREDOC|END_PY|END_PYTHON) then whitespace then any chars then the word
+  python3 or python then any chars then a heredoc operator <<-? followed by an optional quoted bare
+  identifier marker; EXCLUDED_SCAN_DIRS=frozenset({'.git', '__pycache__', '.pytest_cache',
+  '.mypy_cache', '.ruff_cache', '.venv', 'venv', 'node_modules', 'build', 'dist', 'result',
+  'tests'}).
+- class ReformatterError(ValueError): raised when a source cannot be reconstructed into valid
+  Python.
+- Frozen dataclasses (field lists exact): StructuralCounts(ast_nodes, statements, functions,
+  classes, loops, conditionals, try_blocks); FileStats(path, status, changed, was_valid_before,
+  is_valid_after, original_lines, fixed_lines, original_bytes, fixed_bytes, logical_statements,
+  comments_preserved, inline_comments_split, shell_bridges_commented, max_indent_level, functions,
+  classes, loops, conditionals, try_blocks, ast_nodes, elapsed_ms, error='');
+  BatchStats(total_files, fixed_files, unchanged_files, failed_files, original_total_lines,
+  fixed_total_lines, original_total_bytes, fixed_total_bytes, total_logical_statements,
+  total_comments_preserved, total_inline_comments_split, total_shell_bridges_commented,
+  max_indent_observed, total_functions, total_classes, total_loops, total_conditionals,
+  total_try_blocks, total_ast_nodes, total_elapsed_ms, files: tuple[FileStats, ...]);
+  LogicalChunk(code, inline_comment='', blank_lines_before=0, source_indent: int | None=None);
+  ParsedLine(text, inline_comment, kind, subkind, defined_name='',
+  reads/attr_reads/calls/writes/frame_bound/cond_vars/isinstance_vars/hasattr_pairs as frozensets,
+  cond_sig: tuple[str, str] | None=None, global_decl=frozenset(), plus bool flags is_terminal,
+  is_return_or_raise, needs_func, needs_nonlocal, is_global_stmt, needs_async, needs_loop,
+  is_method_def, is_method_decorator, is_main_guard, is_valueless_ann, is_ann_assign, is_docstring,
+  is_import all default False, blank_lines_before=0); BlockFrame(kind, clause='body',
+  had_except=False, name='', params / bound_vars / cond_vars / local_vars / shared_vars /
+  unread_writes / global_vars / isinstance_vars / hasattr_pairs (frozensets) as frozensets,
+  cond_sig=None, stmt_count=0, only_docstring=False, has_methods=False, terminal=False);
+  SearchState(stack: tuple[BlockFrame, ...], module_vars, module_unread, pending_dec: int | None,
+  pending_method_dec: bool, score: float, indents: tuple[int, ...]); ReformatResult(source,
+  was_valid_before, changed, logical_statements, comments_preserved, inline_comments_split,
+  shell_bridges_commented, max_indent_level, counts: StructuralCounts).
+- Stage 0 functions: is_compilable_python(source: str, filename: str='<source>') -> bool (ast.parse
+  + compile, False on SyntaxError/ValueError); collect_structural_counts(tree: ast.AST) ->
+  StructuralCounts (counts every AST node, every ast.stmt, FunctionDef+AsyncFunctionDef, ClassDef,
+  For+AsyncFor+While, If+Match, Try plus TryStar when the running python has it);
+  count_physical_lines(text: str) -> int (0 for empty else len(text.splitlines())).
+- Stage 1 functions: _match_string_literal(s: str, i: int, *, require_closed: bool=True) -> int |
+  None (end index of a prefixed single/triple-quoted literal starting at s[i]; None when preceded by
+  an identifier character, bad prefix, or unterminated with require_closed);
+  isolate_shell_heredoc_bridges(raw: str) -> tuple[str, int] (rewrites heredoc bridge matches
+  outside strings into a newline + '# [shell] {match with internal newlines collapsed to single
+  spaces}' + newline; passes existing '# [shell]' lines and string literals through verbatim;
+  returns the new text and bridge count); split_top_level_physical_lines(source: str) -> list[str]
+  (splits on newlines that are outside strings, outside '#' comments, at bracket depth 0, and not
+  preceded by a backslash continuation -- backslash+\n and backslash+\r+\n both consumed; chunks
+  exclude the newline); _find_hashes_outside_strings(line: str, *, final_line_only: bool=False) ->
+  list[int] (offsets of '#' outside string literals; with final_line_only only those on the last
+  physical line at depth 0, skipping earlier comment spans to their newline).
+- Stage 2 functions: _tokenize_clean(code) -> list[tokenize.TokenInfo] | None (significant tokens
+  only; drops NL, NEWLINE, INDENT, DEDENT, ENCODING, ENDMARKER, COMMENT; None on ERRORTOKEN or
+  tokenize.TokenError/IndentationError/SyntaxError); _reconstruct_slice(code, toks, start_idx,
+  end_idx, *, lines=None) -> str (exact stripped source substring spanning the token range);
+  _compute_depths(toks) -> (before, after) bracket-depth lists; _find_lambda_colons(toks, before) ->
+  set[int]; _is_statement_if(toks, before, lam_colons, idx) -> int | None (suite-colon index for a
+  statement-level 'if', accounting for nested if/else balancing); _find_header_colon(toks, before,
+  lam_colons, start) -> int | None (first depth-0 non-lambda ':' after start);
+  _indent_probe_block(header_src, spaces) -> str; _parse_header_probe(header_src) -> ast.Module |
+  None (functools.lru_cache maxsize 2048; validates a compound header by synthesizing a probe module
+  per leading keyword: try appends a finally suite, elif/else are prefixed with 'if True:',
+  except/finally are prefixed with 'try:', case is nested under 'match _subj:', match gets 'case
+  _:', async is wrapped in 'async def _w():', anything else gets a plain 'pass' suite; None when it
+  does not parse); _is_valid_simple_line(stmt_src, *, is_split=False, from_comment=False) -> bool
+  (functools.lru_cache maxsize 8192; parses stmt_src directly, falling back to parsing it as the
+  body of 'async def _w():'; every statement must be Assign, AugAssign, AnnAssign, Expr, Import,
+  ImportFrom, Return, Raise, Assert, Delete, Pass, Break, Continue, Global, Nonlocal or a node whose
+  type name is 'TypeAlias'; with from_comment a valueless AnnAssign is rejected; with is_split or
+  from_comment an Expr is only allowed when its value is a Call/Await/Yield/YieldFrom, or -- only
+  when not from_comment -- a Constant string or Ellipsis); _segment_simple_run(code, toks, after,
+  start, end, *, from_comment=False) -> list[str] | None (memoized DP that splits toks[start:end]
+  into the fewest valid simple statements, trying the whole slice first, only breaking at depth 0,
+  never placing a segment start on an operator token other than '~', '*', '...' and never breaking
+  right before '(' or '['; each candidate validated by _is_valid_simple_line with is_split
+  reflecting whether the run was actually split and from_comment applying only to the first piece);
+  segment_code_chunk(code: str, *, from_comment=False) -> list[str] | None (tokenize + depth check
+  -- unbalanced brackets return None; walk depth-0 tokens: decorators are recognized by an '@'
+  followed (at depth 0) by another '@', def, async or class, distinguished from matrix
+  multiplication by a space check plus an ast.parse probe of 'decorator\ndef _f():\n    pass\n';
+  compound headers are found for ALWAYS_COMPOUND_KEYWORDS via _find_header_colon, for 'else:'
+  directly, for statement 'if' via _is_statement_if, and for the soft keywords 'match'/'case' via
+  _find_header_colon plus _parse_header_probe plus flush_simple_possible on the pending simple run;
+  every header is validated by _parse_header_probe; pending simple runs are flushed with
+  _segment_simple_run; None when anything fails); flush_simple_possible(code, toks, after, start,
+  upto, from_comment) -> bool.
+- extract_logical_chunks(source_after_bridges: str, *, split_inline_comments: bool) ->
+  tuple[list[LogicalChunk], int] | None: splits into physical lines; per line computes source_indent
+  as len(leading whitespace expanded with expandtabs(8)) // 4 (None when 0), counts pending blank
+  lines; '# [shell]' lines pass through as chunks; '#' positions come from
+  _find_hashes_outside_strings (final-line-only for multi-line chunks when not splitting); hash-free
+  lines are segmented by segment_code_chunk; with split_inline_comments=False the code prefix is
+  segmented and the whole '#' tail is attached as inline_comment to the last segment; with
+  split_inline_comments=True (recovery mode) each comment span is scanned for a whitespace split
+  point whose remainder parses as code (segment_code_chunk with from_comment=True) -- the comment is
+  emitted as its own chunk followed by the recovered code and the split counter increments; adjacent
+  '#' spans with no recoverable code merge into one comment chunk; returns None when any
+  segmentation fails.
+- Stage 3 analysis: _extract_expr_reads_and_attrs(roots) -> (loads, attrs, calls) (outer-scope
+  variable loads, (var, attr) attribute reads and direct Name calls, with lambda parameters and
+  comprehension targets treated as local so they do not count, and builtins excluded);
+  _extract_target_stores(target, stores, expr_roots) (Names and tuple/list/starred targets add to
+  stores; Attribute/Subscript targets contribute their receiver/slice expressions as read roots);
+  _analyze_condition(test) -> (isinstance_vars, hasattr_pairs, cond_sig, is_main) (collects
+  isinstance(x, ...) names, hasattr(x, 'attr') pairs, a condition signature ('isinstance', name) /
+  ('hasattr', name) / ('truthy', name) / ('attr', name), and detects '__name__ == "__main__"' in
+  either operand order); analyze_chunk(chunk: LogicalChunk) -> ParsedLine (kind 'comment' for '#'
+  chunks; kind 'decorator' parsed as a decorator of a synthetic def, flagged is_method_decorator
+  when the decorator head is in METHOD_DECORATOR_NAMES or its attribute is setter/deleter/getter;
+  kind 'clause' for elif/else/except/finally/case and 'except*' headers; kind 'primary' for
+  def/class/for/while/if/with/match/try/async-for/async-with/async-def headers -- recording
+  defined_name, writes, frame-bound names (params, for/with targets, except name, match case
+  captures), reads from annotations/defaults/bases/iter/test/context expressions, while cond_vars,
+  isinstance/hasattr narrowing, the __main__ guard flag and needs_async; kind 'simple' for
+  everything else, parsed directly or as the body of a synthetic 'async def _w():', recording stores
+  (assignments, imports by their bound local name, walrus targets), reads, needs_func for
+  return/yield, needs_nonlocal, needs_async for await, needs_loop for break/continue,
+  global/nonlocal declarations, is_terminal / is_return_or_raise from the last statement,
+  is_docstring, is_import, is_valueless_ann, is_ann_assign).
+- Scope helpers (exact semantics): _has_enclosing_func (innermost def/async_def/class scope is a
+  function), _has_enclosing_nonlocal_func (any def/async_def frame), _has_enclosing_async_func
+  (innermost scope is async_def), _has_enclosing_loop (loop body frame without an intervening
+  def/class), _loop_has_guard (an if/try/case frame sits inside the innermost loop; True when no
+  loop), _can_pop_frame (stmt_count > 0 and not a try in body clause), _pop_frames_with_try_lift
+  (pop to a target depth, merging popped try frames' local_vars and shared_vars into the parent
+  frame's local_vars or, at module level, into module_vars), _clear_read_vars (drop reads from every
+  frame's unread_writes), _same_lexical_scope_vars (names visible in the same python lexical scope
+  above a frame: the def/class frame's params+bound vars, else accumulated ancestor vars up to the
+  enclosing scope plus module vars), _outer_defined_vars (module vars plus bound/local/shared vars
+  of every non-class frame below an index).
+- Rendering: render_chunk_at_indent(chunk, indent_level) -> str (4 spaces per level; single-line
+  chunks are base + code + two spaces + inline comment when present; multi-line chunks re-indent
+  only continuation lines outside string literals and comments -- newlines inside literals are
+  preserved byte-for-byte, other continuation lines drop their old leading whitespace and get base
+  indent when the next character closes a bracket ')' ']' '}' else base + 4 spaces);
+  render_chunks(chunks, indents) -> str ('\n'.join per chunk plus trailing '\n'; '' for no chunks).
+- _build_lookahead_requirements(parsed, code_indices) -> five bool lists (req_func, req_async,
+  req_loop, req_try, req_match) computed by a backward pass: a line needing a function/async/loop
+  scope, or an except/finally clause, or a case clause, forces the corresponding frame to still be
+  open at every earlier step until the matching def/async def/loop/try/match header is seen.
+- infer_indents(chunks: Sequence[LogicalChunk], *, beam_width: int=64, filename:
+  str='<reconstructed>', indent_hints: bool=True) -> list[int] | None: raises ValueError('beam_width
+  must be at least 1') for beam_width < 1; all-comment input returns all zeros; beam search over the
+  code chunks (comments skipped) where each state is a SearchState and successors are
+  pruned/registered per equivalent stack signature (frame kind, clause, had_except, name,
+  stmt_count>0, only_docstring, has_methods, terminal, bound_vars, local_vars, shared_vars,
+  unread_writes, isinstance_vars, cond_sig, pending_dec, pending_method_dec) keeping only the
+  highest-scoring state per signature.
+- reformat_source(source: str, *, filename: str='<source>', force: bool=False, beam_width: int=64,
+  indent_hints: bool=True) -> ReformatResult: normalize \r\n and \r to \n; was_valid =
+  is_compilable_python; when the input is valid, not forced, and consists of exactly one non-blank
+  physical line containing a '#' outside strings, probe extract_logical_chunks(line,
+  split_inline_comments=True) -- when it recovers at least one code split the file is treated as
+  invalid (code swallowed by a comment); valid-and-not-swallowed inputs return an unchanged result
+  (counts from the AST, comments counted as lines starting with '#', max indent as the largest count
+  of leading spaces // 4); otherwise isolate heredoc bridges, then try (extract_logical_chunks,
+  infer_indents) with split_inline_comments=False followed by True when the input had more than
+  one physical line, else True followed by False; the first mode whose chunks and indents both
+  succeed wins;
+  total failure raises ReformatterError(f'Unable to reconstruct valid Python syntax for
+  {filename}.'); the rendered result is re-parsed and compiled before being returned, with
+  comments_preserved counted as chunks that are comments or carry an inline comment,
+  max_indent_level as max(indents), changed as repaired != original source, and was_valid_before
+  False for swallowed-comment files.
+- reformat_file(path: pathlib.Path, *, in_place: bool=True, force: bool=False, beam_width: int=64,
+  indent_hints: bool=True) -> FileStats: reads utf-8; a ReformatterError yields status 'failed' with
+  is_valid_after False, zeroed counters and error text; otherwise writes atomically when in_place
+  and changed, status 'fixed' when changed else 'unchanged'.
+- _natural_sort_key(path) -> tuple (digit-aware ordering so broken2.py precedes broken10.py);
+  discover_python_files(targets, *, excluded_dirs=EXCLUDED_SCAN_DIRS) -> list[pathlib.Path] (files
+  pass through; directories are walked with os.walk(followlinks=False) pruning excluded directory
+  names and collecting *.py; results deduplicated by resolve() and naturally sorted);
+  reformat_paths(targets, *, in_place=True, force=False, beam_width=64, indent_hints=True,
+  excluded_dirs=EXCLUDED_SCAN_DIRS) -> BatchStats (maps reformat_file over the discovered files and
+  aggregates every FileStats field into BatchStats sums/maximums).
+
+ARCHITECTURE & ALGORITHMS
+- Beam-search state transitions (infer_indents): with a pending decorator, only another decorator
+  (+5.0) or a def/async def/class header is allowed (base +10.0, plus +35.0 when the header sits
+  inside a class frame and is a method def or follows a method decorator, minus 30.0 otherwise); the
+  new frame opens at the decorator's depth. Directly after a 'match' header with an empty body, only
+  a 'case' clause may follow (+20.0). Continuation clauses pop to a compatible target frame and
+  replace it: 'elif' on an if in body/elif clause (+55.0 when the condition signatures match, else
+  -10.0 per unclosed inner if); 'else' on if (+20.0), for/while body (+2.0) or try-after-except
+  (+5.0), always -22.0 per unclosed inner if; 'except' on try body/except (+30.0, sets had_except);
+  'finally' on try body/except/else (+30.0); 'case' on a match (+15.0). Popping is subject to
+  _can_pop_frame, applies try-lift via _pop_frames_with_try_lift, skips targets with stmt_count ==
+  0, and scores -55.0 per popped docstring-only def/class frame.
+- Hard grammar gates for decorator/primary/simple lines at candidate depth d (from the innermost
+  non-poppable frame to the current depth): needs_func requires an enclosing function scope;
+  needs_nonlocal any def frame; needs_async an innermost async def; needs_loop an enclosing loop
+  body; a line may not sit directly inside a match frame (only inside a case); the backward
+  lookahead requirements from _build_lookahead_requirements additionally discard states whose stack
+  cannot satisfy the remaining code's needs.
+- Score model (additive deltas on top of the transitions above; the load-bearing weights): a
+  statement after a terminal (return/raise/break/continue) frame -500.0; '__name__ == "__main__"'
+  guard +80.0 at depth 0 else -80.0; >= 2 preceding blank lines at depth 0 +6.0; a global statement
+  +40.0 inside a function else -60.0; a docstring as the first statement of a def/class +30.0;
+  break/continue +35.0 when the innermost loop contains a guard frame else -35.0, and return/raise
+  inside an unguarded loop -45.0; method decorators and method defs +50.0 inside a class else -50.0;
+  a non-method def directly in a class -42.0; a valueless annotation in a class +25.0; ALL_CAPS (len
+  >= 2, isupper) writes +18.0 at module or class scope, -12.0 inside a function; dead stores (pure
+  writes other than '_' and ALL_CAPS) -25.0 when overwriting an unread module variable, -35.0 an
+  unread frame variable, +22.0 when mutating a condition flag inside an if/try/case; binding a
+  for-loop variable that an open for already binds -45.0; reading a class's own name inside its body
+  without an intervening def -120.0; calling a def/class name with no intervening if/try/case frame
+  -120.0 (or -60.0 when the callee takes parameters but the line reads none of them/its locals);
+  writing a def's parameter without reading it -45.0.
+- Dataflow violations and rewards: reading a variable bound only in a popped (closed) frame costs
+  -90.0 (popped def/class) or -45.0 (other frames); reading one of its local/shared vars -80.0 /
+  -35.0; reading an isinstance-narrowed var of a popped frame -30.0 unless this line is a parallel
+  isinstance-if with the same signature; an attribute read matching a popped frame's hasattr pair
+  -30.0; writing a popped while's condition var -18.0. Reading a variable bound in a still-open
+  frame earns +26.0 (breaking at the try-export exception: a var in both shared_vars and local_vars
+  of a non-body try clause); crossing a function boundary to a def parameter +18.0;
+  isinstance-narrowed reads +22.0 (unless parallel same-signature if); hasattr matches +22.0;
+  writing a while's condition vars +24.0, or +28.0 when this line is an if header whose next line
+  writes them.
+- Skipping frames (choosing a depth deeper than a variable's defining frame) is penalized per
+  skipped frame: loop -15.0; if -18.0 for compound headers else -10.0; with -8.0; try -22.0 for
+  def/class headers else -6.0 (body) / -12.0 (handler); case -10.0; class -18.0 for a nested class,
+  -20.0 for a non-writing non-docstring line after methods, -10.0 otherwise; def +10.0 when the line
+  is global/nonlocal/needs a function, -12.0 for nested defs or parameter writes without reads, else
+  +4.0. Indent hints (when enabled) add max(-2.0, 2.0 - 0.75 * abs(depth - source_indent)) per line.
+- State updates: a decorator line records pending_dec; a primary header pushes a new BlockFrame
+  (kind = subkind, name, params = frame_bound for defs, bound_vars = frame_bound,
+  cond/isinstance/hasattr metadata for while/if); a simple line updates the parent frame (local_vars
+  gains writes not already in the enclosing lexical scope or global-declared, unread_writes gains
+  pure writes, global_vars gains global declarations, stmt_count increments, only_docstring set when
+  the first statement is a docstring, terminal set from the last statement); module_vars gains
+  writes at depth 0 and module_unread tracks unread pure writes at depth 0; every transition clears
+  the line's reads from unread_writes.
+- Beam pruning each step: rank states by score descending; when there are more than beam_width keep
+  the top beam_width - reserve states by score (reserve = min(16, beam_width // 4)) plus the best
+  unseen representative of each (stack depth, def-frame count) bucket, then fill by rank up to
+  beam_width.
+- Finalization: only states with no pending decorator and all frames poppable are candidates; each
+  candidate's indents are expanded to all chunks (comment chunks take the indent of the next code
+  chunk via a backward scan); candidates are rendered in score order and the first whose rendering
+  passes is_compilable_python is returned; None when none compiles.
+
+EDGE CASES & ERROR HANDLING
+- Empty input, empty chunks, or all-comment input: reformat_source on an empty-ish source still
+  round-trips through the pipeline; infer_indents returns all-zero indents for all-comment chunk
+  lists; render_chunks returns '' for no chunks.
+- Files that already compile are returned unchanged (status 'unchanged') unless --force; a
+  single-line valid file whose '#' comment swallowed code is reprocessed despite compiling.
+- Unrecoverable sources raise ReformatterError with 'Unable to reconstruct valid Python syntax for
+  {filename}.'; reformat_file converts that into a 'failed' FileStats with the error message and
+  never writes the file.
+- CLI exit codes: 0 success; 1 when any file failed; 2 for nonexistent explicit paths or no Python
+  files found in the default scan; argparse handles usage errors.
+- Newline normalization (\r\n, \r) happens before analysis; multi-line string literals and comment
+  spans keep their embedded newlines byte-for-byte during re-indentation; backslash continuations
+  are consumed during physical splitting; unterminated single-quoted strings ending at a newline are
+  tolerated during splitting (require_closed=False) but not during comment detection.
+- Shell heredoc bridges (lines like 'PY ... python3 <<EOF') are converted to '# [shell] ...' comment
+  chunks outside string literals so the reconstruction does not parse them as python; '# [shell]'
+  chunks pass through the pipeline untouched.
+- Caches: _parse_header_probe (lru_cache 2048) and _is_valid_simple_line (lru_cache 8192) plus
+  per-call functools.cache inside the segmentation DP; they key on source text only.
+- discover_python_files never follows symlinks, prunes excluded directory names in-place during the
+  walk, and dedupes by resolved path; missing/non-file/non-dir targets are skipped silently in
+  discovery mode.
+- Tokenization or bracket imbalance in a chunk makes segment_code_chunk return None, which
+  propagates to the next attempt mode and finally to ReformatterError.
+
+NON-FUNCTIONAL
+- Determinism: pure functions over immutable frozen dataclasses; beam states compared by score with
+  stable signature-keyed dedup; natural-sorted file discovery; identical inputs produce identical
+  outputs.
+- Safety: files are only written when the rendered result differs, through the atomic_write helper
+  (temp file + fsync + os.replace), never leaving partial files; --dry-run/--check guarantees no
+  writes.
+- Correctness guarantee: every returned repaired source is re-parsed and compiled before being
+  reported or written; per-file stats include before/after validity.
+- Performance: O(chunks * depth * beam) search with signature dedup bounding state explosion; lru
+  caches for header probes and simple-line validation; no concurrency; large files are handled in
+  memory (whole-file read).
+- Portability: Termux shebang; no GNU-specific tools; ast.TryStar used only when the running
+  interpreter provides it; utf-8 everywhere."""
+
 from __future__ import annotations
 import argparse
 import ast

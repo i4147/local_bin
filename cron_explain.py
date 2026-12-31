@@ -1,10 +1,135 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-cron-explain: Advanced Crontab Parser, Explainer, and DST Simulator.
-Fully type-annotated and self-contained for Python 3.12+.
+"""PROMPT: cron_explain.py, a crontab parser, explainer, and DST-aware
+next-run simulator CLI.
 
-"""
+PURPOSE & SCOPE
+- Implement "cron-explain": parse cron expressions or crontab/cron.d files, produce a
+  human-readable explanation of each schedule, simulate the next N fire times in a target
+  timezone (including DST gap handling), optionally flag duplicate commands, and emit text or
+  JSON. Fully type-annotated, self-contained, Python 3.12+ (uses datetime.UTC).
+- Shebang (first line above the docstring): the Termux env path
+  /data/data/com.termux/files/usr/bin/env followed by "python".
+- Third-party dep: loguru. At import time call logger.remove() then
+  logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format=...) with the
+  exact format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}
+  </level>". No log records are emitted during normal operation.
+- Stdlib: argparse, contextlib, dataclasses, datetime (UTC, datetime, timedelta), json, os,
+  pathlib.Path, sys, zoneinfo (ZoneInfo, ZoneInfoNotFoundError).
+
+PUBLIC INTERFACE (exact top-level names)
+- MACRO_MAP: dict mapping "@yearly" and "@annually" to "0 0 1 1 *", "@monthly" to "0 0 1 * *",
+  "@weekly" to "0 0 * * 0", "@daily" and "@midnight" to "0 0 * * *", "@hourly" to "0 * * * *".
+- MONTH_NAMES: {"jan":1 ... "dec":12}; DOW_NAMES: {"sun":0 ... "sat":6}.
+- @dataclasses.dataclass(frozen=True) CronSpec with fields minutes: set[int], hours: set[int],
+  days_of_month: set[int], months: set[int], days_of_week: set[int], dom_restricted: bool,
+  dow_restricted: bool, raw_expression: str, user: str = "root", command: str = "",
+  source_file: str = "stdin", line_number: int = 1, macro_name: str | None = None.
+- @dataclasses.dataclass(frozen=True) RunInstance: at: datetime, kind: str, note: str | None =
+  None (kind is "normal" or "shifted").
+- @dataclasses.dataclass(frozen=True) CronAnalysis: source: str, line: int, user: str,
+  schedule: str, explanation: str, runs: list[RunInstance], warnings: list[str].
+- def parse_field(field: str, min_val: int, max_val: int, name_map: dict[str, int] | None=None)
+  -> set[int]: parse one cron field (see PARSING SEMANTICS).
+- def resolve_token(token: str, min_val: int, max_val: int, name_map: dict[str, int] | None)
+  -> int: resolve a single token to a number.
+- def parse_cron_line(line: str, source_file: str='stdin', line_number: int=1)
+  -> CronSpec | None: parse one crontab line; None for blank lines, comments, and "VAR=..."
+  assignments (unless the line starts with "@").
+- def explain_cron(spec: CronSpec) -> str; def explain_field_vals(vals: set[int], min_v: int,
+  max_v: int, label: str) -> str; def set_to_str(vals: set[int]) -> str.
+- def matches_spec(dt: datetime, spec: CronSpec) -> bool.
+- def compute_next_runs(spec: CronSpec, tz: ZoneInfo, start_after: datetime, n: int=5)
+  -> tuple[list[RunInstance], list[str]].
+- def analyze_overlaps(specs: list[CronSpec], default_duration_minutes: int=30) -> list[str].
+- def discover_sources(file_path: str | None) -> list[tuple[str, int, str]].
+- def build_parser() -> argparse.ArgumentParser; def main(argv: list[str] | None=None) -> None.
+
+PARSING SEMANTICS
+- parse_field: "*" -> full range min..max inclusive. Otherwise split on ","; each part may carry
+  "/step" (non-integer step -> ValueError f"Invalid step value '{step_str}' in field '{field}'").
+  A part of "*" spans the full range; "a-b" spans a..b, wrapping when a > b (e.g. 5-2 gives
+  [5..max] then [min..2] concatenated); a bare token is one value. The step selects by POSITION
+  in the sub-range: keep elements whose enumerate index i satisfies i % step == 0.
+- resolve_token: try the lowercased token in name_map; else int(token) must satisfy
+  min_val <= val <= max_val, except dow 7 maps to 0 (only when min 0/max 6). Errors: out of
+  range -> ValueError f"Value {val} out of range [{min_val}, {max_val}]"; if a name_map is
+  present, ANY ValueError (bad int or out of range) is re-raised as f"Invalid token '{token}'"
+  chained from the original; without a name_map the original ValueError propagates.
+- parse_cron_line: strip; skip blank/comment/assignment lines. "@reboot [cmd]" returns a CronSpec
+  with minutes={0}, hours={0}, days_of_month={1}, months={1}, days_of_week=0..6, both restricted
+  flags False, raw_expression="@reboot", macro_name="@reboot". Other known macros are expanded
+  via MACRO_MAP (keeping any trailing command text); unknown macro -> ValueError
+  f"Unknown cron macro: {macro}". Then split(None, 5): fewer than 5 fields -> ValueError
+  f"Malformed cron line (less than 5 fields): '{line}'". Field order: minute 0-59, hour 0-23,
+  day-of-month 1-31, month 1-12 (names via MONTH_NAMES), day-of-week 0-6 (names via DOW_NAMES);
+  tokens[5] (rest of line) is the command; user is always "root". dom_restricted /
+  dow_restricted are True when the respective field is not "*". A dow value of 7 is normalized
+  to 0. raw_expression is the five fields joined by single spaces.
+
+EXPLANATION & SIMULATION
+- set_to_str: sorted values collapsed into "a-b" runs (or single values) joined by ","; empty
+  set -> "none". explain_field_vals returns f"every {label}" when the set covers the whole
+  min..max range, else set_to_str.
+- explain_cron: "@reboot" -> "Runs once at startup / system boot." Otherwise join with ", ":
+  f"Minutes: {explain_field_vals(minutes,0,59,'minute')}", f"Hours:
+  {explain_field_vals(hours,0,23,'hour')}", a day clause, f"Months: {set_to_str(months)}". Day
+  clause: both restricted -> f"Days of month {dom} OR days of week {dow}" (Vixie OR semantics);
+  only dom -> f"Days of month: {dom}"; only dow -> f"Days of week: {dow}"; neither -> "Every
+  day".
+- matches_spec: minute, hour and month must match; day-of-week uses cron numbering
+  cron_dow = (dt.weekday() + 1) % 7; day-of-month matches dt.day. When both dom and dow are
+  restricted the day matches if EITHER matches; otherwise the restricted one (or always) rules.
+- compute_next_runs: naive start_after is treated as UTC; convert to tz; start at the next whole
+  minute; iterate minute by minute up to n runs or a 730-day horizon. For each wall-clock
+  minute, build candidate = datetime(y,m,d,h,min, tzinfo=tz), round-trip
+  candidate.astimezone(UTC).astimezone(tz); if the round trip shifts the wall time the minute
+  is a DST gap: append RunInstance(kind="shifted", note="DST gap (spring forward); Vixie cron
+  runs once during catch-up") regardless of schedule match. Otherwise append
+  RunInstance(kind="normal") only when matches_spec holds. After the loop, if any run note
+  contains "fall back", append the warning "Ambiguous time encountered due to DST fall back."
+- analyze_overlaps: for each pair, equal non-empty commands yield the warning
+  f"Potential overlap: duplicate command '{cmd}' in lines {i} and {j}" (line numbers of the two
+  specs). The duration parameter is accepted but does not affect output.
+- discover_sources: with a file path, raise FileNotFoundError(f"File not found: {path}") if
+  missing; if the path contains "cron.d" and (st_mode & 0o777) != 0o644, print to stderr
+  f"Warning: {file_path} has permissions {oct(mode)}, expected 0644"; read UTF-8 lines as
+  (path, 1-based index, line). Without a path, read sys.stdin as ("stdin", index, line).
+
+CLI SURFACE
+- parser description "Advanced Crontab Explainer & DST Simulator". Positional expression
+  (nargs="?", default None, help "Cron expression string (e.g., '*/5 9-17 * * MON-FRI')").
+  -f/--file (default None, "Path to crontab or cron.d file"); -t/--tz (default "UTC", "Target
+  timezone (e.g., America/Toronto, Europe/London)"); -n/--next (int, default 5, "Number of next
+  runs to compute"); -d/--dst-warnings (store_true, "Enable strict DST gap/fold analysis");
+  -o/--overlaps (store_true, "Check for overlapping job executions"); -m/--min-duration
+  (default "30m", "Assumed job duration for overlap analysis"); -j/--json (dest="json",
+  store_true, "Output results in JSON format"). -d and -m are accepted for compatibility and do
+  not change behavior.
+- main(argv=None): ZoneInfo(args.tz) failure -> stderr f"Error: Timezone '{args.tz}' not
+  found." and exit 2. Input: the positional expression as ("cli", 1, expression) if given, else
+  discover_sources(args.file); any read exception -> stderr f"Error reading sources: {e}" and
+  exit 1. Parse each line; a parse failure prints f"Parser error in {source}:{n}: {e}" to
+  stderr and continues. Build one CronAnalysis per spec using
+  compute_next_runs(spec, tz, datetime.now(tz), n=args.next).
+- Text output per analysis: f"=== Source: {source}:{line} ({user}) ===", f"Schedule:
+  {schedule}" (three spaces after the colon), f"Explain:    {explanation}" (four spaces),
+  "Next Runs:", then per run f"  - {at.isoformat()} ({kind})[{note}]" with " [{note}]" only
+  when a note exists, then f"Warnings:   {', '.join(warnings)}" when warnings exist, then a
+  blank line.
+- JSON output (-j): print json.dumps of a list of objects with keys "source", "line", "user",
+  "schedule", "explanation", "runs" (each {"at": isoformat, "kind", "note"}), "warnings",
+  using indent=2.
+- Overlap warnings (from -o) only influence the exit status; they are never printed.
+- Exit codes: 0 normal; 1 source read error; 2 unknown timezone; 3 when any DST warning or
+  overlap warning was produced. The __main__ guard runs raise SystemExit(main()).
+
+EDGE CASES & NON-FUNCTIONAL
+- Blank lines, "#" comments, and "NAME=VALUE" lines are skipped silently; "@..." lines with an
+  "=" are still parsed as macros.
+- Files are read as UTF-8; stdin is read line by line.
+- Deterministic simulation bounded by a 730-day horizon so unsatisfiable specs terminate.
+- Missing loguru is a hard ImportError at startup (no fallback)."""
 
 from __future__ import annotations
 import argparse

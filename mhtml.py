@@ -1,91 +1,439 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Consolidated single-file MHTML -> HTML converter.
+r"""PROMPT: mhtml.py, MHTML/MHT to single-file HTML converter (CLI + library).
 
-This script merges the two uploaded converters into one:
+PURPOSE & SCOPE
+- Implement mhtml.py, a single-file Python 3.11+ module for Linux/Termux (shebang invokes the
+  Termux env-python at /data/data/com.termux/files/usr/bin/env python) that converts MHTML/MHT web
+  archives into one self-contained HTML file, inlining every referenced asset as a base64 data:
+  URI. It is both a batch CLI (files, directories searched recursively, glob patterns) and an
+  importable library built around a profile-driven conversion pipeline.
+- Two cooperating parsers: the stdlib email MIME parser for well-formed archives, and a tolerant
+  line-oriented state-machine parser that automatically takes over whenever the MIME parser cannot
+  produce a usable HTML/CSS main part (mislabeled plain HTML, broken or unused boundaries,
+  multipart without delimiters, archives embedding a whole other MHTML).
+- Must use "from __future__ import annotations"; module constant __version__: str = "1.0.0".
 
-* mhtml.py — the profile-driven converter built on lxml, tinycss2
-and lxml_html_clean (ConverterConfig / MHTMLParser /
-ResourceManager / CSSProcessor / HTMLProcessor /
-MHTMLConverter). * mhtml_to_html.py — the Python port of the
-Node.js mhtml-to-html library (robust state-machine parser,
-WHATWG-compatible URL resolution, forgiving charset/base64 decoding,
-spec-compliant srcset parser, batch CLI, parse/convert library
-API).
+DEPENDENCIES
+- Hard module-scope import: "from lxml_html_clean import Cleaner".
+- Lazy imports, only inside the functions/methods using them: lxml (etree; html as lxml_html),
+  tinycss2 (and tinycss2.ast.StringToken), loguru, email.parser.BytesParser with
+  email.policy.default, email.header.decode_header, concurrent.futures.
+- Everything else is stdlib (argparse, base64, binascii, codecs, collections.OrderedDict,
+  collections.abc, dataclasses, enum, fnmatch.translate, glob as glob_module, hashlib, html as
+  html_stdlib, ipaddress, json, mimetypes, os, pathlib.Path, quopri, re, socket, sys, threading,
+  traceback, typing, urllib.error/parse/request); "if TYPE_CHECKING:" imports email.message.Message
+  and http.client.HTTPMessage.
 
-How the two were consolidated:
+COMMAND-LINE INTERFACE
+- Entry: main(argv: Sequence[str] | None = None) -> int; __main__ guard raises SystemExit(main()).
+  Exit codes: 0 ok; USAGE_EXIT = 1 (usage/config errors); CONVERSION_FAILURE_EXIT = 2 (one or more
+  conversions failed).
+- ArgumentParser description exactly: "Convert MHTML/MHT archives into single self-contained HTML
+  files (consolidation of mhtml.py and mhtml_to_html.py)."
+- Options (exact spellings/defaults/metavars): "inputs" positional nargs="*" metavar="INPUT";
+  -o/--output type=Path default None; -p/--profile default "standard"; -f/--fetch-external
+  argparse.BooleanOptionalAction default False; -c/--csp BooleanOptionalAction dest="inject_csp"
+  default True; -e/--enable-scripts dest="enable_scripts" store_true default True, with
+  -n/--no-scripts store_false on the same dest; -a/--allow-domain and -b/--block-domain append
+  default [] metavar="DOMAIN"; -A/--allow-private-network, -m/--minify, -N/--no-clobber,
+  -F/--fail-fast and -P/--progress store_true default False; -r/--resource-handling choices
+  ["inline", "external", "mixed"] default None; -t/--timeout type=float default None metavar=
+  "SECONDS"; -M/--max-size type=int default None metavar="BYTES"; -l/--log-level choices
+  TRACE/DEBUG/INFO/SUCCESS/WARNING/ERROR/CRITICAL default None; -v/--verbose and -q/--quiet
+  store_true default False; -V/--version action="version" version "mhtml_converter 1.0.0" (built
+  from __version__).
+- main() removes all loguru sinks and adds sys.stderr at the level from --log-level (uppercased),
+  else DEBUG when -v, else ERROR when -q, else INFO; format "<level>{level}</level>: {message}".
+- Config: ConverterConfig(profile=ConversionProfile(args.profile or "standard"),
+  allowed_domains=list(args.allow_domain), blocked_domains=list(args.block_domain),
+  log_level=resolved); ValueError logs "invalid configuration: {}" and returns 1. Then set:
+  fetch_external; not enable_scripts -> include_scripts=False, remove_scripts=True; inject_csp;
+  allow_private_network -> allow_private_hosts=True; timeout -> fetch_timeout; max_size ->
+  max_resource_size; resource_handling; minify -> minify_html and minify_css True; progress ->
+  progress_callback printing f"{value:6.1%} {message}" to sys.stderr.
+- _discover_inputs(paths): directories yield the sorted union of _scandir_glob matches for
+  "**/*.mht", "**/*.mhtml", "**/*.MHT", "**/*.MHTML" (resolved); existing files are added resolved;
+  a non-existing argument containing any of "*?[" expands through glob.glob(raw, recursive=True)
+  (sorted, resolved) or logs "no matches for pattern: {}"; plain missing paths log "input not
+  found: {}". Deduplicated in first-seen order. No CLI inputs -> discover ["."]; empty result:
+  explicit inputs -> "no MHTML files found", exit 1; implicit default -> info "no .mht/.mhtml files
+  found in the current directory", exit 0.
+- --output with more than one input: error "--output can only be used with a single input file",
+  exit 1. Output naming: single input with -o forces a ".html" suffix (appended when the given
+  suffix differs); otherwise _default_output_path replaces the extension with ".html" (appends
+  ".html" for dotless names and whenever the suffix would not be ".html").
+- Batch loop over one MHTMLConverter context manager; per input: ValueError "output path would
+  overwrite the input archive: {}" when resolved paths match; under --no-clobber ValueError "output
+  file already exists: {}"; conversion via convert_file(input_path, output_path=output_path).
+  Failures log "error processing {}: {}", traceback under -v, break under --fail-fast. Successes
+  log "converted {} -> {} ({} bytes)" with metadata["output_size"]. Summary unless -q: "{} file(s)
+  converted, {} failure(s)". Exit 2 when any failure else 0.
 
-* The conversion engine is the mhtml.py pipeline: MIME parsing
-with the stdlib email parser, URL rewriting with lxml + tinycss2,
-optional sanitizing with lxml_html_clean, profile presets,
-SSRF-guarded external fetching, the resource cache and the plugin
-hooks. * The malformed-archive tolerance of mhtml_to_html.py lives
-on as :class:`RobustMHTMLParser` (a port of its state-machine parser).
-It runs automatically whenever the stdlib MIME parser cannot find a
-usable document part — mislabeled plain-HTML files, broken or unused
-boundaries, multipart bodies without delimiters, archives embedding a
-whole other MHTML — and it also powers the compatibility parse()
-API. * The forgiving charset/base64/quoted-printable decoders, the
-WHATWG-compatible URL resolution, the content-type predicates and the
-spec-compliant srcset parser/serializer of mhtml_to_html.py are
-shared utilities used by both parsers. * The CLI merges the flags of
-both scripts: single-file and batch conversion (files, directories
-searched recursively, glob patterns), profiles, external fetching with
-domain rules, script and CSP control, minification, logging and
-progress.
+COMPATIBILITY LIBRARY API
+- parse(data: str | bytes | bytearray | Path) -> Mhtml: Path inputs are read as bytes; always
+  parsed with RobustMHTMLParser().parse_to_mhtml.
+- convert(mhtml: str | bytes | bytearray | Path | Mhtml, config: ConverterConfig | None = None) ->
+  PageData: one MHTMLConverter(config) context manager; an Mhtml argument goes through
+  robust_parser.mhtml_to_parts then convert_parts; Path is read as bytes; bytearray is cast to
+  bytes; anything else through converter.convert(...). Returns PageData(data=decode_string(output,
+  config.encoding), title=metadata "title", unfound_resources=list(...), anomalies=[Anomaly(**item)
+  ...], favicons=[Favicon(href, rel, media, type, sizes) from the metadata favicon dicts]).
+- convert_file(input_path: str | Path, output_path: str | Path | None = None, config:
+  ConverterConfig | None = None) -> Path: delegates to MHTMLConverter.convert_file inside a context
+  manager; returns the written destination Path.
+- Exceptions: MhtmlError(Exception); IndexPageNotFoundError(MhtmlError); ConversionError(
+  MhtmlError); UrlError(ValueError). MHTML_EXTENSIONS: tuple[str, str] = (".mht", ".mhtml").
 
-Bugs fixed while consolidating (both scripts were broken as uploaded):
+PUBLIC INTERFACE
+- Type aliases: ResourceHandler = Callable[["Resource"], "Resource | bytes | str | None"];
+  ProgressCallback = Callable[[str, float], None].
+- CSP constants (exact strings): DEFAULT_CSP = "default-src 'none'; connect-src 'self' data:;
+  font-src 'self' data:; img-src 'self' data:; style-src 'self' 'unsafe-inline' data:; frame-src
+  'self' data:; media-src 'self' data:; object-src 'self' data:; " (note the trailing space);
+  JS_ENABLED_CSP = "script-src 'self' 'unsafe-inline' data:"; JS_DISABLED_CSP = "script-src
+  'none';". Meta content = DEFAULT_CSP + (JS_ENABLED_CSP when scripts survive, else
+  JS_DISABLED_CSP).
+- Anomaly name constants: "base64-left-encoded", "document-mislabeled-as-archive",
+  "declared-boundary-unused", "multipart-without-delimiters", "index-synthesized".
+- ConversionProfile(str, Enum): MINIMAL, STANDARD, FULL, SECURE, OPTIMIZED with lowercase same-name
+  values.
+- ConverterConfig: @dataclass(slots=True), fields with defaults: profile=
+  ConversionProfile.STANDARD, output_format="html5", encoding="utf-8", resource_handling="inline",
+  max_resource_size=10*1024*1024, max_input_size=128*1024*1024, fetch_external=False,
+  fetch_timeout=10.0, max_fetch_retries=2, allow_private_hosts=False, inject_csp=True,
+  include_scripts=True, include_styles=True, minify_html=False, minify_css=False,
+  compress_output=False, sanitize_html=True, remove_scripts=False, allowed_domains/blocked_domains
+  (list factories), parallel_processing=True, max_workers=4, streaming_output=False,
+  chunk_size=64*1024, custom_handlers (dict factory), plugins (list factory),
+  metadata_extraction=True, progress_callback=None, error_recovery=True, validation=True,
+  strip_css_comments=True, max_import_depth=10, cache_enabled=True, cache_size=100, cache_dir=None,
+  debug_mode=False, log_level="INFO", log_file=None. Methods: __post_init__ (str profile -> enum
+  via .lower(); non-STANDARD profiles apply their preset; cache_dir/log_file coerced to Path;
+  domain entries strip().lower().strip("."); validate() run), apply_profile(profile), validate(),
+  to_dict() -> JSON friendly snapshot (profile value, copied domain lists, str-or-None paths,
+  sorted handler keys, plugin class names, progress-callback presence bool).
+- validate() raises ValueError when: output_format not in {"html5", "xhtml"}; resource_handling not
+  in {"inline", "external", "mixed"}; encoding unknown to codecs.lookup; max_resource_size or
+  max_input_size <= 0; fetch_timeout <= 0; max_fetch_retries < 0; max_workers < 1; chunk_size < 1;
+  max_import_depth < 0; cache_size < 0; log_level.upper() not in {TRACE, DEBUG, INFO, SUCCESS,
+  WARNING, ERROR, CRITICAL}.
+- Profile presets (shared base: remove_scripts=False, include_scripts=True, include_styles=True,
+  sanitize_html=True, resource_handling="inline", parallel_processing=True, debug_mode=False):
+  MINIMAL: minify_html/minify_css/compress_output True, include_scripts/include_styles False,
+  max_workers=1, log_level="WARNING". STANDARD: no minify, fetch_external=False, max_workers=4,
+  log_level="INFO". FULL: fetch_external=True, resource_handling="mixed", max_workers=8,
+  debug_mode=True, log_level="DEBUG". SECURE: minify both and compress_output True,
+  remove_scripts=True, include_scripts/include_styles False, parallel_processing=False,
+  max_workers=1, log_level="WARNING". OPTIMIZED: minify both and compress_output True,
+  max_workers=8, log_level="INFO". Every preset sets fetch_external=False except FULL.
+- ResourceType(str, Enum): HTML, CSS, IMAGE, SCRIPT, FONT, OTHER (lowercase values).
+  classify_resource_type(content_type: str) -> ResourceType: media type = text before the first
+  ";", stripped and lowercased; HTML for text/html, text/htm, application/xhtml+xml; CSS for
+  text/css; SCRIPT for application/javascript, application/x-javascript, text/javascript,
+  text/ecmascript, application/ecmascript; IMAGE for image/*; FONT for font/* plus
+  application/font-woff, application/font-woff2, application/vnd.ms-fontobject; else OTHER.
+- Resource: @dataclass(slots=True) with url: str, content_type: str, content: bytes | str,
+  resource_type: ResourceType, encoding: str | None = None, headers: dict[str, str] = {},
+  original_url: str | None = None, size: int = 0, decode_failed: bool = False; __post_init__ sets
+  size (len(content); utf-8 length for str) and defaults original_url to url.
+- resource_to_data_uri(resource: Resource) -> str: f"data:{media_type};base64,{b64}" where the
+  media type is the content type before the first ";" (stripped) and str content is utf-8 encoded.
+  resolve_resource_url(url: str, base_url: str, resource_map: dict[str, Resource], config:
+  ConverterConfig) -> str: strip; empty or data: values pass through; normalized key =
+  urldefrag(urljoin(base_url, value))[0]; inline as a data URI only when the map (by normalized key
+  or raw value) holds a resource that did not fail decoding, handling is inline/mixed, and size <=
+  max_resource_size; else return the normalized URL.
+- Anomaly: @dataclass(type: str, id: str | None = None); to_dict() -> {"type": t} plus "id" only
+  when set. MhtmlResource: @dataclass(id: str, content_type=None, transfer_encoding=None, data: str
+  | bytes = "", raw_data: bytes | None = None, used=False, not_found=False, decode_failed=False).
+  Mhtml: @dataclass(headers={}, frames={}, resources={} (dict factories), index: str | None = None,
+  anomalies=[]). Favicon: @dataclass(href: str, rel=None, media=None, type=None, sizes=None).
+  PageData: @dataclass(data: str, title=None, unfound_resources=[], anomalies=[], favicons=[]).
+- ConverterLogger(config: ConverterConfig | None = None): loguru facade bound to component
+  "mhtml.converter" with the config log level as threshold; optional rotating file sink (level =
+  config.log_level, rotation "10 MB", retention 3, enqueue True, format "{time:YYYY-MM-DD HH:mm:ss}
+  | {level} | {message}") when config.log_file is set (parent dirs created). Methods:
+  set_progress_callback(callback), log_progress( message, progress) (clamps to [0, 1], logs
+  "Progress: {:.1f}% - {}", invokes the callback inside try/except),
+  trace/debug/info/warning/error/exception(message, *args), close().
+- ConverterPlugin: hooks before_parse(data: bytes, config) -> bytes, process_resource( resource:
+  Resource) -> Resource, after_convert(output: bytes, metadata: dict[str, Any]) -> bytes; identity
+  defaults; run in registration order.
+- Engine classes (constructors take ConverterConfig | None = None): MHTMLParser
+  (parse_mhtml(raw_data: bytes) -> tuple[Resource, dict[str, Resource], dict[str, Any]];
+  decode_text(content: bytes | str, content_type: str = "") -> str;
+  extract_urls_from_content(content: bytes | str, content_type: str) -> set[str]; class regexes
+  BOUNDARY_RE, CHARSET_RE, HTML_URL_RE, CSS_URL_RE, CSS_IMPORT_RE, SRCSET_RE and
+  BOM_UTF8/BOM_UTF16BE/BOM_UTF16LE bytes), RobustMHTMLParser (parse_mhtml -> same triple;
+  mhtml_to_parts(document: Mhtml) -> same triple; parse_to_mhtml( mhtml: str | bytes | bytearray)
+  -> Mhtml), ResourceManager (process_resources_ parallel(urls: list[str], base_url: str) ->
+  dict[str, Resource | None]; transform_resource(resource: Resource) -> Resource; static
+  normalize_url(url: str, base_url: str) -> str), CSSProcessor (rewrite_css(content: str, base_url:
+  str, resource_map: dict[str, Resource], depth: int = 0) -> str; extract_urls(content: str) ->
+  set[str]; static parse_css(content: str) -> list[Any]), HTMLProcessor (parse_basic_html(content:
+  str) -> Any; to_string(element: Any, doctype: str | None = None) -> str;
+  extract_resource_urls(content: str) -> set[str]; rewrite_html(content: str, base_url: str,
+  resource_map: dict[str, Resource]) -> str; validate_html(content: str) -> list[str];
+  minify_html(content: str) -> str) and MHTMLConverter (below); plus ResourceCache(max_size: int =
+  100, cache_dir: Path | None = None).
+- HTMLProcessor ClassVars: URL_ATTRIBUTES = ("src", "href", "poster", "background", "action",
+  "formaction", "data", "xlink:href"); RESOURCE_TAGS maps tags to URL attribute sets (img/source:
+  src + srcset; video: src + poster; link: href; object: data; body/table/td/th: background;
+  script, audio, track, iframe, embed, input: src).
+- Legacy tree API: HTMLNode(tag="", is_text=False, text="", is_comment=False, comment="",
+  is_doctype=False, attributes: dict[str, str] | None = None) with add_child(child) and to_string()
+  -> str; HTMLTreeParser() with feed(html_content).
+- MHTMLConverter: context manager (__enter__ -> Self; __exit__ -> close()); close();
+  convert(mhtml_data: bytes | str, base_url=None, progress_callback=None) -> tuple[bytes, dict[str,
+  Any]]; convert_file(input_path: str | Path, output_path: str | Path | None = None, base_url=None,
+  progress_callback=None) -> tuple[Path, dict[str, Any]]; convert_stream(source: BinaryIO,
+  destination: BinaryIO, base_url= None, progress_callback=None) -> dict[str, Any];
+  iter_convert(mhtml_data: bytes | str, base_url=None) -> Iterator[bytes];
+  convert_parts(main_resource: Resource, resources: dict[str, Resource], base_url=None,
+  metadata=None, progress_callback=None) -> tuple[bytes, dict[str, Any]]. In these signatures
+  base_url is str | None = None, progress_callback is ProgressCallback | None = None, metadata is
+  dict[str, Any] | None = None.
+- Shared public utility functions: decode_string(data: bytes, charset: str | None = None) -> str;
+  encode_string(text: str) -> bytes; get_charset(content_type: str | None) -> str | None;
+  replace_charset(content_type: str, charset: str) -> str; get_bom_charset(data: bytes) -> str |
+  None; decode_quoted_printable(data: bytes) -> bytes; decode_binary(data: bytes) -> str;
+  decode_base64_bytes(value: str) -> bytes | None; decode_base64(value: str, charset: str | None)
+  -> str; decode_mime_header( header: str | None) -> str; js_new_url(url: str, base: str | None =
+  None) -> str; normalize_location(value: str) -> str; resolve_path(path: str, base: str | None) ->
+  str; predicates is_document, is_stylesheet, is_text, is_image, is_plain_text, is_media,
+  is_multipart, is_multipart_alternative (each (content_type: str | None) -> bool);
+  get_boundary(content_type: str) -> str | None; get_media_type(content_type: str | None) -> str |
+  None; parse_srcset(input_text: str) -> list[dict[str, Any]]; serialize_srcset(srcset:
+  Sequence[dict[str, Any]]) -> str.
 
-1.
-mhtml.py evaluated forward references in class/argument
-annotations (list[ConverterPlugin] in ConverterConfig,
-Resource in resource_to_data_uri), so importing it raised
-NameError; from __future__ import annotations defers those
-evaluations.
-2.
-mhtml_to_html.py iterated minidom NamedNodeMap objects
-directly (for name in attrs: / for key in attrs:); minidom
-maps have no __iter__ and the legacy sequence protocol raises
-KeyError, so every conversion of a real page crashed inside its
-serializer.
-3.
-Its loguru calls used stdlib %s placeholders, hiding the actual
-errors behind messages like Error processing %s: %s.
-4. lxml_html_clean deleted <style> bodies that merely contained
-the data: URIs this converter inlines and stripped every
-@import directive; the consolidated cleaner preserves
-already-URL-sanitized inline CSS across the sanitizing pass.
-5. base64 parts that fail to decode are now flagged as anomalies and
-left as their original URLs instead of being silently double-encoded
-into data URIs.
+ARCHITECTURE & ALGORITHMS
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]:
+  os.scandir-based drop-in for Path.glob/rglob with identical pattern semantics (*, ?, [...],
+  whole-component **; dotfiles matched; symlinked directories not descended); raises
+  NotImplementedError for patterns starting with "/", ValueError for an empty non-recursive pattern
+  or "**" inside a component; fnmatch.translate matchers.
+- Charset layer: _CHARSET_ALIASES maps ~45 WHATWG/IANA labels to Python codecs; the non-identity
+  mappings are utf8/unicode-1-1-utf-8 -> utf-8, latin1 -> latin-1, macintosh and mac-roman ->
+  mac-roman, windows-125x -> cp125x, shift_jis/sjis/csshiftjis -> shift_jis, euc-jp -> euc_jp,
+  iso-2022-jp -> iso2022_jp, big5-hkscs -> big5hkscs, windows-874 and tis-620 -> cp874, ksc5601 and
+  ks_c_5601-1987 -> euc_kr, iso-8859-8-i -> iso-8859-8; unknown labels go through codecs.lookup,
+  else None. decode_string mirrors JS TextDecoder: U+FFFD on invalid bytes (never raise), leading
+  U+FEFF stripped, unknown charset falls back to utf-8/replace, x-user-defined maps bytes >= 0x80
+  to chr(0xF780 + b - 0x80). encode_string is utf-8 with surrogatepass. get_charset:
+  case-insensitive "charset=([^;]+)", quote-stripped, lowercased. get_bom_charset: FF FE ->
+  utf-16le, FE FF -> utf-16be, EF BB BF -> utf-8. decode_quoted_printable is a manual =XX decoder.
+  decode_base64_bytes mirrors JS atob: remove \t\n\f\r space; empty -> b""; more than two trailing
+  "=", interior "=", length % 4 == 1, or characters outside [A-Za-z0-9+/] -> None; else re-pad and
+  b64decode(validate=True). decode_base64 returns the input verbatim when decoding fails;
+  decode_binary = base64 of bytes as ascii. decode_mime_header decodes RFC 2047
+  "=?charset?enc?text?=" words ("_" is a space in Q; adjacent words sharing a charset decode as one
+  chunk; unparsable "=?", kept verbatim).
+- URL layer: js_new_url(url, base) emulates new URL(url, base).href, raising UrlError: trim C0
+  controls/spaces; empty -> base minus fragment; scheme match -> absolute parse; "//..." -> base
+  scheme + reference; leading "/" -> base origin + dot-removed encoded path; leading "?" -> base
+  path with the new query; leading "#" -> base plus fragment; else merge with the base path
+  directory, then remove dot segments. _normalize_absolute lowercases scheme and host, keeps
+  userinfo, parses bracketed IPv6 literals, validates numeric ports, drops default ports for
+  special schemes {http: 80, https: 443, ws: 80, wss: 443, ftp: 21}, requires a host for non-file
+  special schemes, coerces "http:rest" to authority form, and serializes non-special scheme-only
+  URLs as opaque paths. Percent-encoding preserves valid %XX escapes and encodes C0/DEL/non-ASCII
+  (UTF-8) plus per-component unsafe sets (path: "\"<>`{}?#"; query: "\"<>#'"; fragment/opaque:
+  "\"<>`"); query/fragment split at unescaped "?" / "#". normalize_location returns unparseable
+  values unchanged; resolve_path never resolves "data:" against a base and falls back to scheme +
+  "//..." or the raw path on UrlError.
+- Srcset: parse_srcset ports the HTML srcset algorithm (leading commas/spaces, URL token,
+  descriptor tokenizer with states "in descriptor"/"in parens"/"after descriptor"); descriptors
+  validate as positive integer + "w", non-negative float + "x", positive integer + "h"; conflicts
+  set an error flag and the candidate keeps its "descriptors" list verbatim (documented deviation);
+  serialize_srcset emits "url [Nw] [Nh] [dx]" joined with ", ", integral densities printing without
+  a decimal.
+- MHTMLParser (stdlib MIME): parse_mhtml rejects empty input or input without a "content-type:"
+  header (case-insensitive) with ValueError "Invalid MHTML data: missing MIME Content-Type header",
+  and oversized input with "MHTML input exceeds the {N}-byte limit". _find_main_part: first
+  text/html, text/htm or application/xhtml+xml part, else first non-multipart leaf, else the root.
+  Parts decode Content-Transfer-Encoding base64/b64 (whitespace stripped + forgiving decoder;
+  failure keeps the raw payload, sets decode_failed, records Anomaly("base64-left-encoded",
+  Content-Location)) or quoted-printable/qp (quopri), else passthrough. URL = Content-Location else
+  Content-ID, "<...>" unwrapped. Resource map keys: URL plus "cid:{unwrapped Content-ID}" aliases.
+  Metadata: content_type, boundary, part_count, main_resource_type, resource_count (unique by
+  id()), anomalies; with metadata_extraction also subject/from/to/date (RFC 2047), content_location
+  and per-resource dicts (url, content_type, resource_type, size). decode_text: BOM else
+  content-type charset else config.encoding, trial decoded with utf-8 fallback, errors="replace".
+  extract_urls_from_content: regex scan of HTML URL attributes, srcset attributes, CSS url(...) and
+  @import.
+- RobustMHTMLParser state machine: byte-level line loop (lines split at "\n", terminator included)
+  over states MHTML_HEADERS=0, MHTML_CONTENT=1, MHTML_DATA=2, MHTML_END=3. Fast path: input that
+  starts with markup (optional whitespace after a BOM, NUL bytes tolerated after a UTF-16 BOM, then
+  "<") is a mislabeled HTML document -> anomaly "document-mislabeled-as-archive", headers
+  {"content-type": "text/html"}, one resource. Header lines match r"^[!-9;-~]+:" (lowercased keys)
+  or continue with r"^[ \t]"; raw bytes retained for re-decoding. Boundary: taken from the
+  top-level Content-Type; when no delimiter line ever matches it is discarded (anomaly
+  "declared-boundary-unused") and the first line starting with "--" supplies the boundary (text
+  after "--", right-stripped). Without a boundary and with a multipart/* top-level type: anomaly
+  "multipart-without-delimiters" and per-part body headers are read (markup start ->
+  {"content-type": "text/html"}; headers without a content-type rewind to the top-level headers).
+  Part ids: Content-Location normalized with normalize_location (both spellings registered) else
+  Content-ID else a generated "_N" counter; Content-ID parts also populate frames; the first
+  document-type part becomes the index. Data reading: QP parts decode =XX per line and drop soft
+  breaks ("=" plus terminator); base64 parts strip each line's CRLF/LF; a closing delimiter line
+  ("--boundary" optionally + "--", spaces, then CR/LF/end) ends the part excluding its leading
+  "--"; a final terminator is truncated. A part whose headers are missing or multipart/alternative
+  opens an embedded-MHTML window: its raw bytes are re-parsed recursively with shared
+  resources/frames/anomalies, the wrapper is marked used, and the inner index wins. Per-resource
+  finalization: base64 decoded (anomaly + decode_failed on failure); charset = BOM over
+  MIME-declared; textual parts (text/*, HTML, CSS) decode to str with the content-type charset
+  rewritten to utf-8; a leading CSS @charset directive or HTML meta charset may re-decode the raw
+  bytes (only without BOM and when different from utf-8/declared), the @charset directive then
+  being removed; the index part's top-level headers are re-decoded with the document charset when
+  they contain U+FFFD; binary parts keep raw bytes. mhtml_to_parts memoizes conversion by id(),
+  registers "cid:{bare}" aliases, looks up the index, and when absent synthesizes a viewer page
+  from the first image ("<html><body><img src=\"...\"></body></html>") or text/plain
+  ("<html><body><pre>escaped text</pre></body></html>") resource with anomaly "index-synthesized",
+  else raises ValueError("Index page not found").
+- ResourceCache: OrderedDict LRU behind threading.RLock (put/get refresh recency; max_size 0
+  disables memory use); optional disk layer under cache_dir keyed by sha256(key) hexdigest:
+  {hash}.json metadata + {hash}.bin content, written through .tmp files then os.replace; reads
+  rebuild Resource (is_text flag selects str/bytes); any OSError/JSON error is a cache miss;
+  clear(clear_disk=True) unlinks "*.json" and matching ".bin" files.
+- ResourceManager: normalize_url strips, passes data:/cid: through, else urljoin + urldefrag.
+  process_resources_parallel dedupes preserving order, serves cache hits, and fetches the rest
+  (ThreadPoolExecutor, max_workers=min(config.max_workers, len(pending)), when parallel_processing
+  and more than one pending; else sequential), mapping fetch errors to None. _fetch_resource
+  handles data: URIs locally; returns None for cid: or when fetch_external is off; refuses unsafe
+  URLs; sends User-Agent "MHTML-Converter/1.0" through an opener whose _SafeRedirectHandler (urllib
+  HTTPRedirectHandler subclass holding an is_allowed callback) rejects disallowed redirect targets
+  with HTTPError "Redirect target rejected by resource security policy"; retries up to
+  max_fetch_retries; enforces Content-Length and read(max_resource_size + 1) caps; content type
+  from response headers or _guess_content_type (mimetypes by URL path, then magic prefixes: html
+  doctype -> text/html, body {/@import/@media -> text/css, function/console/const /let ->
+  application/javascript, PNG/JPEG/GIF/WEBP signatures, else application/octet-stream); applies
+  transform_resource; caches by normalized URL. _is_safe_external_url: http/https only; no
+  userinfo; host not localhost, localhost.localdomain, *.localhost, *.local or *.internal unless
+  allow_private_hosts; blocked_domains enforced; allowed_domains (when non-empty) must match
+  exactly or as a subdomain; IPs parsed directly, hostnames resolved via socket.getaddrinfo; all
+  addresses must be is_global unless allow_private_hosts. _parse_data_uri splits at the first ",",
+  media type defaults to text/plain, honors the base64 flag (validate=False) or percent-decoding,
+  rejects malformed/oversized payloads. transform_resource applies the first custom_handlers entry
+  matching the media type, resource-type value or "type/*" wildcard; None keeps the resource, a
+  Resource passes through, str/bytes wrap into a new Resource.
+- CSSProcessor: tinycss2.parse_stylesheet(skip_comments=config.strip_css_comments,
+  skip_whitespace=False); rewrites url tokens and url("...") function tokens (arguments replaced by
+  a quoted StringToken escaping backslash, double quote and newline), @import preludes (first
+  URL-ish token only, skipped once depth >= max_import_depth), recursing into
+  content/prelude/arguments; depth > max_import_depth returns the input unchanged;
+  javascript:/vbscript: URLs rewrite to ""; serialized via tinycss2; when minify_css applies a
+  conservative minify (re.sub(r"\s*([{}:;,>])\s*", r"\1", ...)) then strip. extract_urls walks the
+  token tree collecting url tokens, url() function values and @import strings. parse_css exposes
+  raw tokens (error tokens feed validation). A regex fallback rewrite is retained for
+  compatibility.
+- HTMLProcessor: parse via lxml_html.HTMLParser(recover=True, remove_comments=False); to_string
+  uses method "xml" when output_format == "xhtml" else "html", doctype prefixed with a newline.
+  rewrite_html rewrites URL_ATTRIBUTES on every element, srcset attributes through
+  parse_srcset/serialize_srcset, style attributes wrapped as "mhtml-inline{decl}" then unwrapped
+  via _extract_rule_body (text between first "{" and last "}"), and <style> text via the CSS
+  processor (styles only when include_styles); normalizes charset metadata to utf-8 (meta[charset]
+  and http-equiv=content-type updated in place; a new <meta charset="utf-8"> inserted first in
+  <head> when absent); when sanitize_html extends safe attributes (data-*/aria-* found in the tree
+  join the cleaner's safe set) and runs the cleaner; injects the CSP meta
+  (http-equiv="content-security-policy") as the first <head> child when inject_csp. _MHTMLCleaner
+  subclasses lxml_html_clean Cleaner with scripts=(not include_scripts or remove_scripts),
+  style=not include_styles, links/meta/page_structure/forms/frames/embedded False,
+  kill_tags=("base",), remove_unknown_tags=False, safe_attrs_only=True, and safe_attrs = Cleaner
+  defaults plus _SAFE_EXTRA_ATTRIBUTES (a ~40-entry frozenset of presentation attributes: style,
+  srcset, sizes, loading, decoding, fetchpriority, crossorigin, integrity, referrerpolicy,
+  download, poster, background, data, xlink:href, the form* attributes, placeholder, pattern,
+  minlength/maxlength, autocomplete, autofocus, required, multiple, novalidate, step, min, max,
+  controls, loop, muted, autoplay, preload, sandbox, allowfullscreen, frameborder, scrolling,
+  marginwidth, marginheight). sanitize_url unquotes, strips, removes characters <= 0x20,
+  lowercases, then: data: URIs allowed only for enabled script media types, text/css when inline
+  styles are on, image/* except image/svg+xml, font/woff, font/woff2, application/font-woff, and
+  (only while cleaning frame documents) text/html and application/xhtml+xml; the schemes
+  javascript, vbscript, file, filesystem and blob are dropped. _has_sneaky_javascript masks
+  non-image inlined data: URIs (regex data:(?!image/)...;base64,) with the token
+  "mhtml-inlined-asset" before delegating. allow_element keeps <link rel~stylesheet> only for
+  allowed data-URI text/css or http(s) hrefs when external stylesheets are enabled.
+  _clean_preserving_inlined_styles snapshots <style> texts, temporarily allows frame documents,
+  cleans, then restores changed style bodies with IE expression(...) removed (regex
+  r"expression\s*\(.{0,1024}?\}" with DOTALL + IGNORECASE). validate_html returns lxml parser
+  error-log strings; minify_html reparses with remove_comments=True and re-serializes; the regex
+  fallback strips on* event handlers and empties javascript:/vbscript: href/src/action values.
+- MHTMLConverter pipeline: convert() encodes str input with config.encoding, guards max_input_size,
+  runs before_parse plugins, MIME-parses; when the MIME main part is None or not HTML/CSS the
+  robust parser runs and its result is adopted only when its main part is HTML; with nothing
+  usable, error_recovery selects _fallback_conversion, else the parse error re-raises.
+  _convert_parsed: base URL = the argument, else the main resource URL when it has an http/https
+  scheme, else "http://localhost/"; the resource map is normalized (transform handlers once per
+  unique resource; cid:/data: keys verbatim; others via normalize_url; resource.url also
+  registered); main asset URLs extracted (HTML -> HTMLProcessor.extract_resource_urls excluding
+  data: values; CSS -> CSSProcessor.extract_urls); missing assets fetched; nested CSS references
+  resolved iteratively for up to max_import_depth rounds (each stylesheet resolved against its own
+  URL, uncached non-data/cid URLs only, stopping when a round adds nothing); process_resource
+  plugins applied once per unique resource; CSS resources rewritten recursively post-order with
+  cycle detection (visiting/processed sets; in-flight resources excluded from the map handed to the
+  rewriter; rewritten bytes stored back into each Resource); HTML frame documents (iframes/objects)
+  recursively rewritten as full sub-documents guarded by a seen set seeded with the main resource
+  (inline/mixed handling only); unfound references collected (sorted normalized referenced URLs
+  missing from the map, logged as "References not found in the archive (left as-is): {}"); the main
+  resource is rendered; after_convert plugins run; the output is validated; title and favicons are
+  extracted; metadata is assembled. Progress milestones (message, fraction): ("Parsing MHTML",
+  0.1), ("Processing resources", 0.3), ("Rewriting main content", 0.6), ("Validating and finalizing
+  output", 0.9), ("Conversion complete", 1.0).
+- Rendering and file IO: HTML main -> rewrite_html (+ minify_html when minify_html or
+  compress_output) encoded with config.encoding errors="replace"; CSS main -> rewrite_css encoded;
+  other resources pass content bytes through. convert_file raises FileNotFoundError "Input MHTML
+  file does not exist: {}", guards size and same-resolved-path ("Output path must not overwrite the
+  input MHTML file"), defaults the destination to source.with_suffix(".html"), creates parent dirs,
+  writes chunk_size chunks and adds metadata["output_path"]. convert_stream buffers chunk_size
+  reads up to max_input_size then writelines chunks; iter_convert yields chunk_size byte slices;
+  convert_parts converts pre-parsed parts (input_size 0; metadata defaults to {"content_type": main
+  content type}). Output metadata keys (exact): original_size, output_size, resource_count,
+  main_resource_type, content_type, profile, metadata, anomalies, unfound_resources, title,
+  favicons, config, validation, output_format. _validate_output: {"enabled": False, "valid": True,
+  "errors": []} when disabled; HTML -> validate_html; CSS -> tinycss2 error tokens; others -> no
+  errors. _fallback_conversion: slices the case-insensitive first "<html" through last "</html>"
+  range and rewrites it with base "http://localhost/"; otherwise html.escape(quote=False) of the
+  whole text into "<!doctype html><html><head> <meta charset=\"utf-8\"></head><body><pre>" + text +
+  "</pre></body></html>"; metadata includes "error": str(error) and resource_count 0; logs
+  "Returning recovered HTML after parse error: {}" and progress ("Conversion recovered", 1.0).
+  _extract_page_details (HTML mains with metadata_extraction): title = findtext(".//title") or
+  None; favicons from <link> elements whose rel tokens include "icon" (dicts with href, joined rel,
+  type, sizes).
+- Legacy HTMLNode/HTMLTreeParser: feed() parses with lxml (recover, comments kept; parse failure
+  resets to a root with a bare <html> child) and converts elements, non-blank text/tails and
+  comments into HTMLNode instances; to_string escapes text with quote=False and attributes with
+  quote=True, rewrites "--" as "- -" inside comments, self-closes void tags (area, base, br, col,
+  embed, hr, img, input, link, meta, param, source, track, wbr), and emits nothing for doctype
+  nodes.
 
-Usage (CLI)::
+EDGE CASES & ERROR HANDLING
+- Undecodable base64 parts: raw content kept, decode_failed set, anomaly recorded, and the resource
+  never inlined (its URL is left as written) to avoid double-encoding.
+- Missing/oversize/empty inputs raise ValueError with the exact messages above; the CLI maps them
+  to per-file failures that never abort the batch (--fail-fast opts out; failures count toward exit
+  code 2).
+- Archives with no presentable index: the robust parser synthesizes a viewer page (anomaly
+  "index-synthesized") or raises ValueError("Index page not found").
+- Fetching: opt-in, public HTTP(S) only, SSRF-guarded, redirect targets re-validated, size/timeout
+  bounded; failures degrade to unfound_resources entries, never exceptions.
+- Recursion bounds: CSS import depth (max_import_depth) plus visiting/processed cycle sets; frame
+  rewriting guarded by a seen set; embedded-MHTML recursion shares one resources/frames/anomalies
+  context.
+- Progress-callback exceptions are caught and logged; user callbacks never abort the pipeline.
+  Plugin hooks returning the wrong type raise TypeError.
+- No signal handling and no platform branches beyond the Termux shebang; all paths via pathlib;
+  text decoding always errors="replace".
 
-python3 mhtml_converter.py page.mhtml python3 mhtml_converter.py
-page.mhtml --output out.html python3 mhtml_converter.py folder/ #
-recursive batch conversion python3 mhtml_converter.py # converts
-*.mht/*.mhtml in CWD
-
-python3 mhtml_converter.py page.mhtml --profile secure --no-scripts
-python3 mhtml_converter.py page.mhtml --fetch-external --allow-domain
-example.com
-
-Usage (library)::
-
-from mhtml_converter import ConverterConfig, MHTMLConverter, convert,
-parse
-
-result = convert("page.mhtml") # -> PageData; the HTML is result.data
-document = parse("page.mhtml") # -> Mhtml (headers/resources/index)
-
-Dependencies: click, loguru, lxml, lxml_html_clean, tinycss2, typer.
-The html5lib/minidom dependency of mhtml_to_html.py was dropped:
-the consolidated robust parser uses lxml for its DOM needs.
-
-License: MIT (as both sources).
-
-"""
+NON-FUNCTIONAL
+- Deterministic: sorted batch discovery and unfound list; sorted nested fetch batches.
+- Bounded resources: max_input_size (default 128 MiB), max_resource_size (10 MiB per asset/fetch),
+  chunk_size output writes (64 KiB), LRU cache (100 entries) with an optional atomic disk layer.
+- Thread-safety: cache behind RLock; parallel fetching only through the optional pool.
+- Security posture: sanitizer on by default, CSP injected by default, script stripping options, URL
+  scheme filtering, redirect policy, private-address blocking by default.
+- Logging through the scoped ConverterLogger/loguru facade; the CLI adds one stderr sink; no
+  print() outside the CLI progress callback. Input is buffered (MIME parsing needs the full body)
+  while output can stream via convert_stream/iter_convert."""
 
 from __future__ import annotations
 import argparse

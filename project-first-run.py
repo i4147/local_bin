@@ -1,14 +1,180 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Read-only setup diagnosis for unfamiliar Python repositories.
+r"""PROMPT: project-first-run.py, a read-only CLI that diagnoses how to
+set up an unfamiliar Python repository by inspecting config files, dependencies, services,
+migrations, and tests, and printing suggested setup commands it never executes.
 
-This program never runs repository code or shell commands.
-It reads configuration and source files, checks local executable
-availability, and makes loopback connection checks for common
-development services.
+PURPOSE & SCOPE
+- Implement "project-first-run": scan a repository root and produce (a) a compact diagnostic
+  report (blockers, facts, likely setup steps), (b) a JSON dump of everything found, or (c) a
+  commented script of suggested commands. The program never runs repository code or shell
+  commands; it reads configuration and source files, checks local executable availability via
+  shutil.which, imports nothing from the repo, and makes loopback TCP connection checks for
+  Compose-declared ports.
+- Stdlib only: argparse, ast (syntax validation only), contextlib, fnmatch.translate, json,
+  os, pathlib, re, shutil, socket, sys, typing, tomllib (lazy), importlib.machinery (lazy).
+  Python 3.11+.
 
-"""
+CONSTANTS AND HELPERS (exact signatures)
+- SKIP_DIRS: set[str] = {".git", ".hg", ".svn", ".venv", "venv", "env", "__pycache__",
+  "node_modules", ".tox", ".mypy_cache", ".pytest_cache", "dist", "build"}.
+  MAX_READ_BYTES: int = 1_000_000; MAX_SCAN_FILES: int = 5_000.
+  LOCKFILES: dict[str, str] = {"uv.lock": "uv", "poetry.lock": "poetry", "Pipfile.lock":
+  "pipenv", "pdm.lock": "pdm", "conda-lock.yml": "conda-lock", "environment.yml": "conda"}.
+- _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path] -
+  drop-in Path.glob/rglob replacement built on os.scandir (same wildcard semantics; dotfiles
+  matched; no descent into symlinked directories).
+- read_text(path: Path) -> str - utf-8 with errors="replace"; empty string when the file is
+  unreadable or larger than MAX_READ_BYTES.
+- rel(path: Path, root: Path) -> str - posix path relative to root ("." when equal), or the
+  absolute string when not relative.
+- walk_files(root: Path, *, suffixes: set[str] | None = None) -> Iterator[Path] - os.walk
+  with followlinks=False, pruning SKIP_DIRS and dot-directories, visiting names sorted,
+  optional case-insensitive suffix filter, and a hard stop after MAX_SCAN_FILES yields.
+- parse_toml(path: Path) -> dict[str, Any] - tomllib over read_text; decode errors -> {}.
+
+DISCOVERY FUNCTIONS (exact signatures)
+- pyprojects(root: Path) -> list[Path] - all pyproject.toml files found by walk_files, sorted
+  by (path depth below root, string).
+- requirement_names(root: Path) -> set[str] - from files named requirements*.txt: skip blank
+  lines, comments, "-r " and "--requirement " includes; take the leading
+  [A-Za-z0-9_.-]+ run, lowercased, with "-" and "." mapped to "_".
+- dependency_names(data: dict[str, Any], root: Path) -> set[str] - pyproject [project]
+  dependencies and every optional-dependencies group (leading [A-Za-z0-9_.-]+ run of each
+  entry, same normalization) plus [tool.poetry] dependencies and dev-dependencies table keys
+  (excluding the key "python"), unioned with requirement_names(root).
+- env_var_names(root: Path) -> tuple[set[str], set[str]] - example names from KEY= lines in
+  .env.example, .env.sample, or env.example at the root; code names from every .py file via
+  the two-alternative regex matching (os.)?environ[ 'NAME' ] and (os.)?environ.get('NAME'
+  (single or double quotes); Python sources are also ast.parse'd with errors suppressed
+  (validation only, never executed). Returns (all names unioned with example names, example
+  names only).
+- parse_compose(root: Path) -> list[dict[str, Any]] - a conservative line-based parser (no
+  YAML dependency) over the first existing of compose.yaml, compose.yml, docker-compose.yaml,
+  docker-compose.yml: inside the top-level "services:" section, a line matching
+  ^[A-Za-z0-9_.-]+:\s*(?:#.*)?$ starts a service {"name", "image": None, "ports": [],
+  "file": compose filename}; "image:" lines set the image (regex image:\s*['\"]?([^'\"#\s]+));
+  a list-item line matching -\s*['\"]?(\d+)(?::\d+)?(?:/\w+)?['\"]? records the first number
+  as a port, but only when the substring "ports:" occurs in the slice of the current line
+  plus up to the four preceding lines (located via the first index of the identical line
+  text in the file). One entry per file/service pair.
+- service_checks(services: list[dict[str, Any]]) -> list[dict[str, Any]] - for every port:
+  AF_INET/SOCK_STREAM socket, settimeout(0.15), connect_ex(("127.0.0.1", int(port))); open is
+  connect_ex == 0; OSError/ValueError count as closed. Each service dict gains "checks":
+  [{"port", "open"}].
+- migration_info(root: Path) -> tuple[str | None, int] - alembic.ini present -> ("alembic
+  upgrade head", count of *.py files in alembic/versions); else a manage.py at the root whose
+  text contains "django" (case-insensitive) -> ("python manage.py migrate", 0); else a
+  migrations/ directory -> (None, recursive file count); else (None, 0).
+
+MAIN ANALYSIS (main_data(root: Path) -> dict[str, Any])
+- Python version: first of .python-version / .tool-versions containing a match of
+  \b(?:python\s+)?(\d+\.\d+(?:\.\d+)?) -> {"version", "source": filename}.
+- Package manager: first lockfile name present at the root (LOCKFILES insertion order) maps
+  to its manager; else "pip" when requirements*.txt files exist (sorted by name); else None.
+- Tests: pytest_config = pytest.ini or tox.ini exists or [tool.pytest] present; markers from
+  tool.pytest.ini_options.markers (a list) plus every ^\s*([A-Za-z0-9_-]+)\s*: key in
+  pytest.ini; test_framework is "pytest" when pytest_config or a root-level test/tests
+  directory exists, else "unidentified" when any root entry starts with "test_", else "no
+  tests found".
+- Lint: [tool] table keys ruff, mypy, black (in that order). Pre-commit: .pre-commit-config.yaml
+  presence; hook_count = count of ^\s*-\s+repo\s: regex matches (MULTILINE).
+- Dependency availability: for each normalized dependency name, importlib.machinery.
+  PathFinder.find_spec(module, safe_paths) where module drops any "[extras]" and maps "-" to
+  "_" and safe_paths is sys.path resolved minus the repository root itself and any path
+  containing it (so the repo is never imported); spec found -> available, else missing
+  (ImportError/ValueError/OSError also count as missing).
+- venv: .venv directory presence and the number of *.dist-info / *.egg-info entries in the
+  first lib/python*/site-packages directory found inside it.
+- Binaries: regex \b(docker|uv|poetry|pdm|pipenv|pytest|pre-commit|ruff|mypy|alembic)\b over a
+  string assembled from lint tools, manager, docker (when services exist), pytest, pre-commit,
+  and alembic mentions; missing_binaries lists those not found by shutil.which.
+- Returned dict keys exactly: root, name (project name or directory name), projects (relative
+  pyproject paths), python, requires_python, runtime_python (current interpreter
+  major.minor.micro), manager, lockfiles, requirements, env, env_example, services (with
+  checks), migration, migration_count, test_framework, markers (sorted unique), lint,
+  precommit, hook_count, venv, venv_packages, dependencies (sorted), available_dependencies,
+  missing_dependencies, missing_binaries.
+
+SETUP STEP INFERENCE (setup_steps(data: dict[str, Any]) -> list[dict[str, str]])
+- Install step by manager: uv -> "uv sync" [uv.lock]; poetry -> "poetry install"
+  [poetry.lock]; pdm -> "pdm install" [pdm.lock]; pipenv -> "pipenv sync" [Pipfile.lock];
+  conda -> "conda env create -f environment.yml" [environment.yml]; conda-lock ->
+  "conda-lock install" [conda-lock.yml]; else when requirements exist -> "python -m pip
+  install -r {first requirements file}". Each step is {"command", "source"}.
+- When env example keys exist: "cp .env.example .env" [.env.example].
+- When services exist: "docker compose up -d {service names joined by spaces}" [first compose
+  filename, sorted].
+- When a migration command exists: prefixed "uv run " when the manager is uv; source
+  "alembic.ini" when the command starts with "alembic", else "manage.py".
+- When the test framework is pytest: "pytest -q", plus ' -m "not slow"' when "slow" is among
+  the markers; source "pyproject.toml" when markers exist, else "pytest.ini" when present,
+  else "tests/"; "uv run " prefix under uv.
+
+REPORT (report(data: dict[str, Any]) -> str)
+- Blockers (each prefixed in output with two spaces): missing binaries -> the character
+  chr(0x2717) followed by " missing tools: " + comma list; missing dependencies -> chr(0x2717)
+  + " dependencies not found in current interpreter: " + first 8 names; interpreter mismatch
+  (repo-declared version's first two components not a prefix of the running version) ->
+  chr(0x2717) + f" interpreter mismatch: repo says {expected}, current is {runtime}"; no
+  Python evidence -> "! insufficient evidence to identify the repository Python version";
+  multiple pyprojects -> "! multiple pyproject.toml files; root-level setup may not cover the
+  whole monorepo". When any blockers exist the report starts with "BLOCKERS" then the items.
+- Header: "REPO  {name} ({tags})" where tags (Python version or "Python version unknown",
+  manager, test framework unless "no tests found", "docker compose" when services,
+  "pre-commit" when configured) are joined with the separator " " + chr(0xB7) + " " (space,
+  middle dot, space). Then "FACTS".
+- Fact lines (label column then three spaces): "interpreter" (version source/value plus
+  requires-python, or requires-python alone, or "insufficient evidence"); "package mgr"
+  ("{manager} ({lockfiles or requirements})" plus " " + chr(0x2014) + " not installed " +
+  chr(0x26A0) when the manager binary is missing, or "no recognized lockfile or requirements
+  file"); "venv" (".venv present, N packages detected" or ".venv not present"); "env"
+  (example keys, keys absent from the example, and ".env missing" when the file does not
+  exist, or "no environment-variable evidence found"); "services" (per service "name (image;
+  ports)" joined by "; " plus " " + chr(0x2014) + " localhost: {port open|closed, ...}" when
+  checks exist, or "no supported Compose file found"); "migrations" ("{n} detected " +
+  chr(0x2192) + " `{command}`" in backticks, "{n} files found; command unclear", or "no
+  recognized migration configuration"); "tests" (framework plus "; markers: ..." and ";
+  needs TEST_DATABASE_URL" when that env name was found); "lint"; "hooks" (.pre-commit-config
+  details) when configured.
+- "LIKELY SETUP (inferred from evidence; review before running)" with numbered steps
+  f"  {i}. {command}  [from: {source}]", or "LIKELY SETUP" plus "  insufficient evidence to
+  suggest setup commands".
+- The final report is capped at the first 25 lines.
+
+SCRIPT OUTPUT (script_output(data: dict[str, Any]) -> str)
+- Comment header "# Generated by project-first-run; not verified." and "# Review every command
+  before running it. This tool did not run these commands."; "# Insufficient evidence to
+  generate setup commands." when no steps; then per step "# from: {source}" and the command;
+  trailing newline.
+
+CLI (main() -> int)
+- argparse prog "project-first-run", description "Read-only setup diagnosis; never runs
+  repository commands or code.". Positional path (nargs="?", default ".", help "repository
+  path (default: current directory)"); -j/--json (flag, "emit the report as JSON"); -s/
+  --script (flag, "print suggested commands only; never execute them"); a second hidden
+  positional doctor (nargs="?", choices ["doctor"], help=argparse.SUPPRESS) accepted for
+  legacy invocation and otherwise ignored.
+- Root = Path(args.path).expanduser().resolve(); not a directory -> parser.error(f"not a
+  directory: {root}"). Behavior: --script prints script_output without a trailing extra
+  newline; --json adds "report" and "suggested_steps" keys to the data dict and prints
+  json.dumps(data, indent=2, sort_keys=True); default prints report(data). Returns 0.
+
+EDGE CASES & ERROR HANDLING
+- Unreadable, oversized, or malformed files degrade to empty data; TOML that fails to parse is
+  treated as absent; the tool never raises on bad input.
+- The repository is excluded from the module search path before probing dependency
+  availability, and no repo code is ever imported or executed.
+- Compose parsing is intentionally conservative: unknown YAML constructs are ignored; only
+  the four well-known compose filenames at the root are considered.
+- Loopback port checks are bounded by a 0.15 s timeout; failures read as closed ports.
+- Walks are bounded (MAX_SCAN_FILES) and skip VCS/cache/vendor directories and dot-dirs.
+
+NON-FUNCTIONAL
+- Strictly read-only with respect to the repository (no writes, no subprocesses, no imports
+  of repo code); the only network activity is the loopback connect checks.
+- Deterministic output (sorted listings and steps; report capped at 25 lines).
+- Works on Linux and Termux/Android (env python shebang), Python 3.11+."""
 
 from __future__ import annotations
 import argparse

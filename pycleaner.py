@@ -1,5 +1,294 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+r"""PROMPT: pycleaner.py, a Termux-friendly multi-subcommand Python
+code-hygiene CLI that detects and optionally removes unused imports (including inside .whl and
+.tar.zst archives), finds/removes/extracts unused functions, classes and constants, applies
+fixes parsed from vulture linter output, and bulk-replaces a known function or an arbitrary
+code block across many files.
+
+PURPOSE & SCOPE
+- Single-file executable with shebang "#!/data/data/com.termux/files/usr/bin/env python";
+  Python 3.11+; Linux and Termux/Android; no GNU-tool assumptions.
+- Subcommands: imports, defs, vulture, replace (replace nests subcommands func and block).
+- Requires a sibling helper module dh, imported at top as
+  "from dh import MAX_WORKERS, SKIP_DIRS, atomic_write": MAX_WORKERS is an int process-pool
+  size, SKIP_DIRS a collection of directory names never descended into, atomic_write(path,
+  text, encoding=...) an atomic temp-file write. All file writes in this tool go through it.
+- Third-party: loguru (configured at import, see ARCHITECTURE) and optional zstandard
+  (try/except ImportError -> _HAS_ZSTD flag; only affects .tar.zst reading).
+
+FUNCTIONAL REQUIREMENTS - GLOBAL CLI
+- argparse.ArgumentParser(prog="pycleaner", description=__doc__, formatter_class=
+  argparse.RawDescriptionHelpFormatter); global flag -n/--no-color (store_true);
+  subparsers with dest="command", required=True.
+- Colour via module global _USE_COLOR (default True) and helper _c(code, text) which returns
+  plain text when colour is off, else "\x1b[{code}m{text}\x1b[0m". Public wrappers:
+  bold (1), cyan (36), yellow (33), red (31), green (32), dim (2).
+- main(argv: list[str] | None = None) -> int parses args, sets _USE_COLOR = False when
+  --no-color was given or stdout is not a tty, then dispatches args.func(args).
+  Entry guard: if __name__ == "__main__": raise SystemExit(main()).
+
+FUNCTIONAL REQUIREMENTS - imports
+- Flags: paths nargs="*" metavar PATH; -b/--backend choices [ast, autoflake] default ast;
+  -a/--autofix; -d/--dry-run; -v/--verbose; -e/--exclude (append, metavar PATTERN, regex);
+  -I/--ignore-init; -D/--diff (autoflake backend only).
+- Default paths ["."]. An invalid --exclude regex prints (red, stderr)
+  "error: invalid --exclude pattern {pat!r}: {exc}" and returns 2.
+- ast backend: collect targets, then analyze with multiprocessing.Pool(processes=MAX_WORKERS,
+  initializer=_init_worker_imports, initargs=(ignore_init,)) using imap_unordered over plain
+  files then archive members; reports sorted by path.
+- Target collection: missing paths warn on stderr (red) "warning: path does not exist: {p}";
+  suffix .py analyzed directly; .whl scanned as zip; name ending .tar.zst scanned as tar
+  (zstandard stream_reader into tarfile when _HAS_ZSTD, else plain tarfile.open); directories
+  walked with sorted(_scandir_glob(p, "*", recursive=True)); other files warn (yellow)
+  "warning: skipping unrecognised file: {p}"; --exclude patterns use pat.search(str(path)).
+  Archive members get keys "{archive-name}::{member-name}"; read errors become report errors;
+  archive members are never autofixed (verbose note "[skip fix - archive member: {path}]").
+- Detection (per unit): ast.parse with filename; SyntaxError -> _ImportReport(error=...).
+  Skip an import stmt when: any line inside an "if TYPE_CHECKING:" block (collect all
+  linenos of such If subtrees, test being Name or Attribute "TYPE_CHECKING"); from __future__;
+  star import; with ignore_init, a relative import (level > 0). With ignore_init and an
+  __init__.py file the whole file reports clean.
+- A bound name counts as used when it appears as an ast.Name in Load context, as the root Name
+  of an attribute chain, as any identifier token matching [A-Za-z_]\w* inside a string
+  constant, in top-level __all__ (list/tuple of str constants), or in the module docstring.
+  Bound name = asname or first dotted component. Unused names per stmt are collected into
+  UnusedImport(lineno, col_offset, original_stmt (joined source lines), unused_names).
+- Output: bold banner "\nScanning {len(paths)} path(s) with {MAX_WORKERS} worker(s)
+  {chr(0x2026)}\n"; "  {n_py} .py file(s), {n_arc} archive member(s) queued.\n" (counts in
+  cyan); "No files to analyse." (yellow) + exit 0 when nothing queued. Verbose progress over
+  files prints dim "  [{i}/{n_py}] analysed {display}" with end="\r" and a final newline.
+- Per finding: "  {path}  -->  line {lineno:>4}  {first stmt line}" (path bold, "line N"
+  cyan, stmt yellow) then a line of 50 leading spaces + "  [unused: {names joined ', '}]"
+  (names red). Clean files in verbose print "  {chr(0x2713)} {path}" (check green, path dim).
+  Errors print "  error {path}: {err}" (error label and message red). Display paths are
+  relative to cwd when possible (unchanged otherwise; "::" keys shown verbatim).
+- Fixing (only with --autofix or --dry-run): rewrite via _rewrite_source; result must
+  ast.parse or print "  SKIP autofix {path} - result failed to parse: {exc}" (SKIP red);
+  dry-run prints "  would fix {path}" (cyan); autofix stats the file, atomic_writes, restores
+  mode with os.chmod, prints "  fixed {path}" (green) and counts it.
+- Summary: no findings -> "No unused imports found." (green, prefixed chr(0x2713)); else
+  "Found {N} unused import(s) across {M} file(s)." (N/M red, whole line bold) and, when
+  autofix and not dry-run, "Fixed {K} file(s)." (green). Exit 0 when no unused imports, 1
+  otherwise.
+- autoflake backend: gather .py files from explicit file args plus recursive dir globs; for
+  each run the external binary "autoflake --remove-all-unused-imports
+  --ignore-init-module-imports {path}" plus --in-place (autofix) or --check. FileNotFoundError
+  prints "Error: `autoflake` is not installed. Run `pip install autoflake`." returncode 0 ->
+  silent; returncode 1 with autofix prints "Successfully removed unused imports from
+  `{path}`."; with --diff re-runs autoflake with "-" input feeding the original text and
+  prints a unified diff (fromfile "a/{path}", tofile "b/{path}"); otherwise prints each
+  non-empty stdout/stderr line prefixed "{path}: ". Always returns 0.
+
+FUNCTIONAL REQUIREMENTS - defs
+- Flags: paths nargs="*"; -r/--dir default "."; -s/--scope choices [global, file] default
+  global; -k/--kind choices [all, func, class, const] default all; -R/--remove; -B/--backup;
+  -y/--dry-run; -E/--extract; -x/--extract-dir default None.
+- Roots: explicit paths or [Path(args.dir)]; the first root resolved is the display base.
+  Candidates: a root that is a file itself, else _iter_py_files(root, SKIP_DIRS) (rglob
+  "*.py", files only, no path part in SKIP_DIRS); deduped by resolved path.
+- Scan per file in a Pool(MAX_WORKERS): read utf-8 errors=replace, ast.parse;
+  SyntaxError/UnicodeDecodeError/OSError -> error result, later printed as yellow
+  "[WARN] Failed to parse {file}: {err}".
+- Collect defs with an ast.NodeVisitor: FunctionDef/AsyncFunctionDef -> kind "func";
+  ClassDef -> "class"; Assign/AnnAssign targets that are UPPERCASE non-dunder Names -> "const"
+  (name.isupper() and not startswith "__"). Collect used names as all ast.Name ids plus all
+  ast.Attribute attrs (any context).
+- global scope: union of used names over error-free scans; a def is unused when its name is
+  absent from that union, its kind passes the filter, and it is not in _NEVER_UNUSED =
+  {"__all__", "__version__", "__author__"}, not a dunder, and not "main". file scope: per
+  scan, defs not starting with "_", passing the kind filter, and absent from that scan's
+  used names.
+- Output: bold "Scanning {N} file(s) with {MAX_WORKERS} worker(s)..."; nothing found ->
+  green "\nNo unused functions/classes/constants found." + exit 0; else bold
+  "\nFound {N} unused object(s):\n" then per item (sorted by (file, lineno)):
+  "  [{kind:5}] {name:30} {rel}:{lineno}" with rel relative to the first root (full path on
+  ValueError).
+- --extract: base = --extract-dir resolved, else <first root>/output; Pool.starmap writes
+  each item into subdir by _EXTRACT_DIRS = {"func": "func", "class": "classes",
+  "const": "const"} as "{stem with '.' -> '_'}__{name}.py" containing header
+  "# Extracted: {kind} '{name}'\n# Source: {file}\n# Lines: {lineno}-{end_lineno}\n\n" plus
+  the source lines lineno..end_lineno and a trailing newline (atomic_write); prints
+  "  wrote {out}" per file, then green "\nExtraction complete.".
+- Removal requires --remove (dry-run alone does not remove; it only suppresses writes):
+  group names per file; rewrite by rebuilding tree.body without matching top-level
+  FunctionDef/AsyncFunctionDef/ClassDef nodes and Assign nodes with any matching Name
+  target, then ast.unparse; re-parse or print red "[ERROR] {path}: {exc}" and skip;
+  --dry-run prints cyan "[DRY-RUN] Would remove {sorted names} from {path}"; --backup first
+  copies path to path + ".bak" (shutil.copy2); write via atomic_write and print green
+  "Removed {sorted names} from {path}" (+ " (backup created)"); finish with green
+  "\nRemoved unused objects from {N} file(s)." when not dry-run. Returns 0.
+
+FUNCTIONAL REQUIREMENTS - vulture
+- Positional file nargs="?" (default stdin, announced with dim "Reading vulture output from
+  stdin..."); missing file prints red-to-stderr "Error: file not found: {file}" -> 2; empty
+  input prints yellow "No input provided." -> 0.
+- Flags: -m/--mode choices [comment-vars, comment-all, remove-all, skip-dirs] default
+  comment-vars; -A/--write; -c/--backup; -Y/--yes; -S/--summary.
+- Parsing: comment-vars matches (case-insensitive) "^{path}:{lineno}: unused variable
+  '{var}'"; skip-dirs matches "^{path}:{lineno}: unused variable ['\"]SKIP_DIRS['\"]"; other
+  modes use a general vulture regex matching "unused (function|variable|class|attribute|
+  method|import) 'name'", "unreachable code after 'word'", "redundant if-condition",
+  "unreachable 'else' block", and "unused import 'name' (N% confidence)". Matches become
+  (lineno, kind, name) tuples grouped by path. No matches -> yellow "No matching vulture
+  entries found." -> 0.
+- Fixes: all modes comment lines out (remove-all does NOT delete lines). comment-vars and
+  skip-dirs prefix "# "; comment-all and remove-all prefix "# REMOVED: "; indentation is
+  preserved, already-commented lines are untouched, whitespace-only lines become "#\n";
+  fixes are applied sorted descending by line number; out-of-range line numbers are ignored.
+- With --write and not --yes, prompt "\nProceed with fixes? (y/N): " (input(); EOFError
+  counts as "n"); any answer other than y/yes prints "Aborted." and returns 0.
+- Per file: missing file -> yellow "  [!] file not found: {path}, skipping"; unchanged ->
+  dim "  no changes for {path}"; changed -> print unified diff (lineterm="") of original vs
+  new lines; when --write, optionally back up to path + ".bak", rewrite the file (plain open,
+  utf-8) and print green "  [written] {path}"; write failure prints red "  [!] failed to
+  write {path}: {exc}".
+- Header: bold "Found issues in {N} file(s)." plus "  {path}: {K} issue(s)" per file.
+  --summary prints a blank line, bold "Summary: {processed} file(s) processed, {modified}
+  modified." and, without --write, dim "Dry-run mode - use --apply to write changes."
+  (message says --apply though the flag is --write; reproduce verbatim). Returns 0.
+
+FUNCTIONAL REQUIREMENTS - replace (nested subparsers, dest="replace_mode", required)
+- func: paths nargs="*"; --dir default "."; -i/--inspect. Replaces top-level functions named
+  format_size with the import "from dh import format_size". The canonical body is a size
+  formatter: coerce float(size_bytes); loop units B, KB, MB, GB, TB returning
+  f"{size:.2f} {unit}" while size < 1024.0, dividing by 1024.0 each step; final return
+  f"{size:.2f} PB". Default matching compares ast.dump(node) against ast.dump of the parsed
+  canonical function (module constants _REPLACE_FUNC_NAME = "format_size",
+  _REPLACE_FUNC_NARGS = 1, _REPLACE_FUNC_BODY, _REPLACE_FUNC_AST); --inspect relaxes to name
+  plus exactly one positional arg.
+- Per file (skipping any file literally named pycleaner.py, and the tool's own file by
+  resolved Path(__file__)): read utf-8 and parse (errors -> skip with message); delete target
+  lines from the first decorator's line through end_lineno; insert the import line
+  immediately after the last top-level import, or right after the module docstring when
+  there are no imports, or at index 0 as fallback; the result must re-parse (else "Validation
+  failed: ..." skip); write with atomic_write.
+- Driver: bold "Mode: NAME/ARGUMENT CHECK" or "Mode: EXACT BODY CHECK"; "Found {N} Python
+  files. Processing with {MAX_WORKERS} workers..."; "Changes will be applied automatically."
+  plus blank line; Pool.starmap over files; print green "[UPDATED] {path}: Successfully
+  updated" or yellow "[SKIPPED] {path}: {reason}" (results "Target function not found" are
+  silent). File discovery uses _scandir_glob "*.py" recursive (no SKIP_DIRS filtering).
+  Returns 0.
+- block: files nargs="*"; -l/--block-file default str(Path.home() / "lic"); -M/--import-line
+  default "from dh import cprint". Reads the block file as utf-8, lines rstripped (read
+  failure prints red "Failed to read {path}: {exc}" to stderr and raises). Targets: explicit
+  entries (directories via _iter_py_files with SKIP_DIRS, others taken as files) or, with no
+  files, _iter_py_files(Path.cwd(), SKIP_DIRS). Per file (never the tool itself): locate the
+  block by comparing rstripped lines; absorb at most one adjacent blank line before and
+  after; delete; re-parse to validate (yellow skip message on syntax break); import name is
+  the last whitespace token of --import-line; when "from dh import {name}" or
+  "import {name}" already exists just write the removal (message "Removed block: {path}
+  (import already present)"), else insert the import line after the leading top-level import
+  block (_top_import_end), or after the shebang when body[0] startswith "#!" and there are no
+  imports, else at line 0 (message "Removed block and added import: {path}"); writes use
+  atomic_write; per-file exceptions print red "Error processing {f}: {exc}". Returns 0.
+
+PUBLIC INTERFACE (exact names and signatures)
+- Shared helpers: _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]; _c(code: str, text: str) -> str; bold/cyan/yellow/red/green/dim
+  (s: str) -> str; _safe_read(path: Path) -> str; _display_path(p: str) -> str;
+  _iter_py_files(root: Path, skip_dirs: set[str] | frozenset[str]) -> list[Path].
+- Dataclasses: UnusedImport(lineno: int, col_offset: int, original_stmt: str,
+  unused_names: list[str]); _ImportReport(path: str, unused: list[UnusedImport] =
+  field(default_factory=list), error: str | None = None); DefItem(name: str, kind: str,
+  file: Path, lineno: int, end_lineno: int); _DefScanResult(file: Path, defs:
+  list[DefItem] = field(default_factory=list), used_names: set[str] =
+  field(default_factory=set), source: str = "", error: str | None = None).
+- Import analysis group: _collect_type_checking_lines(tree: ast.Module) -> set[int];
+  _collect_all_exports(tree: ast.Module) -> set[str]; _collect_used_names(tree: ast.Module)
+  -> set[str]; _parse_import_names(node: ast.Import | ast.ImportFrom) ->
+  list[tuple[str, str]]; _analyse_imports(source: str, path: str, *, is_init: bool = False,
+  ignore_init: bool = False) -> _ImportReport; _bound_name(segment: str) -> str;
+  _rewrite_simple_import(stmt: str, unused: set[str]) -> str | None;
+  _rewrite_multiline_import(stmt: str, unused: set[str]) -> str | None;
+  _rewrite_source(source: str, unused: list[UnusedImport]) -> str; _autoflake_one(path: Path,
+  *, autofix: bool, diff: bool) -> None; _scan_zip(path: Path) -> Iterator[tuple[str, str]];
+  _scan_tar(path: Path) -> Iterator[tuple[str, str]]; _init_worker_imports(ignore_init: bool)
+  -> None; _worker_file(p: str) -> _ImportReport; _worker_archive(item: tuple[str, str]) ->
+  _ImportReport; _collect_import_targets(paths: Iterable[Path], excludes:
+  list[re.Pattern[str]]) -> tuple[list[str], list[tuple[str, str]]]; _print_report(rep:
+  _ImportReport, *, verbose: bool) -> int.
+- Defs group: _is_const_name(name: str) -> bool; _scan_one_defs(path: Path) ->
+  _DefScanResult; _filter_unused_global(scans: list[_DefScanResult], kind_filter: str) ->
+  list[DefItem]; _filter_unused_per_file(scan: _DefScanResult, kind_filter: str) ->
+  list[DefItem]; _remove_defs_from_source(source: str, names: set[str], only_top_level:
+  bool) -> str; _extract_one(item: DefItem, base: Path) -> str; class _DefCollector(
+  ast.NodeVisitor) with __init__(self, file: Path) and _add(name: str, kind: str, node:
+  ast.stmt) -> None plus the visit_* methods described above; class _UsedNameCollector(
+  ast.NodeVisitor) recording Name ids and Attribute attrs.
+- Vulture group: _parse_vulture_lines(lines: list[str], mode: str) -> dict[str,
+  list[tuple[int, str, str]]]; _comment_out(line: str, *, marker: bool = False) -> str;
+  _apply_vulture_fixes(path: str, fixes: list[tuple[int, str, str]], mode: str) ->
+  tuple[list[str], list[str]].
+- Replace group: _is_target_func(node: ast.AST, inspect_only: bool) -> bool;
+  _replace_func_in_file(path: Path, inspect_only: bool) -> tuple[Path, bool, str];
+  _read_block(path: Path) -> list[str]; _find_block(lines: list[str], block: list[str]) ->
+  tuple[int, int] | None; _already_has_import(tree: ast.Module, name: str) -> bool;
+  _top_import_end(tree: ast.Module) -> int; _replace_block_in_file(path: Path, block:
+  list[str], import_line: str) -> None.
+- Commands and entry point: _cmd_imports(args: argparse.Namespace) -> int;
+  _cmd_imports_autoflake(args: argparse.Namespace) -> int; _cmd_defs / _cmd_vulture /
+  _cmd_replace_func / _cmd_replace_block (same shape); _build_parser() ->
+  argparse.ArgumentParser; main(argv: list[str] | None = None) -> int; the __main__ guard.
+
+ARCHITECTURE & ALGORITHMS
+- Stdlib: argparse, ast, difflib, io, os, re, shutil, sys, tarfile, textwrap,
+  collections.defaultdict, dataclasses (dataclass, field), fnmatch.translate, pathlib.Path,
+  typing.TYPE_CHECKING (collections.abc Iterable/Iterator only under TYPE_CHECKING).
+- At import time: logger.remove() then logger.add(sys.stderr, level=
+  os.environ.get("LOGURU_LEVEL", "INFO"), format "<green>{time:HH:mm:ss}</green> |
+  <level>{level: <8}</level> | <level>{message}</level>"). No log calls are made; the
+  configured logger is the logging facade. Then the guarded "import zstandard as zstd".
+- _scandir_glob is a drop-in replacement for Path.glob()/Path.rglob() built on os.scandir:
+  supports *, ?, [...] and whole-component **; matches dotfiles; does not descend into
+  symlinked directories for **; absolute patterns raise NotImplementedError; an empty
+  non-recursive pattern raises ValueError; "**" is only valid as an entire component.
+  All discovery goes through it.
+- Concurrency: each command imports "from multiprocessing import Pool" lazily inside the
+  command function; worker functions are module-level and take picklable args (paths as
+  str); worker configuration travels through the Pool initializer mutating the module
+  global _WORKER_IGNORE_INIT.
+- Import rewriting: group UnusedImport by lineno; stmt end = lineno + count of "\n" in
+  original_stmt; statements containing "(" and "\n" use the multiline rewriter (regex head
+  "^\s*from\s+[\w.]+\s+import\s*$" with DOTALL body/tail; body split on ",\s*"; comments
+  stripped; zero kept segments -> delete the stmt; exactly one kept and no newline in the
+  original -> inline single-line form; otherwise rejoin as head + "\n    a,\n    b,\n" +
+  tail). Simple stmts keep comma-separated segments whose bound name is not unused
+  ("X as Y" binds Y; otherwise first dotted component; from-import bodies strip trailing
+  comments and backslash continuations first). Every rewrite is validated with ast.parse
+  before any write.
+- def removal (only_top_level=True) rebuilds tree.body dropping FunctionDef/
+  AsyncFunctionDef/ClassDef by name and Assign nodes with any matching Name target, then
+  ast.unparse; the nested variant uses an ast.NodeTransformer over Module and ClassDef
+  bodies (kept for API completeness).
+
+EDGE CASES & ERROR HANDLING
+- Analysis reads use utf-8 with errors="replace"; replace-func/replace-block read strict
+  utf-8 and skip files that fail (yellow/red messages, never a traceback).
+- Missing paths, unrecognised file types, and unparsable files warn and continue; zero
+  eligible targets print a friendly yellow message and return 0.
+- Any rewritten source that fails ast.parse is never written to disk.
+- Self-modification guards: replace-func skips files named pycleaner.py; replace-func and
+  replace-block skip the file whose resolved path equals Path(__file__).resolve().
+- vulture stdin contract: with no file argument read sys.stdin.readlines() to EOF; the
+  confirmation prompt treats EOF as "n" so non-interactive runs never hang.
+- Duplicate fix line numbers are effectively idempotent because commenting an
+  already-commented line is a no-op.
+- Non-ASCII literals in output: the imports banner ends with chr(0x2026) (horizontal
+  ellipsis) and clean-file markers use chr(0x2713) (check mark); every other message is
+  ASCII. Colour is disabled automatically when stdout is not a tty.
+
+NON-FUNCTIONAL
+- Determinism: reports sorted by path; glob results sorted; unused def items sorted by
+  (file, lineno); pool output order is normalized by sorting before display.
+- Performance: analysis parallelized over MAX_WORKERS processes; archives streamed member by
+  member through the same pool; os.scandir classification avoids per-entry stat calls.
+- Safety: all writes atomic via dh.atomic_write; optional .bak backups (defs --backup,
+  vulture --backup) via shutil.copy2; mode preservation on autofix; dry-run flags for
+  imports and defs; vulture without --write only prints diffs.
+- Exit codes: 0 success/no findings; 1 unused imports found; 2 invalid --exclude regex or
+  missing vulture input file. Everything else returns 0 even when individual files failed."""
+
 from __future__ import annotations
 import argparse
 import ast

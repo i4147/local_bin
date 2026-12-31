@@ -1,14 +1,194 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Convert Bash/sh scripts to Zsh and back (Termux-oriented).
+r"""PROMPT: bash2zsh.py (aka "shconv"), a Termux-oriented migrator
+that converts Bash/sh scripts to Zsh and back, retargeting symlinks and references.
 
-Modes (mutually exclusive, default --check): --check verify the tree
-(shebangs, Bash-only syntax, symlinks, `-n` syntax) --dry-run show
-what --apply would do without touching anything --apply perform the
-migration (atomic writes, rollback on failure)
+PURPOSE & SCOPE
+- Implement bash2zsh.py, a single-file CLI with three modes (default --check) that
+  discovers shell scripts by suffix or shebang, rewrites them between sh and zsh
+  dialects (shebang, shopt/setopt options, declare/typeset and type/whence forms, a
+  zsh compatibility prologue), renames .sh <-> .zsh, retargets symlinks, rewrites
+  textual references to renamed scripts, and verifies results with shebang checks,
+  Bash-only-syntax scans and zsh -n / bash -n subprocess syntax checks. Stdlib only.
+- Shebang: "#!/data/data/com.termux/files/usr/bin/env python" (Termux). PREFIX comes
+  from the environment (default "/data/data/com.termux/files/usr"); ZSH_SHEBANG =
+  "#!{PREFIX}/bin/zsh"; SH_SHEBANG = "#!{PREFIX}/bin/bash".
+- Entry: "if __name__ == '__main__': raise SystemExit(main())".
 
-"""
+FUNCTIONAL REQUIREMENTS
+- CLI (build_parser, RawDescriptionHelpFormatter, description "Convert .sh files to
+  .zsh and vice versa in Termux. Extensionless scripts with Bash/sh or Zsh shebangs
+  are supported.", epilog "Examples:\n  shconv -d sh2zsh --dry-run ~/bin\n  shconv
+  -d sh2zsh --apply --git-mv .\n  shconv -d sh2zsh --check ."):
+  - paths: nargs="*", default ["."], help "Files or directories (default: .)."
+  - -d/--direction: choices ("auto", "sh2zsh", "zsh2sh"), default "auto", help
+    "Conversion direction; auto swaps Bash/sh and Zsh scripts."
+  - Mutually exclusive mode group (dest="mode", default "check"): -w/--write ->
+    "apply" ("Perform the migration."), -c/--check -> "check" ("Verify the tree
+    (default)."), -n/--dry-run -> "dry-run" ("Show what --apply would do.").
+  - -x/--exclude: append, metavar "GLOB", "Skip matching names/paths (repeatable)."
+  - -g/--git-mv: "Use `git mv` for tracked files to keep history."
+  - -N/--no-refs: "Do not rewrite references to renamed scripts."
+  - -r/--refs-root: metavar "DIR", "Rewrite references under DIR (for non-git
+    trees)."
+  - -b/--bare-refs: "Also rewrite references to extensionless scripts (only after a
+    '/')."
+  - -o/--no-symlinks: "Do not retarget symlinks."
+  - -O/--no-syntax-check: "Skip `zsh -n` / `bash -n` in --check."
+  - -m/--max-size: type=int, default 2097152 (2 MiB), metavar "BYTES", "Skip larger
+    files."
+  - -j/--jobs: type=int, default min(4, os.cpu_count() or 1), "Parallel syntax
+    checks."
+  - -v/--verbose: "Show per-file details."; -q/--quiet: "Only print errors."
+- Discovery (discover, relative paths resolved against Path.cwd()): explicit files or
+  symlinks are used as-is; directories are walked once (os.walk followlinks=False,
+  SKIP_DIRS pruned, excluded globs honored, symlinked directories yielded as
+  entries); regular files over max_size are skipped; scripts are detected by suffix
+  (.sh -> sh, .zsh -> zsh) or by shebang interpreter (names starting "zsh" -> zsh;
+  sh/bash/dash/ash -> sh; "env" shebangs resolve through their first non-flag,
+  non-assignment word); scripts deduplicate by resolved path; every symlink
+  encountered is collected for retargeting. Missing paths raise FileNotFoundError
+  ("path not found: {raw}").
+- Conversion semantics (sh -> zsh): per line, "shopt -s/-u OPT..." becomes "setopt"/
+  "unsetopt" with the mapped zsh option names (nullglob->NULL_GLOB, dotglob->
+  GLOB_DOTS, nocaseglob->NO_CASE_GLOB, extglob->KSH_GLOB; globstar is native and
+  dropped); unmapped options stay as shopt; fully-native option lists become a
+  comment "# shopt -{flag} {opts} (built in to zsh)"; a trailing "#" comment is
+  reattached to the last produced line after two spaces. Regex substitutions:
+  "declare -A/-a/-i" -> "typeset -A/-a/-i", "type -P" -> "whence -p". Then the
+  shebang is replaced with ZSH_SHEBANG (preserving any interpreter arguments, or
+  inserted at the top when missing) and, unless already present, the two-line
+  prologue ("setopt SH_WORD_SPLIT GLOB_SUBST", "unsetopt NOMATCH") is inserted at
+  lines[1:1]. zsh -> sh mirrors this: setopt/unsetopt options (underscores stripped,
+  uppercased; NULLGLOB->nullglob, GLOBDOTS->dotglob, NOCASEGLOB->nocaseglob,
+  KSHGLOB->extglob) become "shopt -s/-u", unmapped options stay, lines without any
+  mapped option pass through unchanged; typeset -> declare, whence -p -> type -P;
+  shebang becomes SH_SHEBANG; the prologue lines are removed when present. Line
+  endings are preserved per line (CRLF detected from the first line, keepends
+  processing, multi-line expansions inherit the original EOL).
+- Migration (migrate): plans are built for scripts in KINDS_BY_DIRECTION[direction]
+  (sh2zsh: sh; zsh2sh: zsh; auto: both); destinations are source.with_suffix(".zsh"
+  for sh / ".sh" for zsh); unreadable/undecodable sources are skipped with a warning.
+  Destinations that would collide (two plans, or an existing path) abort with
+  RuntimeError "refusing to overwrite existing destinations: ...". With --refs (on
+  by default), reference rewriting runs over the git repository files (git ls-files
+  --cached --others --exclude-standard -z; RuntimeError "could not enumerate
+  repository files: {error}" on failure) or the --refs-root directory (plain walk);
+  without a git root and without --refs-root it is skipped with the info "not inside
+  a git repository; skipping reference rewrite (see --refs-root)". Dry run prints
+  every planned rename "  {source} -> {dest.name}" and symlink change "  link
+  {link}: {old} -> {new}", counts reference-rewritable files, and touches nothing.
+  Apply: per plan optionally "git mv" (keeping history), then an atomic write of the
+  converted bytes (mode preserved), then unlink of the source unless git already
+  moved it; any OSError triggers a rollback of everything done so far (git mv back,
+  restore original bytes, unlink destination) and RuntimeError "could not convert
+  {source} to {dest}: {error}". Afterwards symlinks pointing (after resolution) at a
+  moved script are retargeted atomically (same stem, new suffix; failures are
+  collected, not fatal), and references in repository files are rewritten.
+- Reference rewriting: maps old basename -> new basename (bare, extensionless names
+  only with --bare-refs); names shared by unrelated repo files are dropped with the
+  warning "not rewriting references to '{name}': another file shares that name";
+  patterns use a negative lookbehind (?<![\w.-]) and lookahead (?![\w-]|\.\w) for
+  named references (bare references additionally require a preceding "/"), longest
+  alternatives first; candidate files skip symlinks, excluded paths, non-regular or
+  oversized files, the tool itself, NUL-containing and non-UTF-8 files; changes are
+  atomic and counted.
+- Check mode (check): reports "{n} unconverted script(s) remain: {names}" when
+  scripts of the source kind remain under a directed migration; verifies the target
+  scripts (sh2zsh -> zsh scripts; zsh2sh -> sh scripts; auto -> all): missing or
+  incorrect shebang ("missing shebang" / "incorrect shebang; expected {expected}"),
+  and for zsh scripts a Bash-only-syntax scan (patterns: shopt, mapfile, readarray,
+  compgen, "export -f", "declare -n", "type -P", "read ... -p", "${!name}"; comment
+  lines skipped; first match per line reported as "{path}:{lineno}: unconverted Bash
+  syntax ({pattern})"); symlinks pointing at script suffixes must exist ("broken
+  symlink: ...") and must not still target the old extension after a directed
+  migration; --no-syntax-check disables "zsh -n" / "bash -n" subprocess checks
+  (ThreadPoolExecutor with max(1, jobs) workers; missing interpreters skipped with a
+  debug note; failures reported as "{path}: {Zsh|Bash} syntax check failed:
+  {details}").
+- Output: problems print as "ERROR: {problem}" on stderr; success prints "OK:
+  verified {n} script(s) and {n} symlink(s)."; migration summary "{Would
+  migrate|Migrated} {n} script(s), {update|updated} {n} symlink(s), and
+  {rewrite|rewrote} references in {n} file(s)." (info level, suppressed by -q).
+- Exit codes: 0 success; 1 any check problem, migration failure or OS/runtime error
+  ("ERROR: {error}" on stderr); 130 on KeyboardInterrupt ("interrupted"); 2 for
+  argparse errors.
+
+PUBLIC INTERFACE
+- Type aliases: Kind = Literal["sh", "zsh"]; Direction = Literal["auto", "sh2zsh",
+  "zsh2sh"]; Subs = tuple[tuple[re.Pattern[str], str], ...].
+- Constants: PREFIX (env override); ZSH_SHEBANG; SH_SHEBANG; ZSH_PROLOGUE_LINES =
+  ("setopt SH_WORD_SPLIT GLOB_SUBST", "unsetopt NOMATCH"); MAX_FILE_SIZE = 2 * 1024 *
+  1024; SKIP_DIRS = {.git, .hg, .svn, node_modules, __pycache__, .venv, venv,
+  .mypy_cache, .ruff_cache}; KINDS_BY_DIRECTION; BASH_TO_ZSH; ZSH_TO_BASH; SHOPT_RE
+  (indent, -s/-u flag, option list, optional trailing comment); SETOPT_RE (setopt|
+  unsetopt plus option list and comment); SH_TO_ZSH_SUBS; ZSH_TO_SH_SUBS;
+  BASH_ONLY_PATTERNS.
+- class Log: __init__(*, verbose: bool, quiet: bool); info suppressed by quiet;
+  debug only when verbose and not quiet; warn always prints "WARNING: {message}" to
+  stderr.
+- @dataclass(frozen=True, slots=True) Options: paths: tuple[str, ...], direction,
+  excludes: tuple[str, ...], max_size: int, jobs: int, refs: bool, bare_refs: bool,
+  refs_root: Path | None, symlinks: bool, git_mv: bool, syntax: bool, log: Log.
+- @dataclass(frozen=True, slots=True) Script: path: Path, kind: Kind.
+- @dataclass(slots=True) Plan: source: Path, dest: Path, kind: Kind, original:
+  bytes, new: bytes, mode: int.
+- @dataclass(slots=True) MigrationResult: scripts=0, links=0, references=0,
+  failures: list[str].
+- @dataclass(frozen=True, slots=True) RefMaps: named: dict[str, str], bare:
+  dict[str, str].
+- Discovery helpers: resolve_input(raw, base_dir) -> Path; display(path, base_dir)
+  -> str; parse_shebang(line) -> (interpreter basename, extra args) | None (env
+  shebangs resolved, None without a program); kind_from_interpreter(name) -> Kind |
+  None; read_first_line(path) (512 bytes, utf-8/replace, CR/LF stripped);
+  detect_script_kind(path) -> Kind | None; is_excluded(path, patterns) (fnmatch on
+  name or full path string); iter_entries(root, excludes) -> Iterator[Path];
+  discover(opts, base_dir) -> (list[Script], list[Path]).
+- Rewriting helpers: split_eol(line) -> (body, eol); detect_newline(lines) -> "\r\n"
+  or "\n"; replace_shebang(lines, shebang) -> list[str]; has_prologue(lines) -> bool
+  (compares lines[1:3] bodies); shopt_to_setopt(body) -> list[str]; setopt_to_shopt(
+  body) -> list[str]; transform_lines(text, convert, subs) -> list[str];
+  rewrite_sh_to_zsh(text) -> str; rewrite_zsh_to_sh(text) -> str.
+- Filesystem/git helpers: atomic_write(dest, data, mode=None) (mkstemp in the
+  destination directory, optional chmod to S_IMODE(mode), os.replace, temp cleanup
+  on failure); find_git_root(start) (git rev-parse --show-toplevel, None on error);
+  git_move(root, source, dest) -> bool (git -C root mv -- ...); list_repo_files(root,
+  use_git, excludes) -> list[Path].
+- Migration helpers: migration_target(source, kind) -> Path; build_plans(scripts,
+  kinds, log) -> list[Plan]; ensure_no_conflicts(plans) -> None; plan_symlink_changes
+  (links, moved: dict[str, Plan], log) -> list[(link, old, new)]; retarget_symlink(
+  link, new_target) (temp ".{name}.shconv-tmp" + os.replace); build_ref_maps(plans,
+  bare) -> RefMaps (conflicting renames dropped); drop_ambiguous(maps, repo_files,
+  plans, log) -> RefMaps; build_patterns(maps) -> list[(pattern, mapping)];
+  apply_patterns(text, patterns) -> str; rewrite_references(files, patterns, opts, *,
+  dry_run) -> int; rollback(done, git_root, log) -> None; migrate(opts, scripts,
+  links, base_dir, *, dry_run) -> MigrationResult.
+- Check helpers: find_bash_only_syntax(path, text) -> list[str]; run_syntax_check(
+  task: (interpreter, path, shell_name)) -> list[str]; validate_syntax(scripts,
+  jobs, log) -> list[str]; check(opts, scripts, links) -> (problems, verified count).
+- CLI helpers: build_parser() -> argparse.ArgumentParser; build_options(args) ->
+  Options; main(argv: Sequence[str] | None = None) -> int.
+
+EDGE CASES & ERROR HANDLING
+- Extensionless scripts are classified purely by shebang; env-based shebangs must
+  name a known interpreter.
+- Files over --max-size, undecodable as UTF-8, or unreadable are skipped (with
+  warnings where relevant) rather than aborting.
+- CRLF and mixed line endings are preserved; multi-line conversions duplicate the
+  original EOL onto continuation lines.
+- Destination collisions and pre-existing destinations abort before any write; a
+  mid-migration failure rolls back every completed rename (git-aware) before raising.
+- Symlink retarget failures are collected into MigrationResult.failures (exit 1)
+  instead of aborting; broken or stale symlinks are reported by --check.
+- The tool never rewrites itself during reference rewriting.
+
+NON-FUNCTIONAL
+- Atomic writes for every modified file (temp + os.replace) with mode preservation.
+- Deterministic orderings (sorted directory entries, longest-first regex
+  alternatives); reference rewrites are idempotent per run.
+- Concurrency limited to syntax checks (ThreadPoolExecutor, --jobs, default
+  min(4, cpu_count)).
+- git mv keeps file history when requested; plain renames otherwise."""
 
 from __future__ import annotations
 import argparse

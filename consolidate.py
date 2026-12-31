@@ -1,5 +1,455 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
+"""PROMPT: consolidate.py, a Python 3.11+ CLI that collapses a small or
+medium Python package into one self-contained, import-compatible .py file with renamed globals,
+emulated module objects, inlined data files and verification against the original package.
+
+PURPOSE & SCOPE
+- Implement a standalone CLI utility named consolidate.py (__version__ = "1.0.0") that reads a
+target package directory, module file or project root and writes one merged file that behaves
+like the original package when imported.
+- The merged file must register every original module in sys.modules via synthetic module objects,
+expose each module's public attributes, hoist external imports into one import block, inline data
+files, expose console-script entry points, and pass a static used-before-definition self-check.
+- Line 1 of the module is the Termux shebang "#!/data/data/com.termux/files/usr/bin/env python"
+(keep exactly); generated files instead start with "#!/usr/bin/env python3".
+- Dependencies: libcst is required at import time (parsing and rewriting); loguru is imported
+lazily inside functions for debug traces only. The rest is stdlib: argparse, ast, base64,
+builtins, configparser, dataclasses, fnmatch, json, keyword, os, pathlib, re, sys, textwrap,
+typing, tomllib, importlib.util, subprocess, tempfile.
+
+FUNCTIONAL REQUIREMENTS - CLI
+- build_parser() returns an argparse.ArgumentParser with prog "consolidate.py", description
+"Collapse a small or medium Python package into one file.", formatter_class
+argparse.RawDescriptionHelpFormatter and a dedented epilog with two examples: "python3
+consolidate.py ./mypkg -o mypkg.py --verify" and a ./project run with -o build/mypkg.py --verify
+plus a backslash-continued line repeating --module mypkg.utils --module mypkg.cli.
+- Positional target: type=Path, nargs="?", default=Path(); help "package directory, module file or
+project root (default: current directory)".
+- -o/--output: type=Path, required=True; help "path of the generated file (name it <pkg>.py)".
+- --package-name: default None; help "import name of the package when it differs from the directory
+name".
+- -x/--exclude: action="append", default=[], metavar="NAME"; help "submodule or subpackage to leave
+out (repeatable)". --data-exclude: action="append", default=None, metavar="GLOB"; help "glob of
+data paths to skip (repeatable)". --module: action="append", default=[], metavar="NAME"; help
+"extra submodule to exercise during --verify".
+- --no-data, --verify, --check, --no-main, --no-headers and -q/--quiet are store_true. --version
+prints "consolidate.py 1.0.0".
+- When --data-exclude is absent, Options.data_exclude = list(DEFAULT_DATA_EXCLUDE) where
+DEFAULT_DATA_EXCLUDE = ("*.pyc", "*.pyo", "*.so", "*.pyd", "*.dylib", "*.dist-info/*",
+"*.egg-info/*"). --no-headers is accepted and stored on Options but currently changes nothing in
+the emitter (accepted no-op).
+- main(argv: Sequence[str] | None = None) -> int parses args, builds Options, calls
+consolidate(options); when --verify was given it re-runs discover_package and verify once more
+and returns 0 on match, 1 on mismatch; otherwise returns 0. Module guard: if __name__ ==
+"__main__": raise SystemExit(main()).
+- Exit codes: 0 on success, 1 on fatal error (die) or failed --verify. Diagnostics go to stderr:
+log(msg) writes the bare line, warn(msg) prefixes "warning: ", and die(msg) prefixes "error: "
+then raises SystemExit(1).
+- Unless -q, log "package: {name} ({n} modules, {d} data files) from {root}"; log "version: {v}
+entry points: {scripts}" (sorted script names, two spaces before "entry"); log "wrote {output}
+({lines} lines, {kib:.1f} KiB)". Warn when the output name is not "{pkg.name}.py".
+- With --check: compile() the output (die "{path} does not compile: {exc}" on SyntaxError) and run
+the ordering self-check; on success log "check: generated file compiles and its ordering
+self-check passes", else warn the first 10 problems.
+- With --verify inside consolidate(): log "verification: the merged file matches the installed
+package" on success, else write "verification FAILED:" plus the problem list to stderr; the
+output file is written regardless.
+FUNCTIONAL REQUIREMENTS - PIPELINE (consolidate(options: "Options") -> Path)
+- Order: discover_package; parse_module; analyze_scopes; ExternalRegistry setup;
+PackageIndex.build(); collect_metadata; Emitter(...).build(); create the output parent
+directories; write the text as UTF-8; then --check and --verify handling. Returns the output
+Path. If no module parsed at all, die "none of the modules could be parsed".
+- Use loguru (lazy import) to trace "scopes", the scopes dict, "externals", the registry object,
+and in Emitter._function_names the set behind "function names : {names}" (traces only, never
+affecting output).
+
+DISCOVERY SEMANTICS
+- def discover_package(target: Path, *, package_name: str | None = None, exclude_packages:
+Sequence[str] = (), include_data: bool = True, data_exclude: Sequence[str] = ()) -> Package.
+Resolve the target; a missing path dies with "no such path: {target}". A single file must end in
+.py (else die "{target} is not a python file or directory"); it becomes a one-module Package
+named package_name or the file stem.
+- A directory containing __init__.py is the package root; its name is package_name or the directory
+name. Otherwise treat the target as a project root: candidate packages are child directories (of
+the target, then of target/src if present) that contain __init__.py and whose names are in
+neither SKIP_DIRS nor NON_PACKAGE_DIRS; top-level .py modules except setup.py and conftest.py are
+also listed.
+- Project-root resolution: no candidates plus exactly one top-level module plus no package_name
+gives a single-module package. With package_name: match a candidate directory by name, else a
+single module whose stem equals it, else die "{name!r} not found below {target} (packages found:
+...)". Exactly one candidate: use it. Zero: die "... does not contain a package (no __init__.py);
+found: ... Pass --package-name to pick a module". Several: die listing the candidates and
+advising --package-name.
+- If the resolved package name is in exclude_packages, die "the package itself ({name}) cannot be
+excluded".
+- Directory walk (entries named in SKIP_DIRS are never entered; files with SKIP_SUFFIXES skipped):
+directories with __init__.py become submodules (dotted names); .py files become modules named
+parent-dotted stem, skipped when the full child name or bare stem is excluded; a directory
+without __init__.py that contains .py files anywhere below is a PEP 420 namespace package (module
+registered with empty source, then recursed); otherwise it is data (only when include_data):
+every file below is recorded unless its posix relpath matches a data_exclude glob or its
+name/suffix is skipped.
+- SKIP_DIRS = {"__pycache__", ".git", ".hg", ".svn", ".mypy_cache", ".pytest_cache", ".ruff_cache",
+".tox", ".venv", "venv", "node_modules", ".eggs", "build", "dist", ".ipynb_checkpoints"};
+SKIP_SUFFIXES = {".pyc", ".pyo", ".pyd", ".so", ".dylib", ".dll"}; NON_PACKAGE_DIRS = {"tests",
+"test", "docs", "doc", "examples", "example", "benchmarks", "scripts", "tools", "ci",
+"ci_tools"}; PYTHON_SUFFIXES = {".py"}.
+- read_source(path: Path) -> str reads UTF-8 with a latin-1 fallback. parse_module(pkg) parses each
+module with libcst using parser_config() (pins the running "major.minor" version, default config
+on error); a parse failure records the error, warns "could not parse {name} ({path}): {error}"
+plus "  {name} will be kept as an isolated module (source executed as-is)" and leaves the module
+without a tree, excluding it from merging.
+
+METADATA
+- def collect_metadata(root: Path, pkg_name: str, pkg: Package) -> dict[str, Any] with keys name
+(pkg_name), version ("0.0.0"), summary (""), scripts ({}), requires ([]). The package root and
+its parent are checked for pyproject.toml (tomllib; [project] version, description, scripts,
+gui-scripts, dependencies; [tool.poetry] version, description, scripts), setup.cfg ([metadata]
+version, [options] install_requires, [options.entry_points] console_scripts) and setup.py parsed
+statically with ast (setup() keywords: constant version; entry_points dict console_scripts list
+constants). Entry lines match ENTRY_POINT_RE. Scripts whose target module part (before ":") is
+not a merged module are dropped; requires is sorted and deduped.
+
+PUBLIC INTERFACE - CORE NAMES
+- Constants: __version__ = "1.0.0"; RESERVED_PREFIX = "_PKG_"; SEP = "__"; DEFAULT_DATA_EXCLUDE
+(above); DUNDER_VALUES mapping __name__, __file__, __package__, __doc__ and __path__ to
+themselves; DUNDER_STATIC = {"__name__", "__package__", "__doc__"}; STDLIB =
+set(sys.stdlib_module_names) | set(sys.builtin_module_names); MODULE_DUNDERS = the ten module
+dunders from __name__ through __cached__; DOC_EXPR = "doc", ASSIGN_EXPR = "assign", CLASS_EXPR =
+"class", FUNC_EXPR = "func", OTHER_EXPR = "other"; SOFT_ERRORS = {"FileNotFoundError",
+"IsADirectoryError", "NotADirectoryError", "ModuleNotFoundError", "OSError",
+"NotImplementedError", "TypeError"}; RUNTIME_HELPERS and RUNTIME_EXTRA (bootstrap source strings,
+contract below); VERIFY_SOURCE (probe script template); ENTRY_POINT_RE.
+- def log(msg: str) -> None; def warn(msg: str) -> None; def die(msg: str) -> "Any".
+- def is_identifier(name: str) -> bool: isidentifier() and not keyword.iskeyword(name).
+- def sanitize(name: str) -> str: replace [^0-9a-zA-Z_] runs with "_", prefix "_" when empty or
+digit-led. def module_prefix(module_name: str) -> str: "a.b.c" -> "a__b__c".
+- def flatten(module_name: str, attr: str) -> str: module prefix + "__" + sanitize(attr).
+- def indented(code: str, prefix: str = "    ") -> str; def stem_of(path: Path) -> str; def
+fnmatch_any(name: str, pattern: str) -> bool (fnmatch.fnmatch).
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) -> Iterator[Path]: an
+os.scandir-based drop-in for Path.glob/rglob (same wildcards, dotfiles matched, symlinked
+directories not descended; ValueError for bad "**" placement).
+
+PUBLIC INTERFACE - PACKAGE MODEL AND SCOPES
+- @dataclass SourceFile: module_name: str; path: Path; relpath: str; is_package: bool; is_data:
+bool = False; source: str = ""; tree: "cst.Module | None" = None; parse_error: str = "".
+- @dataclass Package: root: Path; name: str; modules: dict[str, SourceFile] = {}; data: dict[str,
+SourceFile] = {}; meta: dict[str, Any] = {} (default_factory=dict); methods packages() ->
+list[str] (sorted package module names) and is_package(module_name: str) -> bool.
+- @dataclass Binding: name: str; kind: str; module: str; position: tuple[int, int]; node:
+"cst.CSTNode | None" = None; property is_definition -> kind in {"def", "class", "assign"}; kinds:
+"import", "def", "class", "assign", "del", "other".
+- class Scope: __init__(kind: str, parent: "Scope | None", module: str, owner: "cst.CSTNode | None"
+= None); bind(binding: Binding) -> None; get(name: str) -> list[Binding]; property module_scope
+-> "Scope"; resolve(name: str) -> "Scope | None" (Python LEGB with class scopes skipped and
+globals/nonlocals honored); kinds "module", "function", "lambda", "class", "comp".
+- class ScopeBuilder(cst.CSTVisitor) with METADATA_DEPENDENCIES = (PositionProvider,
+ParentNodeProvider, ExpressionContextProvider): builds the scope tree, records the scope of every
+cst.Name by (line, column) position, binds function/class/param/import/assign/del names, and
+handles global/nonlocal, comprehension scopes, and decorators, defaults and annotations evaluated
+in the enclosing scope.
+- @dataclass ModuleScopes: module: str; module_scope: Scope; name_scopes: dict[tuple[int, int],
+Scope]; name_nodes: dict[tuple[int, int], cst.Name]; id_positions: dict[int, tuple[int, int]] =
+{}; parents: dict[int, cst.CSTNode] = {}; future_annotations: bool = False; method own_bindings()
+-> dict[str, list[Binding]] (module-level bindings excluding kinds "import" and "del"; a name
+both imported and defined counts as a definition).
+- def analyze_scopes(pkg: Package) -> dict[str, ModuleScopes]: one ScopeBuilder pass per module
+under libcst MetadataWrapper(tree, unsafe_skip_copy=True), plus parent-node ids.
+- def has_future_annotations(tree: "cst.Module") -> bool; def import_bound_names(node: "cst.Import
+| cst.ImportFrom") -> list[str].
+
+PUBLIC INTERFACE - REFERENCES, REGISTRY AND INDEX
+- Frozen dataclasses: ObjRef(global_name: str, origin: tuple[str, str]); ModRef(module: str);
+RuntimeAttrRef(module: str, attr: str); ExtRef(kind: str, module: str, name: str = "") with kind
+one of "module", "module_alias", "object"; LiteralRef(value: str, module: str = "").
+- class ExternalRegistry: __init__(taken: Iterable[str] = ()) seeds taken with dir(builtins) and
+keyword.kwlist; module(dotted: str) -> str claims the dotted root name for "import dotted"
+(several dotted paths share one root binding); module_alias(dotted: str) -> str claims the last
+component; obj(module: str, name: str) -> str claims the name; is_import_name(name: str) -> bool;
+statements() -> list[str] renders the merged import block. Collision fallbacks:
+"_EXT_{sanitize(base)}" then "_EXT_{base}_2", "_EXT_{base}_3", ...; with check_availability
+enabled, imports whose root module is neither stdlib, builtin nor found by
+importlib.util.find_spec move to the optional group.
+- def classify(module: str) -> str: "stdlib" (root in STDLIB or "__future__") else "third-party".
+class ConsolidationError(Exception): fatal input-package problem.
+- class PackageIndex: __init__(pkg: Package, scopes: dict[str, ModuleScopes], externals:
+ExternalRegistry); build() -> None (collect imports, allocate flattened names, resolve aliases,
+propagate star imports to a fixpoint, add submodule attributes); prepare() -> None (apply __all__
+tables, package attributes, rebuild the public tables); absolute_target(module_name: str, node:
+"cst.ImportFrom") -> str | None; resolve_attr( target_module: str, attr: str) -> Any;
+resolution_for(module_name: str, name: str) -> Any.
+
+PUBLIC INTERFACE - REWRITING AND EMISSION
+- class Renamer(cst.CSTTransformer): __init__(module_name: str, index: "PackageIndex", externals:
+"ExternalRegistry"); exposes exported, assigned_globals, identities, positions, all_values and
+dunder_value(name: str) -> str.
+- def import_assignments(module_name: str, node: "cst.Import | cst.ImportFrom", index:
+"PackageIndex", ext: ExternalRegistry) -> list["cst.SimpleStatementLine"].
+- def call(name: str, *args: "cst.BaseExpression") -> "cst.Call"; def getattr_(expr:
+"cst.BaseExpression", attr: str, fallback: "cst.BaseExpression | None" = None) ->
+"cst.BaseExpression" (default fallback cst.Name("_PKG_MISSING")); def submodule_expr( module:
+str, ext: "ExternalRegistry") -> "cst.BaseExpression"; def expr_for_ref(ref: Any, ext:
+"ExternalRegistry") -> "cst.BaseExpression"; def register_ref(ref: Any, ext: "ExternalRegistry")
+-> None; def name_of(ref: Any, ext: "ExternalRegistry") -> str; def public_entry(ref: Any, ext:
+"ExternalRegistry") -> str; def register_import(module_name: str, node: "cst.Import |
+cst.ImportFrom", index: PackageIndex, ext: ExternalRegistry) -> None.
+- def package_of(module_name: str, pkg: Package) -> str (nearest ancestor package, else pkg.name);
+def init_order(pkg: Package, index: "PackageIndex") -> list[str]; def data_globals(pkg: Package)
+-> dict[str, str] (rel -> "_PKG_DATA_" + sanitize(rel.upper())); def is_text_data(path: Path) ->
+bool (UTF-8 decodable, no NUL byte); def is_docstring(stmt: "cst.CSTNode") -> bool; def
+classify_statement(stmt: "cst.CSTNode") -> str; def statement_bound_names(node: "cst.CSTNode") ->
+set[str]; def bound_names_of(stmt: "cst.CSTNode") -> set[str]; def load_names_of(stmt:
+"cst.CSTNode", own: dict[str, Any]) -> set[str]; def topological_statements(statements:
+list[tuple["cst.CSTNode", set[str], set[str]]]) -> tuple[list["cst.CSTNode"],
+list["cst.CSTNode"]].
+- class Emitter: __init__(pkg: Package, index: PackageIndex, scopes: dict[str, ModuleScopes],
+externals: ExternalRegistry, meta: dict[str, Any], options: "Options"); build() -> str.
+- class Chunk(str) with __slots__ ("declares", "order"): a rendered block remembering (module rank,
+statement position) and the names it declares.
+- @dataclass Options: target: Path; output: Path; package_name: str | None = None; exclude:
+list[str] = []; data_exclude: list[str] = field(default_factory=lambda:
+list(DEFAULT_DATA_EXCLUDE)); include_data: bool = True; verify: bool = False; check: bool =
+False; no_main: bool = False; no_headers: bool = False; quiet: bool = False; modules: list[str] =
+[].
+- def verify(single_file: Path, pkg: Package, python: str = sys.executable, extra_modules:
+Sequence[str] = ()) -> tuple[bool, str]; def compare_reports(reference: dict[str, Any], merged:
+dict[str, Any], pkg_name: str) -> list[str]; def module_bindings(text: str) -> set[str]; def
+constant_environment(tree: ast.Module) -> dict[str, Any]; def validate_order(text: str, origin:
+str = "<generated>") -> list[str]; def block_info(code: str) -> tuple[set[str], set[str]]; def
+_check_output(path: Path) -> None; def build_parser() -> argparse.ArgumentParser; def main(argv:
+Sequence[str] | None = None) -> int.
+- Remaining top-level names are private helpers for the components above; keep their names.
+
+ARCHITECTURE & ALGORITHMS - NAMING AND RESOLUTION
+- Flattened globals: attribute attr of module "a.b" becomes "a__b__" + sanitize(attr) (SEP "__"
+joins every sanitized dotted part). Names are allocated per module in sorted module order;
+collisions append "_" until unique. ExternalRegistry names never collide with them (its taken set
+is extended with all flattened names after indexing).
+- resolve_attr(target_module, attr) order: dunder -> LiteralRef; submodule f"{target}.{attr}" ->
+ModRef; target's public table; target's own definitions; target's aliases; else
+RuntimeAttrRef(target, attr) for PEP 562 dynamic attributes. "import a.b" of a package-internal
+module -> ModRef; external imports -> ExtRef. Function-local imports are rewritten in place, not
+recorded as module aliases.
+- absolute_target: level 0 keeps dotted names inside the package, otherwise None (external);
+relative levels resolve against the containing package (a plain module drops its own last
+component); too many leading dots yield "" which raises ConsolidationError "{module}: relative
+import escapes the package" (warned; the import then contributes nothing).
+- Star imports from internal targets expand to the target's public table entries not starting with
+"_" and propagate to a fixpoint (bounded by len(modules) + 2 iterations); star imports from
+external modules are kept verbatim in place with a warning that they may shadow merged names.
+- import_assignments replaces an import with assignments: for each bound local, register externals;
+skip locals the merged import block already binds; a LiteralRef assigns the literal with
+__name__/__package__ mapped to the importing module's name; anything else assigns
+expr_for_ref(ref) (ObjRef global name, __pkg_module__ call, or getattr with a _PKG_MISSING
+default). An import yielding nothing (it sat alone in a suite) becomes pass.
+
+ARCHITECTURE & ALGORITHMS - RENAMING (Renamer)
+- Module-level bindings (def/class names, assign, for/with, named-expr and global targets) are
+renamed to their flattened globals when the statement sits at module level. References are
+rewritten unless the name is shadowed (the Scope model resolves it to a non-module scope), is an
+attribute name, is a store position, or sits inside an import alias (import aliases are returned
+unchanged).
+- Module dunders in renamed code: __name__, __package__ and __doc__ become literals of the original
+module (__name__ = module name, __package__ = package_of(module, pkg), __doc__ = empty string);
+__file__ becomes a __pkg_file__() call, __path__ an empty list, and __spec__ and __loader__
+become __pkg_spec__()/__pkg_loader__() calls (_dunder_expr also has
+__pkg_name__()/__pkg_package__() builders).
+- Internal imports become assignments (import_assignments above); a "del" of a name that only the
+merged module shares becomes pass; the first module-level "__all__ = <literal list>" is captured
+verbatim for the per-module __all__ wiring.
+- The transformer records identities (flattened global, legacy name, module) for
+__pkg_fix_identities and source positions (line * 100000 + column) for ordering (If, Try, While
+compound statements, simple statement lines and class definitions).
+- Renaming runs per statement batch through libcst MetadataWrapper; statements render via
+cst.Module(...).code plus textwrap.dedent (_render_statement).
+
+ARCHITECTURE & ALGORITHMS - EMISSION (Emitter.build)
+- Modules are emitted in init_order: depth-first over the internal import graph (dependencies
+before users, package parents before children; "import a.b" targets and ImportFrom absolute
+targets count), visiting modules sorted by (dot count, name); cycles are broken at the active
+module.
+- Per module: the leading docstring is extracted (stored for _PKG_DOCS); import statements are
+removed (externals registered, from __future__ names recorded, per-local rebinding assignments
+collected into the wiring, skipping names the import block itself binds and warning on
+conflicts); statements binding own names go through topological_statements, and every other
+non-import statement is emitted as module-level code in source order.
+- topological_statements: union-find groups statements binding the same name (overload stubs plus
+implementation stay together in source order); groups are emitted greedily once every name they
+load that another group provides has been placed; the cyclic remainder is deferred, never
+dropped.
+- Rendered statements land in buckets: functions (def); classes (class, unless its body at run time
+loads a package function name, then module code); constants (simple statement definitions that
+read no other own name); module-level code and deferred sections hold everything else, including
+definitions that read other names. Non-definition sections start with a comment line "-- {module}
+({origin})"; each module gets a banner comment "# ===== {module}  (from {relpath}) " padded with
+"=" so the line is at least 79 columns, followed by the module docstring re-emitted as a
+triple-quoted string with embedded triple double quotes replaced by triple single quotes.
+- A later pass (_order_date_dependent_constants) moves constant assignments that reference merged
+globals or package module names into the deferred section; _move_groups then moves whole
+definition groups (stub plus implementation) from classes/functions into the deferred section
+when they need names only provided there, warning "the {kind} {name} is created in the module
+level code section: it needs something that is defined there".
+- The deferred blocks are ordered by _order_blocks: a block is placeable when every needed name
+provided elsewhere has been placed; first binders of a shared name run before re-binders; blocks
+binding the same name keep source order; del-only blocks run after all binders; cycles keep their
+original order. Chunk objects carry (module rank, statement position) for this.
+- Assembly order: file header; "from __future__ import annotations" when any module used it; the
+import block (banner "imports: merged stdlib / third party"; stdlib and third-party groups sorted
+and deduplicated with a blank line between; the optional group is a try block whose first line
+ends with "try:  # optional dependencies", then indented imports, an "except ImportError:" line
+ending with "pragma: no cover - optional", then "{root} = None" lines); the runtime bootstrap;
+the data section ("data files (inlined)"); sections "constants and assignments", "classes",
+"functions"; early wiring ("module objects (so module level code can use them)"); deferred code
+("module level code, ordered by dependency"); late wiring ("package wiring"); entry points ("cli
+entry points"); the __main__ block. Sections are wrapped in banner comments ("# " + 75 hyphens,
+"# {title}", the rule again, then the body); parts are joined by blank lines.
+- Early wiring: _PKG_PUBLIC.update with per-module dicts mapping attribute -> description
+(public_entry encodes ObjRef as repr(global name), ExtRef as repr(merged expression), ModRef as
+("__module__", name), RuntimeAttrRef as ("__dynamic__", module, attr), LiteralRef as
+("__literal__", value) with __name__ resolved to the module name and __package__ to its package);
+_PKG_MODULE_NAMES frozenset of module names; _PKG_PACKAGES.extend with package module names; a
+_PKG_MODULE_META loop calling __pkg_register(__pkg_new_module(...)) per module; one
+__pkg_all__({module!r}, {values!r}) per module that declared a literal __all__.
+- Late wiring: the package's public API bound under its own names (sorted; private non-dunders,
+already-assigned names, ModRefs and import-block names skipped, the last with a warning that the
+bare name is not reachable); "__all__ = list(__pkg_module__( _PKG_SELF).__all__)" when the
+package declared __all__, else a literal list of public names plus dunders; future-feature
+bindings "{local} = __pkg_future({feature!r})"; _PKG_DOCS.update; __pkg_fix_identities with the
+collected triples; __pkg_install_data() when there is data; __pkg_finalize(); finally the legacy
+names of module-level imports as plain assignments for dynamic lookups.
+- Entry points (only when scripts exist): _PKG_ENTRY_POINTS maps name -> (chained getattr
+expression over __pkg_module__ of the target module with a None default, target string); def
+__pkg_entry_point(name=None) resolves by name or the first entry; def main(argv=None) runs the
+first script with argv; _PKG_SCRIPTS pre-resolves every entry point in a dict comprehension. The
+__main__ block (suppressed by --no-main) imports sys as _sys and runs
+_sys.exit(main(_sys.argv[1:]) or 0).
+- Data inlining: text data (valid UTF-8, no NUL byte) as "{global} = {text!r}"; binary data
+base64-encoded, split into 72-character json-quoted chunks, one per 4-space-indented line inside
+parentheses, assigned via __pkg_b64(...); then _PKG_DATA.update({rel: global}) for every data
+file.
+- File header: "#!/usr/bin/env python3", "# -*- coding: utf-8 -*-" and a module docstring whose
+first line is "Single file build of {name} {version}.", followed by "Generated by consolidate.py
+from {N} module(s)" plus " and {D} data file(s)" when data exists, a blank line and a four-line
+explanation that the modules of the package are registered in sys.modules, their data files
+inlined and the public API exported at module level.
+- After assembly: ast.parse the text (die "the generated file would not parse: {exc}" on
+SyntaxError) and run validate_order, warning the first 10 problems prefixed "ordering self-check:
+".
+
+ARCHITECTURE & ALGORITHMS - GENERATED RUNTIME BOOTSTRAP
+- render_runtime(meta: dict[str, Any], pkg: Package) -> str emits a bootstrap banner (rule line, "#
+merged package bootstrap", rule line), "_PKG_SELF = {pkg.name!r}", "_PKG_VERSION = {version!r}",
+then RUNTIME_HELPERS and RUNTIME_EXTRA.
+- Bootstrap module state: _PKG_SEP = "__"; single-slot lists _PKG_FILES, _PKG_PACKAGES and
+_PKG_CURRENT seeded with _PKG_SELF; dicts _PKG_MODULES, _PKG_PUBLIC, _PKG_DATA, _PKG_DOCS; list
+_PKG_ORDER; frozenset _PKG_MODULE_NAMES; _PKG_BUILTINS (dict view of __builtins__).
+- _PackageMissing singleton _PKG_MISSING (repr "<missing>", bool False). __pkg_name__, __pkg_file__
+and __pkg_package__ return the current slot values; __pkg_spec__ and __pkg_loader__ look up the
+current module in _PKG_MODULES. __pkg_b64(text) strips whitespace and base64-decodes.
+- __pkg_module__(module_name, alias=None) returns the registered module or a _PkgModule proxy:
+property __name__; repr "<module {name!r} (merged into {_PKG_SELF!r})>"; __dir__ from
+_PKG_PUBLIC; __getattr__ checking the real module, the public table via __pkg_resolve, child
+submodules, __file__ and __path__ = [] before raising AttributeError; __setattr__/__delattr__
+forward to the real module when present.
+- __pkg_resolve(module_name, attr, description): a string names a global; tuples ("__module__", m),
+("__dynamic__", m, a) and ("__literal__", v) resolve to the module object, getattr with a
+_PKG_MISSING default, or the literal; anything else is _PKG_MISSING.
+- _pkg_prefix(module_name) replaces "." with _PKG_SEP and appends a trailing SEP.
+__pkg_dynamic__(module_name) returns a PEP 562 module-level __getattr__ closure checking the
+flattened global, the public table, child modules, _PKG_MODULE_NAMES and a custom per-module
+__getattr__ before raising AttributeError.
+- __pkg_new_module(module_name, package=None, is_package=False) builds a types.ModuleType with
+__pkg_merged__, __builtins__, __cached__ = None, __package__, __file__ (the merged file's or
+"<merged:{name}>"), a _PkgLoader, __path__ (dirname of the merged file) for packages, __spec__
+via importlib.util.spec_from_loader, and __getattr__ = __pkg_dynamic__(name).
+__pkg_register(name, module) fills _PKG_MODULES, _PKG_ORDER and sys.modules, and sets the
+attribute on the parent module object.
+- __pkg_fix_identities(identities) restores __name__, __qualname__ and __module__ on renamed
+functions and classes and on class members (plain functions, classmethod and staticmethod
+__func__, property fget), deliberately not recursing into __wrapped__. __pkg_all__(module_name,
+values) installs a per-module __all__, mapping each string entry to its flattened global when
+that global exists. __pkg_finalize() materializes the public tables onto the module dicts,
+installs docs, re-registers sys.modules, strips the flattened prefix from __all__ entries and
+resets _PKG_CURRENT/_PKG_PACKAGES to _PKG_SELF.
+- _PkgLoader: create_module returns None; exec_module returns None; is_package consults
+_PKG_PACKAGES; get_data resolves via _pkg_data_key (exact key, then longest suffix match over
+_PKG_DATA with backslash normalization); get_filename returns the merged file. _pkg_data_bytes
+decodes str payloads to UTF-8.
+- _PkgTraversable: an importlib.resources Traversable over _PKG_DATA with name, repr, eq, hash,
+__fspath__ (raises TypeError advising read_text/read_bytes), is_dir, is_file, iterdir, joinpath,
+__truediv__, glob, read_bytes, read_text and open (io.BytesIO or io.StringIO).
+- __pkg_files(package) plus __pkg_read_text, __pkg_read_binary, __pkg_open_text, __pkg_open_binary,
+__pkg_resource_path (raises FileNotFoundError advising files() or read_binary()) and
+__pkg_as_file (a tempfile context manager that writes the payload and unlinks it afterwards)
+implement the importlib.resources API. __pkg_install_data() monkeypatches those functions onto
+importlib.resources, replaces pkgutil.get_data and wraps importlib.util.find_spec with
+_pkg_find_spec (specs for merged module names, delegating to the saved original otherwise).
+RUNTIME_EXTRA adds __pkg_future(feature) returning getattr(__future__, feature).
+
+ARCHITECTURE & ALGORITHMS - VERIFICATION (verify, VERIFY_SOURCE)
+- verify() formats the probe script (VERIFY_SOURCE with the package name and extra modules), writes
+it to a temp dir and runs it twice as [python, "-I", script, site] (environment minus PYTHONPATH,
+output captured): once with cwd = pkg.root and site = pkg.root.parent (reference), once with the
+merged file copied to "{pkg.name}.py" in the temp dir, cwd there and no site (merged). The LAST
+stdout line of each run is parsed as JSON; empty or invalid stdout logs "probe produced no output
+in {cwd}:" plus the stderr tail (last 2000 chars) and yields None. Paths are normalised by
+replacing the run's base and base.parent with "<site>".
+- The probe: sets sys.path to [SITE] plus entries that are neither SITE nor end with
+"site-packages"; imports the package; for it and each extra module records "import", "name",
+"package", "file" (basename), "is_package" (has __path__), the sorted dir() attributes (skipping
+__pkg_/_PKG_ prefixed names, __annotations__, __builtins__, __cached__, __getattr__ and
+"annotations") described by exercise(), and sorted __all__ or []. describe() renders values
+structurally: "str:" plus the text with SITE replaced by "<site>", "bytes:" plus hex, containers
+with sorted dict items at depth cap 2, "class:" plus name, "callable:" plus name. exercise()
+instantiates classes with (2, 3) and (2,), probes members named area, perimeter, sides, colour
+and name (calling callables), and calls callables with (), (2,) and (2, 3), recording failures as
+"error:" plus the exception type name. The report is printed to stdout as json.dumps(report,
+sort_keys=True, default=str) and the process exits 0 (1 when the initial import failed, with an
+"import_error" traceback entry).
+- compare_reports produces one problem string per difference: a missing module ("{name}: missing
+from the merged build"), a failed import, mismatching name/package/is_package, differing __doc__,
+missing or differing attributes (ignorable: __file__, __loader__, __cached__, __spec__, __path__,
+__builtins__, __annotations__, __getattr__) and mismatching __all__. The comparison tolerates
+equal values, "callable:" versus "callable:" (decorated wrappers), "str:" versus "str:" (paths)
+and matching soft errors (both sides "error:" with the exception name in SOFT_ERRORS). verify
+returns (True, "") when there are no problems, else (False, the joined problems).
+
+ARCHITECTURE & ALGORITHMS - STATIC SELF-CHECK (validate_order)
+- validate_order(text) walks the generated module top level and reports "line {n}: {names} used
+before definition" for names read before bound (builtins and module dunders exempt). def/class
+statements only check decorators, bases and (unless a __future__ annotations import postponed
+them) signatures; imports bind their head names; if/try/with/for bodies count as binding via
+module_bindings (a name bound in any branch counts); statically decidable guards
+(constant_environment plus _eval_static folding constants, sys attributes and TYPE_CHECKING ->
+False) prune the dead branch; both branches of an undecidable if are checked independently.
+
+EDGE CASES & ERROR HANDLING
+- Missing target, wrong file type, ambiguous or absent package, a package excluded by its own name,
+and no parseable module are fatal (die, exit 1) with the exact messages above.
+- Per-module parse failures, external star imports, relative imports escaping the package, legacy
+name conflicts (warning: "{name!r} is imported by several modules and refers to different
+objects; dynamic lookups use the first"), exported names shadowing import-block names, and
+definitions moved into the module-level code section are warnings, never fatal.
+- Encoding: the merged file is written UTF-8; data that is not valid UTF-8 text or contains NUL is
+preserved byte-exactly via base64. Namespace (PEP 420) packages contribute an empty-source module
+so their submodules still merge. The output directory is created on demand; the output file is
+written even when later verification fails.
+- verify() never imports anything in-process: all execution happens in "python -I" subprocesses
+with PYTHONPATH removed, so neither the package nor the merged file can pollute the tool's
+interpreter. OS errors during directory scans are skipped silently.
+
+NON-FUNCTIONAL
+- Determinism: modules, attributes, data files and public tables are iterated in sorted order, so
+identical input trees produce byte-identical output.
+- Pure static analysis: package code never executes except in isolated verification subprocesses.
+Sources and CSTs are held in memory (no streaming).
+- Portability: Python 3.11+ (tomllib, sys.stdlib_module_names); libcst required; loguru only for
+debug traces; POSIX/Termux oriented (Termux shebang on line 1); no Windows code.
+- Performance: one libcst parse and one scope pass per module; renaming per statement batch; the
+ordering passes are greedy with union-find grouping."""
+
 from __future__ import annotations
 import argparse
 import ast

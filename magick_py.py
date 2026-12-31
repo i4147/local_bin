@@ -1,27 +1,326 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-magick-py — ImageMagick-style command line tools implemented in
-Python.
+r"""PROMPT: magick_py.py, ImageMagick-style image CLI emulation in Python.
 
-Commands emulated (the classic ImageMagick tool family): magick-py.py
-magick <inputs...> [options...] output magick-py.py convert
-<inputs...> [options...] output magick-py.py identify [-format FMT]
-[-verbose] file [file...] magick-py.py mogrify [options...] file
-[file...] (in-place) magick-py.py montage <inputs...> [-tile WxH]
-[-geometry G] output magick-py.py composite [-compose OP] [-gravity G]
-overlay base output magick-py.py compare [-metric M] [-fuzz F] A B
-[diff.png]
+PURPOSE & SCOPE
+- Implement magick_py.py ("magick-py" 1.0.0), a single-file CLI emulating the classic
+  ImageMagick tool family: magick/convert, identify, mogrify, montage, composite, compare.
+- Backend priority: OpenCV (cv2) for codecs and filters, scikit-image (skimage) for specialty
+  ops (swirl, restoration, metrics, exposure, measure.label), Pillow (PIL) for ImageColor/
+  ImageDraw/ImageFont and gif/ico/psd/tga I/O; numpy is the pixel engine. All are hard
+  dependencies, imported lazily inside the functions that use them. Module-level imports:
+  math, os, re, sys, hashlib, contextlib, and "from __future__ import annotations".
+- Shebang #!/data/data/com.termux/files/usr/bin/env python (Termux). Out of scope (never
+  implement): animation frames, most -distort methods, -colors/-remap quantization,
+  -dispatch/-conjure, video, EXIF, -draw image compositing.
+- The module docstring doubles as the help text: main() prints it for bare invocation
+  (return 1) and for -help/--help/-h (return 0); the -help option handler prints it too.
 
-Example:
-    magick-py.py convert in.png -resize 50% -colorspace Gray -blur 0x2
-    out.png Backend priority (per the project brief): OpenCV (cv2)
-    first, then scikit-image (skimage), then Pillow (PIL).
-    All three are assumed installed; imports are unconditional.
-    Not implemented (out of scope): animation frames, -distort
-    families, -colors/-remap quantization, -dispatch/-conjure
-    scripting, video, EXIF.
+FUNCTIONAL REQUIREMENTS
+- Dispatch, main(argv=None) (defaults to sys.argv[1:]); guard
+  "if __name__ == '__main__': sys.exit(main())":
+  - no args -> print(__doc__), return 1.
+  - first token "-version"/"--version" -> print "magick-py 1.0.0", return 0.
+  - first token "-help"/"--help"/"-h" -> print(__doc__), return 0.
+  - first token (lowercased) in COMMANDS {"magick", "convert", "identify", "mogrify",
+    "montage", "composite", "compare"} -> run that command with the remaining tokens.
+  - otherwise treat the entire argv as a convert command line.
+  - MagickError is caught at top level: write "magick-py: <msg>\n" to stderr, return
+    ERROR_CODES.get(kind, 2) with ERROR_CODES = {"usage": 1, "badarg": 2, "badimage": 3,
+    "notfound": 4}.
+- convert/magick "in... [options] out": the LAST token is the output; error "missing output
+  file" (usage) when it starts with "-", "(" or ")"; empty argv -> "usage: convert input
+  [options] output" (usage). Remaining tokens run through the option engine; if no image
+  resulted but -size was set, start from an "xc:white" canvas; still none -> "no input image"
+  (usage). Multiple images are appended vertically; write imgs[0] to the output. Return 0.
+- identify "[-format FMT] [-verbose] file...": -format (alias "-format:") consumes one
+  argument; -verbose and -ping are flags; other dash-tokens skipped silently; no files ->
+  "usage: identify file..." (usage). Per file record meta path/filename/size, then:
+  -format -> print(format_identify(img, FMT)); -verbose -> print "Image: <path>",
+  "  Format: <format>", "  Geometry: <w>x<h>+0+0", "  Depth: 8 bits", "  Colors: <n>", and
+  per channel "  Statistics (<Red|Green|Blue|Gray|Alpha>):" plus
+  "    min: {:.0f}  max: {:.0f}  mean: {:.3f}  std: {:.3f}"; default ->
+  print(f"{path} {format} {w}x{h} {'srgb' if c >= 3 else 'gray'} 8-bit"). Return 0.
+- mogrify "[options] file...": separate options from files with a dry-probe pass: for a
+  token starting with -/+, look up its handler; when found, run it on a clone of a 1x1x3
+  dummy image with an ArgStream over the following tokens, counting consumed tokens n
+  (MagickError during the probe still yields n; any other exception yields 0); those n
+  tokens join the option list; unknown dash-tokens consume nothing. Each file is read, the
+  option list applied, and the result written in place, or to
+  os.path.join(state.monopath, basename) when -path set monopath. No files -> usage error.
+- composite "[options] overlay base output": -gravity, -compose, -geometry and -watermark
+  each consume one argument (other dash-options consume none); need >= 3 file tokens else
+  "usage: composite [options] overlay base output" (usage). Build overlay/base images,
+  apply -compose via parse_compose (default "Over"), -gravity lowercased, -geometry as
+  Geometry, composite, write. Return 0.
+- montage "in... [-tile WxH] [-geometry G] [-mode M] [-label S] [-shadow] out": -tile,
+  -geometry (alias "-geometry:"), -mode, -label consume one argument; -shadow is a flag;
+  other dash-tokens skipped; the last non-option token is the output. Usage error when
+  inputs or the output are missing. Read inputs, montage_images, write. Return 0.
+- compare "[-metric M] A B [diff]": -metric (alias "-metric:"), -fuzz and -write consume one
+  argument (fuzz/write otherwise ignored); other dash-tokens skipped; need >= 2 files.
+  Print the metric string; return 0 if the numeric value is exactly 0 else 1. When a third
+  file is given, write a diff visualization: resize B to A's size if needed, then
+  clamp_u8(abs(a - b) * 10) with a fresh CLIState.
 
-"""
+OPTION ENGINE
+- ArgStream(argv): next(what="value") raises MagickError(f"missing {what}") on exhaustion;
+  peek() -> token or None; rest() -> remaining list.
+- apply_options(imgs, argv, state): iterate tokens; a token starting with "-" or "+" is an
+  option looked up in OPTION_TABLE under _norm_opt (sign char + lowercased remainder; the
+  sign is part of the identity, e.g. -append vs +append). Unknown options are NOT fatal:
+  write "magick-py: warning: unknown option <tok> ignored" to stderr and continue. "("
+  appends None to the image list (group marker); ")" is a no-op. Any other token is an
+  input pushed via load_input: canvas specs xc:/canvas:/gradient:/radial-gradient:/
+  solid: (dimensions from -size), "null:" -> 1x1x4 zero image, else read_image with meta
+  path/filename/size recorded. The state is stored on the stack_apply function object.
+- stack_apply(imgs, fn): apply fn to imgs[-1] ("no image on stack" error when empty).
+  Single-shot -region: when state.region and state.pending_region are set, crop to the
+  region, apply fn to the sub-image, paste it back into the full image, clear both flags.
+- OPTION_TABLE is populated by _reg(name, fn). Registered options (exact spellings):
+  - state settings (one argument each unless noted): -size WxH, -quality N, -depth N,
+    -compress T, -background C, -bordercolor C, -mattecolor C, -fill C, -stroke C,
+    -strokewidth N, -undercolor C, -font NAME, -pointsize N, -gravity G, -compose OP,
+    -fuzz V[%], -seed N, -label S, -comment S, -set K V (two args; writes meta on the last
+    image), -define K [V] (value only when it does not start with "-"), -write FILE (writes
+    the last image immediately), -strip (removes the comment meta).
+  - -channel SPEC: r/red, g/green, b/blue, a/alpha/opacity, c/cyan, m/magenta, y/yellow,
+    k/black select one channel; rgb/cmy -> {0,1,2}; rgba/all/cmyk -> {0,1,2,3}; gray/grey
+    sets channel_gray and {0,1,2}; unknown spec is an error.
+  - geometry/resize ops (one argument): -resize G, -scale G (INTER_NEAREST for percent
+    scaling, else INTER_AREA), -sample G (strided subsampling), -thumbnail G (resize),
+    -crop G, -extent G, -roll G (offsets become dx/dy), -chop G, -shave G, -border G,
+    -frame G, -raise G, -region G, -shear XxY, -rotate DEG, -swirl DEG, -wave RxL
+    (amplitude, wavelength), -implode A, -spread R, -blur RxS, -gaussian-blur RxS,
+    -sharpen RxS, -adaptive-blur RxS, -adaptive-sharpen RxS (alias of -adaptive-blur),
+    -unsharp RxS+A+T, -canny RxS, -charcoal RxS, -convolve KERNEL, -emboss [RxS],
+    -kuwahara [R=3], -resize-family ops all honor the pending -region.
+  - ops with optional argument (consumed only when the next token looks like a geometry:
+    starts with a digit and is not an existing file path): -edge [R], -reduce-noise [G],
+    -median [G].
+  - no-argument ops: -trim, -flip (up), -flop (left), -transpose, -transverse, -despeckle,
+    -enhance, -auto-level, -equalize, -normalize, -monochrome, -separate, -clone (append a
+    clone of the last image), -swap (swap last two), -reverse, -coalesce, -repager,
+    -repage, -ping (all no-ops or trivial), -delete IDX (pops that index when valid),
+    -duplicate IDX (appends a clone of the last image), -flatten, -mosaic, -append
+    (vertical; an optional "h"/"v" token overrides), +append (horizontal), -append-vertical.
+  - value ops: -modulate BxSxH, -colorspace T (alias -grayscale), -level B,W[,G] (a single
+    "N%" token means black=0, white=N), -level-colors C1[,C2], -posterize N, -threshold V,
+    -black-threshold V, -solarize V, -tint C, -colorize OPACITY [COLOR] (color only when the
+    next token does not start with "-"; default "red"), -opaque COLOR (replace matching
+    pixels with -fill, or white when fill is transparent), -transparent COLOR (alpha=0 on
+    match), -alpha ACTION (on/set/opaque; off/background; transparent; extract/copy; shape;
+    anything else is an error), -negate [opacity|alpha|matte], -evaluate OP VAL, -noise
+    TYPE (a pure digit means gaussian), -attenuate V (consumed, no effect), -swizzle SPEC,
+    -fx EXPR, -morphology METHOD[:ITER] KERNEL, -dither METHOD (2x2 ordered dither),
+    -ordered-dither [N] (leading integer, default 2), -annotate TEXT [G] (text first, then
+    optional geometry for the x/y origin), -draw STRING (see drawing).
+  - ignored-with-argument no-ops: -density, -units, -interpolate, -filter,
+    -sampling-factor, -thickness, -stroke-dasharray.
+  - -version prints "magick-py 1.0.0 (ImageMagick-style emulation in Python; backends: cv2,
+    skimage, PIL)" and exits 0 via sys.exit; -list TYPE prints "magick-py: no -list <what>
+    support"; -help prints __doc__.
+- -draw STRING: split on ";"; each command is "primitive args...". Setting primitives
+  (rotate, translate, scale, gravity, fill, stroke, stroke-width, opacity, font, font-size,
+  text-anchor) update state (only fill, stroke, stroke-width, gravity have effect; rotate
+  and the rest are accepted no-ops). Drawing primitives use PIL ImageDraw on an RGBA/RGB
+  copy with -fill/-stroke (transparent fill/stroke means None) and strokewidth (min 1,
+  rounded): line x1,y1 x2,y2; rectangle (4 coords); roundrectangle (5, radius); circle
+  (cx,cy,r); ellipse (cx,cy,rx,ry); polygon (point pairs); point x,y; polyline/path (point
+  pairs, joint="curve"); arc (box + two angles); text x,y words... (delegates to
+  annotate_image); image -> MagickError "use composite". Non-numeric tokens coerce to 0.0.
+
+PUBLIC INTERFACE
+- class MagickError(Exception): __init__(self, msg, kind="badarg"); kind defaults to
+  "badarg" when not in ERROR_CODES.
+- class Geometry(spec): parses "[W][x[H]][%][!<>^@][+-X][+-Y]" (regex fullmatch; at least
+  one of W/H/%/offsets required, else MagickError "invalid geometry"). Attributes raw, w,
+  h, percent, flags, x, y. resize_size(self, w, h) implements -resize semantics: "@" area
+  cap (W is the pixel-area limit, shrink only), "%" scale factor, "x200"/"200" preserve
+  aspect, "!" exact, "^" fill (scale max), default fit (scale min), "<" only shrink larger,
+  ">" only enlarge smaller; results clamped to >= 1 px with round(). __repr__.
+- class Image(arr, meta=None): wraps a uint8 numpy array of shape (h, w, c) with c in
+  {1, 3, 4} in RGB(A) channel order ("unsupported channel count" badimage otherwise; non-
+  uint8 input clipped and cast; 2D input becomes (h, w, 1)). Properties h, w, c, has_alpha;
+  clone(); to_gray() (cv2 BGR2GRAY), to_rgb() (RGBA composites over meta "background",
+  default white), to_rgba(), add_alpha(opaque=True), drop_alpha(bg=None), bgr() /
+  static from_bgr(bgr, meta=None) (cv2 BGRA boundary conversion). meta is a dict.
+- class CLIState: mutable option state with defaults size=None, quality=92, compress=None,
+  depth=8, background=white, bordercolor=#dfdfdf, mattecolor=#a0a0a0, fill=black,
+  stroke=none, strokewidth=1.0, undercolor=none, font=None, pointsize=12.0,
+  gravity="northwest", compose="Over", channels={0,1,2}, channel_gray=False, fuzz=0.0,
+  region=None, seed=None, tile="1x", montage_* = None/False, monopath=None, label=None.
+  rng() -> np.random.default_rng(seed) (fresh unseeded when seed is None).
+- class Stats(arr): min/max/mean/std/median (0.0 for empty), kurtosis (excess, -3) and skew
+  (when size > 2 and std > 0), entropy (256-bin histogram, log2), unique, n; __str__ =
+  "min=%.4f max=%.4f mean=%.4f std=%.4f".
+- Constants: QUANTUM = 255.0; FORM_READ_CV2 (png jpg jpeg jp2 tif tiff bmp ppm pgm pbm webp
+  pfm sr ras); FORM_WRITE_CV2 (same minus pfm/sr/ras); FORM_WRITE_PIL (gif ico psd tga);
+  ERROR_CODES; _GRAVITY (9 keywords + short forms nw/n/ne/w/c/e/sw/s/se + forget/undefined,
+  mapped to (x_index, y_index) on a 0..2 grid); _FONT_PATHS (DejaVuSans, DejaVuSans-Bold,
+  LiberationSans-Regular, NotoSansSC-Regular under /usr/share/fonts); _KERNELS; _COMPOSE_
+  ALIASES; _FX_TOKEN_RE; _FORMAT_CODES; OPTION_TABLE; COMMANDS.
+- Parsing helpers: clamp_u8(arr) (round then clip 0..255); parse_number(tok) -> float;
+  parse_value(tok, allow_percent=True) -> (float, is_percent); quantize(v, pct) -> absolute
+  0..255 (percent * 255/100); parse_color(tok, alpha=True) -> np.uint8 [r,g,b,a] via
+  none/transparent, gray(N%)/grey(...) with half-up rounding, else PIL ImageColor.getrgb
+  (unknown -> MagickError); parse_gravity(tok); gravity_xy(grav, box_w, box_h, img_w,
+  img_h) -> top-left placement; split_geom(tok) -> (W, H) ints (either may be None);
+  parse_radius_sigma(tok) -> (radius, sigma) from "R", "RxS", "0x1+2+0.5"; parse_compose(tok)
+  (canonical names: Over In Out Atop Xor Plus Minus Multiply Screen Overlay Darken Lighten
+  Hardlight Softlight Difference Exclusion ColorDodge ColorBurn Copy Clear Dst Src Bumpmap
+  Blend DivideDst; accepts lower/underscore/hyphen aliases).
+- I/O: ext_of(path); read_image(path) (missing -> notfound error; cv2.imread
+  IMREAD_UNCHANGED for FORM_READ_CV2, PIL fallback for the rest incl. gif/ico; P/PA/LA
+  modes converted to RGBA; meta["format"] = ext.upper(), "JPEG" for jpg); write_image(path,
+  img, state=None) (no extension -> error; makedirs; fully-opaque alpha dropped; JPEG
+  always loses alpha over the background; gif saved with disposal=2, ico with
+  sizes=[(w,h)]; depth 16 scales to uint16 * 257; png compression map {"none": 0, "zip": 9,
+  "lzw": 6, "bzip": 6} default 3; jpg/webp use state.quality; cv2.imwrite failure ->
+  badimage error); file_size(path) (0 on OSError); create_canvas(spec, state) (solid
+  xc:/canvas:/solid:, radial-gradient:C1-C2 with C1 at center, gradient:C1-C2 vertical with
+  C1 at top; second color defaults to black; dimensions from state.size or 1x1);
+  load_input(tok, state); get_font(size, bold=False) (first existing path from
+  _FONT_PATHS, bold order [1::2], regular [::2]+[1::2]; ImageFont.load_default fallback).
+- Channel machinery: chan_sel(img, state, include_alpha=None); map_channels(img, func,
+  state, keep_alpha=True); region_crop(img, state) ((sub_image, (x, y)) or None; negative
+  offsets measured from the far edge); channel_image(img, channel); separate_channel(img,
+  state); swizzle_image(img, spec) (R/G/B/A/K/O/C/M/Y mapping; synthesizes alpha when
+  needed; at least 2 channels).
+- Geometric ops (signatures): resize_image(img, geom, interp=None); crop_image(img, geom,
+  state) (background-filled box, gravity centering without offsets, negative offsets from
+  the right/bottom edge); extent_image(img, geom, state) (gravity placement, offsets
+  override); trim_image(img, state) (autocrop borders within fuzz of the top-left pixel);
+  rotate_image(img, degrees, state, expand=True) (positive = clockwise; rad of -degrees);
+  shear_image(img, sx, sy, state); roll_image(img, dx, dy); swirl_image(img, degrees)
+  (skimage swirl, strength=10, radius=max(w,h)); wave_image(img, amplitude, wavelength,
+  state, method='sine') (vertical sine displacement via cv2.remap); implode_image(img,
+  amount) (radial remap rn ** (|a| * 2.5)); spread_image(img, radius, rng) (random +-
+  radius integer offsets, INTER_NEAREST); append_images(imgs, state, vertical=True)
+  (gravity-aligned stacking on background canvas); border_image(img, w, h, color, state);
+  frame_image(img, w, h, state) (bevel: light top/left, dark bottom/right, from mattecolor
+  +/- tones); raise_image(img, w, h, state, raised=True).
+- Color/tonal ops: modulate_image(img, bright=100, sat=100, hue=100) (HSV; IM hue 100% ==
+  180 degrees); colorspace_convert(img, target) (gray/grey/grayscale/greyscale, rgb/srgb,
+  cmy/cmyk/cmyk:, hsl, hsv, hsi, rec709/709, ohta, lab, xyz, ycbcr, linear-gray; anything
+  else, incl. transparent, errors); im_hsi(img); level_image(img, black, white, gamma);
+  level_colors(img, black, white, by_percent); auto_level(img, clip=0.0); negate_image(img,
+  state, channel_only=False); evaluate_op(img, op, value, state) (add subtract multiply
+  divide pow log threshold and or xor lshift rshift; noise-named ops add normal noise of
+  sigma max(1, value)).
+- Convolution: parse_kernel(tok) (named kernels identity/unity, laplacian[:N] with variants
+  0/1/2/3/5/7, sobel[:rotated], prewitt, roberts[:rotated], kirsch, compass, cross,
+  diagonal, edge, gaussian/blur (normalized), sharpen[:0], unsharp, box/square/disk/
+  diamond/plus/ring[:radius]; explicit "WxH[:origin] v,v,..." with value-count validation;
+  bare square number lists); laplacian_kernel(n); shape_kernel(kind, radius) (odd size
+  ceil(2r)+1, zero-sum fallback to all-ones); convolve_image(img, kernel, state,
+  correlate=False, div=1.0, bias=0.0) (cv2.filter2D per channel, BORDER_CONSTANT, even
+  kernels padded to odd, kernel flipped unless correlate, divided by div when given);
+  morphology_op(img, kernel, method, state, iterations=1) (dilate, erode, open/opening,
+  close/closing, gradient/dilate-erode, tophat/top-hat, blackhat/bottomhat/black-hat,
+  smooth/blur, convolve/correlate, edge/edgein/edgeout, median; thresholded kernel as the
+  structural element, even sides padded); blur_image(img, radius, sigma) (sigma = radius/2
+  when only radius given; kernel size ceil(2*sigma)|1; no-op when both 0); gaussian_blur_
+  image (alias); sharpen_image(img, radius, sigma) (2*img - blurred); unsharp_image(img,
+  radius, sigma, amount, threshold) (img + (img-blur)*amount, threshold-masked); adaptive_
+  blur_image (alias of blur); canny_image (cv2.Canny 50/150); edge_image (Sobel magnitude);
+  despeckle_image (median 3x3 twice per channel); enhance_image (bilateral 5/50/50, alpha
+  preserved); reduce_noise_image (median 3x3 per channel); emboss_image(img, radius=0.0,
+  sigma=0.0) (fixed 3x3 emboss kernel); kuwahara_image(img, radius=3) (skimage
+  denoise_tv_chambolle weight=0.05).
+- Compositing: alpha_composite_op(base, overlay, op='Over', state=None) -> RGBA uint8
+  array implementing all canonical compose ops (Porter-Duff algebra on straight alpha with
+  0..255 floats); composite_images(base, overlay, op, state, geometry=None) (geometry
+  offsets position the overlay, negative offsets from the far edge, clipped to the base;
+  otherwise gravity placement; the overlay is clipped to the base).
+- Drawing/annotation: draw_primitive(img, state, primitive, args); annotate_image(img,
+  state, text, xy=None) (PIL text with -fill and -pointsize via get_font, top-left origin).
+- Threshold/binary: threshold_image(img, value, state, invert=False) (grayscale >= value ->
+  white; RGBA keeps alpha); threshold_band(img, low, high, state).
+- fx engine: fx_eval(img, expr) -> Image (see ALGORITHMS); _hue_of(img); _sat_of(img).
+- Analysis: image_stats(img) (channel names Gray / Red,Green,Blue / +Alpha); unique_colors(
+  img) (unique rows of the (h*w, c) matrix); format_identify(img, fmt); histogram_text(img,
+  bins=256) (lines "<v:3d>: <hash marks, capped 60> (<n>)" for non-empty bins, or
+  "(empty)"); compare_images(a, b, metric='RMSE') -> (value, formatted, None) (metrics
+  RMSE/NRMSE /255 with "{:.10f} ({:.6f}%)" formatting, MAE same, MAE64 raw, PSNR (10 *
+  log10(255^2/mse), "inf" for identical), MSE /255^2 with percent, AE and FUZZ (nonzero
+  diff count), SSIM (skimage structural_similarity on grayscale), PAE and MAX (max abs
+  diff); channel mismatch promotes both to RGBA; size mismatch resizes B with "<w>x<h>!").
+- Misc ops: equalize_image (skimage equalize_hist per RGB channel, alpha preserved);
+  normalize_image (per-channel 2%/98% percentile stretch); posterize_image(img, levels)
+  (levels clamped >= 2, round to multiples of 255/(n-1)); ordered_dither_image(img, dim=2)
+  (Bayer matrices for dim 2/3/4, binary output; other dims error); add_noise_image(img,
+  kind, attenuate, state) (gaussian sigma 20; impulse/salt-pepper: 5% of pixels +/- 255;
+  laplacian scale 10; poisson lambda 10; uniform -30..30; random -25..25; attenuate
+  multiplies the noise; alpha channel never noised); monochrome_image (4x4 Bayer, >=
+  threshold white); charcoal_image(img, radius, sigma) (inverted edges, optionally
+  blurred); solarize_image(img, threshold) (invert >= threshold); tint_image; colorize_
+  image(img, fill, opacity) (default 35%); opaque_image(img, color); transparent_image(img,
+  color, state, invert=False) (fuzz-tolerant match: sum abs diff <= fuzz * channels);
+  replace_color(img, old_color, new_color, opaque=False, state=None); floodfill_paint(img,
+  target_color, fill_color, x, y, border=None, state=None) (skimage.measure.label connected
+  region containing (x, y) within fuzz of the seed color).
+- Framework: apply_options(imgs, argv, state); _norm_opt(tok); stack_apply(imgs, fn);
+  load_input(tok, state); _looks_geom(tok) (truthy, starts with a digit, not an existing
+  path); _flat_coords(args, n) / _pair_coords(args) (comma/space coordinate soup, padded
+  with 0.0); apply_draw_setting(prim, val, state); the op_* handler family (one function
+  per registered option, signature (imgs, st, state)); _reg(name, fn); cmd_convert(argv),
+  cmd_identify(argv), cmd_mogrify(argv), cmd_composite(argv), cmd_montage(argv),
+  cmd_compare(argv); montage_images(imgs, state); main(argv=None). A few extra op_*
+  helpers exist unregistered (op_caption, op_function, op_evaluate_sequence, op_hald_clut,
+  op_preview, op_channel_reset, op_crop_offset, op_flip_flop, op_separate_reset,
+  op_channel_set, op_interpolative, op_trim_bench, op_latLon_flat, op_help2,
+  op_delete_last, op_morphology_convolve) with equivalent trivial/raising behavior.
+
+ARCHITECTURE & ALGORITHMS
+- Pixel pipeline: everything operates on the Image wrapper's uint8 RGB(A) numpy array;
+  cv2 expects BGR so Image.bgr()/from_bgr convert at the boundary. Float math is done in
+  0..255 space with clamp_u8 (np.round, i.e. round-half-to-even, then clip) at the end;
+  percentages use QUANTUM = 255.0.
+- fx_eval: normalize p{x,y} and p[x,y] to p(x,y); tokenize with _FX_TOKEN_RE (numbers,
+  identifiers with optional -segments, single-char operators + - * / % ^ ( ) < > = ! : , .
+  & | ?); recursive-descent parse with precedence ?: < | < & < == != < <= >= < > < + - <
+  * / % < ^ < unary - + ! < postfix. Operators are truthy at > 0.5; division/modulo by
+  ~0 yields 0; comparisons return 0.0/1.0 arrays. Symbols: u/s/v/t (gray channel),
+  w/h, i/j (x/y index grids), T/N/M = 0, maxima/minima/mean/std-dev (gray stats),
+  intensity, hue, saturation, lightness/luma/luminance, e, pi, phi, QuantumRange = 1.0;
+  channel suffix .r/.g/.b/.a/.gray/.c/.m/.y/.k on image symbols (missing channels read as
+  0, alpha defaults to 1 on gray images); p(x,y) samples the gray channel with clipping.
+  Functions: abs ceil floor round sqrt sin cos tan atan exp log ln min max hypot atan2
+  sign rand gaussian lerp intensity (rand/gaussian use np.random.default_rng(0)). The
+  result is broadcast to (h, w), clipped to 0..1, scaled by 255; output keeps alpha for
+  RGBA, single channel for gray, else replicated to 3 channels.
+- identify -format expansion (_FORMAT_CODES, longest-match first, backslash escapes, "%"
+  then unknown code emits the literal character): notable codes %m format, %w/%h (and
+  %W/%H) dimensions, %z "8", %e/%f filename, %i path, %b size, %k/%K unique colors,
+  %c/%C comment, %x/%y "72.0", %q/%Q channels*8, %g "WxH", %G "WxH+0+0", %n "1", %@
+  w*h, %% literal percent, and %[...] long forms: colors, width, height, channels
+  (gray/srgb/srgba), depth "8", opaque (bool), entropy, mean, standard-deviation, max,
+  min, signature (sha256 of arr.tobytes, first 32 hex chars), type (Grayscale/
+  TrueColor/TrueColorAlpha), version "magick-py 1.0"; the remaining single-letter codes
+  return fixed defaults (empty string, "0", "Undefined", "." etc.).
+- montage_images: -tile "WxH" gives columns and rows (rows <= 0 -> ceil(n / cols), cols
+  clamped >= 1); -geometry gives cell size and padding from the offsets; tiles are resized
+  to fit (cell minus 2*pad when both set, else width-only), RGBA-converted, centered in
+  their cells on a background-filled canvas; -shadow draws a (0,0,0,90) offset copy.
+- mogrify's dry probe and convert's stack semantics share one engine; unknown options warn
+  to stderr instead of failing (a deliberate, forgiving subset of IM).
+
+EDGE CASES & ERROR HANDLING
+- Missing files -> MagickError kind "notfound" (exit 4); unreadable/unsupported images ->
+  "badimage" (exit 3); malformed arguments (geometry, color, kernel, value, fx syntax) ->
+  "badarg" (exit 2); wrong command usage -> "usage" (exit 1).
+- Writing requires a file extension ("output needs an extension"); parent directories are
+  created; write failures raise badimage.
+- Empty stacks, empty appends, oversized -shave (2*h >= img.h or 2*w >= img.w) and
+  unknown channel/compose/colorspace/morphology/noise/evaluate specs are explicit errors.
+- Fully-opaque alpha is dropped on save; JPEG always composites over -background.
+- The pending -region applies to exactly one following image operation, then resets.
+
+NON-FUNCTIONAL
+- Whole-image vectorized numpy processing (no streaming); memory O(w*h*c) per image.
+- Deterministic output except noise/spread (controlled by -seed via state.rng(); fx
+  randomness uses a fixed seed 0). No temp files, no config, no network. Portability:
+  Linux + Termux shebang; font discovery falls back to PIL's default bitmap font."""
 
 from __future__ import annotations
 import math

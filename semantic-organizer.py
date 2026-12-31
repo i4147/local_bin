@@ -1,22 +1,203 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-Organize files by content using local TF-IDF and user-provided
-exemplars.
+r"""PROMPT: semantic-organizer.py (CLI "sortby-content"), a local
+TF-IDF file classifier that trains on folder exemplars, plans copy/move operations, and
+applies/undoes them safely.
 
-Examples:
-    python sortby_content.py train ~/Documents --folders
-    Finance,Medical,Study python sortby_content.py plan ~/Downloads
-    --threshold 0.20 --json python sortby_content.py apply --plan
-    ~/.sortby-content/plans/plan-....json --yes python
-    sortby_content.py undo --journal
-    ~/.sortby-content/journals/undo-....json python sortby_content.py
-    explain ~/Downloads/scan_0042.pdf python sortby_content.py review
-    python sortby_content.py cache --clear The default state directory
-    is ~/.sortby-content (override with SORTBY_CONTENT_HOME).
-    No raw extracted text is saved unless --keep-text is used.
+PURPOSE & SCOPE
+- Implement semantic-organizer.py, a single-file CLI with subcommands train / plan /
+  apply / undo / explain / review / cache that classifies files by content similarity
+  against user-organized exemplar folders (local TF-IDF + cosine), writes reviewable
+  JSON plans, applies them as copy (default) or move with full undo journals, and keeps
+  all state under a dedicated directory. Stdlib-first: zipfile/xml.etree and
+  html.parser for extraction; PIL and pypdf are imported lazily inside extract_text;
+  OCR shells out to local tesseract/pdftoppm subprocesses only when explicitly asked.
+- Shebang: "#!/data/data/com.termux/files/usr/bin/env python" (Termux).
+- Module constants: VERSION: int = 1; TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE);
+  RECENT_SECONDS = 24 * 60 * 60; DEFAULT_MAX_SIZE = 100 * 1024 * 1024; STATE_DIR =
+  Path(os.environ.get("SORTBY_CONTENT_HOME", "~/.sortby-content")).expanduser().
+- State layout under STATE_DIR: model.json, plans/plan-YYYYMMDD-HHMMSS.json,
+  journals/undo-YYYYMMDD-HHMMSS.json, cache/{sha256}.txt (only with --keep-text).
+- Entry: "if __name__ == '__main__': raise SystemExit(main())". All error aborts use
+  raise SystemExit(message) (message printed to stderr, exit code 1); successful
+  commands return 0.
 
-"""
+FUNCTIONAL REQUIREMENTS
+- CLI (build_parser): prog "sortby-content", description "Classify files using local
+  content and folder exemplars.", required subparsers (dest="command"):
+  - train: paths (nargs="*", help "files or directories (default: current directory,
+    recursive)"); --folders (required, "comma-separated folder names"); --max-size
+    (int, default DEFAULT_MAX_SIZE); --ocr (store_true, "explicitly try local OCR");
+    --keep-text (store_true, "persist extracted text").
+  - plan: paths (same help); --threshold (float, default 0.20, help "minimum TF-IDF
+    cosine score (default: 0.20)"); --margin (float, default 0.05, help "minimum gap
+    between best and second folder"); --max-size (int, default DEFAULT_MAX_SIZE);
+    --output ("write plan JSON to this path"); --json (store_true, "also print the full
+    plan JSON"); --move (store_true, "move instead of the safer default copy"); --copy
+    (store_true, "explicitly select copy (the default)"); --keep-text (store_true);
+    --ocr (store_true, help=argparse.SUPPRESS).
+  - apply: --plan (required); --yes (store_true, "required confirmation").
+  - undo: --journal (required).
+  - explain: files (nargs="*", help "files to explain (default: all files under '.',
+    recursive)"); --ocr (store_true, "explicitly try local OCR").
+  - review: no arguments.
+  - cache: --clear (store_true).
+  Each subparser sets func=cmd_<name>. main() additionally validates, via parser.error
+  (exit 2), 0 <= threshold <= 1 and 0 <= margin <= 1 when present ("--threshold must be
+  between 0 and 1" / "--margin must be between 0 and 1"), then returns args.func(args).
+- train: inputs default ["."]; root = common ancestor (files use their parent); root
+  must be a directory ("Training root must be a directory."). Folders parsed from
+  --folders by comma, each stripped of whitespace and "/" ("Provide at least one folder
+  with --folders." when empty); folder names must be relative, traversal-free ("Folder
+  names must be safe relative paths."). Candidates are collected files whose
+  root-relative posix path equals a folder or starts with folder + "/" (none ->
+  "No files found inside the named training folders."). Announce "Training will read
+  {n} exemplar files under {root}." Per file: skip oversized ("skip oversized: {path}"),
+  sha256, extract text (ocr per flag), optionally cache text, skip empty text ("skip
+  no-text exemplar: {path}") and token-less files, accumulate document frequency and a
+  record {path (rel), folder, hash, counts, snippet (first 220 chars of collapsed
+  text)}; OSError/ValueError -> "skip {path}: {exc}". Empty result ->
+  "No readable text exemplars found.". IDF = ln((1 + N) / (1 + df)) + 1.0 per token;
+  each exemplar stores its L2-normalized TF-IDF vector. Model saved to
+  STATE_DIR/model.json as {"version", "created_at" (UTC ISO), "root", "folders",
+  "idf", "exemplars", "method": "local-tfidf-cosine"}; report "Trained on {n} text
+  exemplars. Model: {path}" plus "  {folder}: {count}" per folder.
+- plan: root must be a directory ("Plan root must be a directory."); --ocr aborts with
+  "OCR is disabled during plan. Use explain/train with --ocr explicitly.". Load model,
+  filter files with eligible_for_plan, announce "plan will read {n} files under
+  {root}." and "Skipped before reading: {k: v, ... or 'none'}" (sorted). Per eligible
+  file: sha256 dedupe ("duplicate content: {rel} matches {first rel}"); extract text
+  (never OCR); empty text -> item {"source", "hash", "status": "NO TEXT",
+  "confidence": 0.0}; else vectorize, classify; confident iff folder is not None and
+  score >= threshold and margin >= --margin; ASSIGN items get destination
+  "{folder}/{filename}" (posix), others UNSURE. Item fields: source, destination,
+  hash, status, folder, confidence (round 4), margin (round 4), evidence, sample (220
+  chars). Errors: "could not process {path}: {exc}". Plan JSON {"version",
+  "created_at", "root", "operation" ("move" with --move else "copy"), "threshold",
+  "margin_threshold", "model_created_at", "items"} saved to --output or
+  STATE_DIR/plans/plan-YYYYMMDD-HHMMSS.json. Report lines: "Plan: {n} unique files;
+  {plan_path}", "  UNSURE: {n}", "  NO TEXT: {n}", "  duplicate files skipped: {n}",
+  then per model folder "  {chr(8594)} {folder}: {n} (avg conf {avg:.2f})" and
+  "      e.g. {sample[:160]}". --json also prints the full plan JSON
+  (ensure_ascii=False, indent=2).
+- apply: without --yes abort "No files changed. Re-run apply with --yes after
+  reviewing the plan."; plan version mismatch -> "Unsupported plan format."; root
+  resolved strictly. Create and save an empty journal
+  STATE_DIR/journals/undo-YYYYMMDD-HHMMSS.json {"version", "root", "operation",
+  "entries": []}. For each ASSIGN item (in order): resolve source/destination through
+  contained_path; skip when the source is missing, a symlink or hash-changed ("skip
+  changed/missing source: ..." / "skip source changed since plan: ..."); never
+  overwrite an existing destination (count conflict, "conflict; will not overwrite:
+  {destination}"); create destination parents; shutil.move for "move" else
+  shutil.copy2; append {"source", "destination", "operation", "hash"} to the journal
+  and re-save it after every change; report "{operation}: {source} {chr(8594)}
+  {destination}"; per-item exceptions are skipped ("skip {source}: {exc}"). Final
+  lines "Applied {n} operation(s); {n} conflict(s)." and "Undo journal: {path}".
+- undo: read journal, resolve root strictly, process entries in reverse: destination
+  must be an existing regular non-symlink file and still hash to the recorded value
+  ("skip missing/unsafe destination: ..." / "skip changed destination: ..."); move
+  restores only when the original path is free ("skip; original path is occupied:
+  ..."), else the copy is unlinked; report "undone: {destination}"; per-item failures
+  "undo failed for {destination}: {exc}". Final "Undid {n} operation(s)."
+- explain: files default to every file under "."; each must be a regular non-symlink
+  file ("Explain expects a regular, non-symlink file."); load model; per file print
+  to stdout: "File: {path}", "Best folder: {folder or 'none'}  score={score:.4f}
+  margin={margin:.4f}", "Nearest exemplar: {path or 'none'}", optionally "Exemplar
+  similarity: {value}" and "Exemplar text: {snippet}", and "Extracted text: {first
+  500 chars of collapsed text}"; files with no text print "NO TEXT: {path}".
+- review: list STATE_DIR/plans/plan-*.json sorted; none -> "No saved plans found.";
+  else review the latest: "Reviewing {path} (root: {root})", then for every UNSURE or
+  NO TEXT item print "{status:7} {source}", "        confidence={c}
+  margin={m}" (when confidence is not None) and "        {sample[:180]}"; final
+  "{count} item(s) need manual review.".
+- cache: with --clear remove STATE_DIR/cache (shutil.rmtree) and print "Cleared
+  extracted-text cache: {dir}"; otherwise print "{count} cached text file(s) in
+  {dir}." counting *.txt files there.
+
+PUBLIC INTERFACE
+- def _scandir_glob(root: Path, pattern: str, *, recursive: bool = False) ->
+  Iterator[Path]: os.scandir-based drop-in for Path.glob()/Path.rglob() with identical
+  pattern semantics (*, ?, [...], whole-component **, dotfiles matched, no descent
+  into symlinked dirs); NotImplementedError for patterns starting with "/", ValueError
+  for an empty non-recursive pattern or a non-whole-component "**".
+- def say(message: str = "") -> None: print to stderr.
+- def utc_now() -> str: datetime.now(timezone.utc).isoformat().
+- def safe_rel(path: Path, root: Path) -> str: strictly-resolved relative posix path;
+  ValueError "Path is outside root: {path}" when path equals root or escapes it.
+- def contained_path(root: Path, relative: str) -> Path: rejects absolute paths and
+  ".." parts ("Unsafe path in plan: {relative}") and symlink/resolution escapes
+  ("Path escapes root: {relative}"); returns the unresolved candidate under root.
+- def file_hash(path: Path) -> str: sha256 hexdigest over 1 MiB chunks.
+- def tokens(text: str) -> list[str]: NFKC-normalized, casefolded TOKEN_RE matches.
+- class TextCollector(html.parser.HTMLParser): collect handle_data outside
+  script/style/noscript regions (depth-counted via start/end tags).
+- def extract_docx(path: Path) -> str: read word/document.xml from the zip, join the
+  text of every element whose tag ends with "}t".
+- def extract_text(path: Path, *, ocr: bool = False, max_ocr_pages: int = 2) -> str:
+  by suffix - text-like (.txt .md .rst .csv .tsv .log .json .yaml .yml .xml) read
+  utf-8 (errors="replace"); .html/.htm via TextCollector; .docx via extract_docx;
+  .pdf via pypdf.PdfReader (first page extract_text plus metadata values;
+  ImportError -> say "PDF support needs pypdf: python -m pip install pypdf"); images
+  (.jpg .jpeg .png .tif .tiff .bmp .webp) via PIL ExifTags labels (bytes values
+  skipped) with optional tesseract OCR (subprocess, timeout 60, missing binary ->
+  say "Image OCR needs Tesseract installed locally."). All results truncated to 20000
+  chars; PDF OCR additionally runs pdftoppm (pages 1..max_ocr_pages, -png
+  -scale-to 1600, timeout 90) when text is empty and ocr is set, but returns ""
+  regardless of its output. Unknown suffixes and all failures return "".
+- def feature_tokens(content: str, filename: str) -> Counter[str]: tokens of
+  content[:2000] counted 7x plus tokens of the filename counted 3x (0.7/0.3 weights).
+- def vectorize(counts: Counter[str], idf: dict[str, float]) -> dict[str, float]:
+  count * idf (unknown words dropped), L2-normalized.
+- def cosine(left: dict[str, float], right: dict[str, float]) -> float: dot product
+  iterating the smaller dict.
+- def load_model() -> dict[str, Any]: STATE_DIR/model.json; SystemExit messages "No
+  trained model found. Run `train` first.", "Could not read model: {exc}", "Model
+  format changed; retrain with this version." (version != VERSION).
+- def save_json(path: Path, data: Any) -> None: mkdir parents, write
+  path.with_suffix(suffix + ".tmp") with json.dumps(ensure_ascii=False, indent=2,
+  sort_keys=True) + "\n", then os.replace.
+- def read_json(path: Path) -> dict[str, Any]: json object or SystemExit "Could not
+  read {path}: {exc}" (including "expected a JSON object" for non-dicts).
+- def _common_root(inputs: "list[Path]") -> Path / def _collect_inputs(inputs:
+  "list[Path]") -> "list[Path]" / def walk_files(root: Path) -> list[Path]: common
+  ancestor via os.path.commonpath; recursive collection deduped by resolved path and
+  sorted; os.walk(followlinks=False) pruning ".git", symlinked dirs and STATE_DIR,
+  regular non-symlink files only, names and result sorted.
+- def state_text_cache(digest: str, text: str) -> None: STATE_DIR/cache/{digest}.txt.
+- def cmd_train(args: argparse.Namespace) -> int / cmd_plan / cmd_apply / cmd_undo /
+  cmd_explain / cmd_review(_: argparse.Namespace) -> int / cmd_cache: behavior above.
+- def classify(vector: dict[str, float], model: dict[str, Any]) -> tuple[str | None,
+  float, float, dict[str, Any] | None]: per-folder mean cosine over exemplars (score),
+  nearest exemplar kept as evidence {"path", "similarity" (round 4), "snippet"};
+  folders sorted by (-score, name); returns (best folder or None, best score, best
+  minus second score (0.0 when only one folder), evidence or None).
+- def eligible_for_plan(path: Path, root: Path, max_size: int) -> tuple[bool, str]:
+  rejects symlinks ("symlink"), files over max_size ("oversized"), files modified
+  within RECENT_SECONDS ("modified within 24 hours") and paths outside root
+  ("inaccessible or outside root"); returns (True, "") otherwise.
+- def build_parser() -> argparse.ArgumentParser / def main() -> int.
+
+EDGE CASES & ERROR HANDLING
+- Plan/journal paths are always resolved through contained_path: absolute paths, ".."
+  and symlink escapes are refused; apply never overwrites an existing destination and
+  re-verifies the source sha256 before touching it; undo reverses entries and refuses
+  to clobber occupied originals.
+- Duplicate content (same sha256) is planned once, with a stderr note.
+- Missing/corrupt model, plan or journal abort with a clear SystemExit message.
+- Extraction failures of any kind degrade to empty text (file then reported NO TEXT).
+- Oversized files (> --max-size) are skipped with a stderr note in train, or counted
+  as "oversized" before reading in plan.
+- walk_files never follows symlinks and never enters the state directory, so the tool
+  cannot re-ingest its own caches.
+
+NON-FUNCTIONAL
+- No raw extracted text is persisted unless --keep-text is given (then keyed by
+  content sha256 under cache/); the cache subcommand reports or clears it.
+- All JSON writes are atomic (tmp file + os.replace), sorted-keys and stable, so plans
+  and journals diff cleanly.
+- OCR is opt-in, local-only (tesseract/pdftoppm subprocesses) and never enabled during
+  plan.
+- Everything runs single-threaded; cost is dominated by per-file hashing/extraction."""
 
 from __future__ import annotations
 import argparse

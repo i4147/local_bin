@@ -1,4 +1,350 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: wget2.py, a single-file multi-connection HTTP/HTTPS downloader
+with resumable .part files, checksum verification, rate limiting, mirror fallback, HTML recursion
+and a rich progress UI (a wget replacement).
+
+PURPOSE & SCOPE
+- Implement "wget2-single", __version__ = "2.0.0-onefile": one Python file downloading URLs over
+  HTTP/HTTPS with parallel range connections per file, crash-safe resume, integrity checks,
+  throttling, batch parallelism and link crawling.
+- Target Linux and Termux/Android, Python 3.11+. First line of the file must be the Termux
+  env-python shebang: /data/data/com.termux/files/usr/bin/env python
+- Hard third-party dependencies, no fallbacks: pycurl (all network I/O), typer (CLI), rich
+  (progress and summary). stdlib tomllib parses config.
+
+CONSTANTS & MODULE STATE
+- Exit codes: EXIT_OK 0, EXIT_INTERNAL 1, EXIT_USAGE 2, EXIT_NETWORK 3, EXIT_HTTP 4,
+  EXIT_INTEGRITY 5, EXIT_FILESYSTEM 6, EXIT_BATCH 7, EXIT_INTERRUPTED 130.
+- PART_SUFFIX ".part"; MANIFEST_SUFFIX ".wget2.json"; STATE_VERSION 1; MAX_FILENAME 180;
+  MULTI_RANGE_MIN 1048576; CHUNK_THRESHOLD 10485760; SEGMENTS_PER_CONNECTION 4;
+  MAX_CONNECTIONS_PER_FILE 32; MIN_RANGE_SIZE 65536; SYNC_INTERVAL 8388608.
+- ALLOWED_SCHEMES {http, https}; OPT_IN_SCHEMES {file, ftp, ftps}; DEFAULT_RETRY_STATUS
+  {408, 425, 429, 500, 502, 503, 504}; RETRYABLE_CURL_CODES {6, 7, 16, 18, 28, 35, 52, 55, 56,
+  92}; SUPPORTED_ALGORITHMS {md5, sha1, sha224, sha256, sha384, sha512, blake2b, sha3_256};
+  TEMPLATE_FIELDS {url, host, path, name, filename, stem, ext, index, size, date}.
+- Type aliases: Interval = tuple[int, int] (half-open byte ranges); Sink = Callable[[bytes],
+  None]. Module-level _CONFIG dict built at import time by _load_config(sys.argv[1:]).
+
+CLI SURFACE
+- typer.Typer(add_completion=False, context_settings={"help_option_names": ["-h", "--help"],
+  "max_content_width": 130}) holding exactly one @app.command() main(...); the
+  "if __name__ == '__main__':" block runs app().
+- Positional: urls (optional list of strings). Options, exact flags and defaults:
+  --input-file/-f/--input PATH (repeatable; "-" = stdin); --input-format (default "auto";
+  plain|json|csv|auto; unknown values behave as plain); --base-url URL.
+  --connections/-c INT (8, min 1); --jobs/-j INT (1, min 1); --max-active INT (1, min 1);
+  --max-per-host INT (6, min 1).
+  --retry INT (5, min 0); --retry-delay FLOAT (1.0, min 0); --retry-backoff FLOAT (2.0, min 1);
+  --retry-max-delay FLOAT (60.0, min 0); --retry-jitter FLOAT (0.25, min 0); --retry-http LIST
+  (comma-separated statuses; default DEFAULT_RETRY_STATUS).
+  --timeout FLOAT (30.0, min 0; stall timeout); --connect-timeout FLOAT (10.0, min 0);
+  --max-redirects INT (10, min 0).
+  --continue/-C; --allow-unvalidated-resume; --keep-partial/--no-keep-partial (True);
+  --remove-on-error (False); --check-disk/--no-check-disk (True).
+  --checksum SPEC (repeatable; "alg:hex" or bare hex meaning sha256); --checksum-file PATH.
+  --insecure/-k; --ca-cert PATH; --client-cert PATH; --client-key PATH; --user; --password;
+  --bearer-token; --netrc PATH; --header/-H "Name: value" (repeatable); --user-agent; --referer;
+  --cookie "name=value" (repeatable); --cookie-jar PATH; --method VERB; --data/--data-binary
+  BODY ("@file" reads the request body from a file).
+  --proxy URL; --no-proxy; --http1.
+  --output/-O PATH; --output-template TPL; --output-dir/-P DIR ("."); --no-clobber/-nc;
+  --overwrite/--no-overwrite (True); --timestamping/-N; --unique;
+  --content-disposition/--no-content-disposition (True); --manifest.
+  --max-filesize SIZE; --rate-limit RATE; --rate-limit-per-connection RATE; --buffer-threshold
+  SIZE (default 10 MiB). SIZE/RATE grammar: number plus optional unit k/m/g/t/p (optional i/b
+  suffix), base 1024; rates may end with /s or ps; invalid text raises UsageError.
+  --mirror-list URL (repeatable); --recursive/-r; --mirror/-m; --level/-l INT (5, min 0);
+  --spider; --accept/-A GLOB; --reject/-R GLOB; --include/-I GLOB; --exclude/-X GLOB.
+  --dry-run; --json; --quiet/-q; --verbose/-v; --progress (rich|plain|none, default rich);
+  --no-progress; --log-file PATH; --log-level (debug|info|warning|error, default info);
+  --json-logs; --allow-unsafe-schemes; --config PATH; --no-config; --check; --version.
+- --version prints "wget2-single 2.0.0-onefile" and exits 0. --config/--no-config are consumed
+  at import time and deleted from main()'s namespace (del config, no_config).
+- Pre-flight failures print "error: <message>" to stderr and exit 2: no URLs at all; invalid
+  --progress value; -O with more than one URL and no --output-template; unreadable input, cookie
+  or checksum files; bad size/rate/checksum expressions. Every target URL is validated up front
+  with validate_url (a disallowed scheme exits with that error's own code).
+
+CONFIG, ENVIRONMENT & INPUT
+- _load_config(argv) runs at import: "--no-config" anywhere skips TOML discovery; "--config PATH"
+  or "--config=PATH" selects a file; otherwise the first existing of ./wget2.toml and
+  ~/.config/wget2/wget2.toml. An explicit config that is missing prints "config file not found:
+  <path>" to stderr and returns {} immediately (env vars then skipped too); unreadable or
+  invalid TOML prints "cannot read <path>: <exc>" and also returns {}. TOML tables are flattened
+  one level into top-level keys.
+- WGET2_* environment variables then merge in (even with --no-config): the suffix after WGET2_
+  is lower-cased; keys checksum, header, accept, reject, include, exclude, mirror_list split on
+  "," into lists; keys jobs, retry, connections, max_active, max_per_host, level coerced with
+  int() (bad values silently skipped); everything else stays a string.
+- Every option default resolves through _d(key, default) against _CONFIG, so precedence is CLI
+  > env > TOML > built-in default.
+- URL sources: "-" reads stdin; files are read UTF-8 with errors="replace". Auto-detect: text
+  starting with "[" or "{" means json; else a first line containing "," means csv; else plain
+  (non-empty lines, "#" comments skipped). json: an array of strings, an array of objects
+  (yielding the first of url/href/link), or an object with a "urls" or "files" key. csv:
+  csv.DictReader; a column whose trimmed lower-case name is url/href/link wins, else the first
+  column of each row. Scheme-less entries resolve against --base-url (CLI URLs too).
+
+DOWNLOAD PIPELINE
+- Probe: HEAD first (tolerating 403/405/501); when the size stays unknown or the status was one
+  of those, a GET with "Range: bytes=0-0" follows; accept_ranges = 206 response or
+  "accept-ranges: bytes"; the content-range total overrides the size; a content-encoding other
+  than empty/identity disables ranges; the suggested filename comes from content-disposition.
+- Mirrors: candidates = [url] plus mirror_list (blanks and duplicates of the url removed); the
+  next candidate is tried only after a failure whose exit code is 3 or 4; result.attempts is the
+  1-based candidate number.
+- Policy: size > --max-filesize raises PolicyError; size == 0 raises PolicyError "refusing to
+  download empty resource: <url>". --spider/--dry-run stop after probing (statuses "spidered"/
+  "dry-run"; detail "spider|dry-run <human_size> -> <path> (ranges|single stream)") and write
+  nothing.
+- Free space: with --check-disk require free >= size * 1.05 (shutil.disk_usage) in the target
+  directory, else FilesystemError.
+- Output resolution: base filename from the URL path (percent-decoded); --content-disposition
+  (default on) replaces it with the header filename; --output-template renders the
+  TEMPLATE_FIELDS (missing or empty values render as "", unknown fields rejected, ".." parts
+  rejected, every part sanitized, joined under --output-dir); else --output (relative paths sit
+  under --output-dir); else --output-dir/filename. Skips: --no-clobber plus existing file ->
+  "skipped" with detail "exists (--no-clobber)"; --timestamping plus local mtime + 1 >= remote
+  mtime -> "up-to-date"; --unique appends .1..9999 before the suffix. Concurrent downloads to
+  one path serialise on a per-path lock, re-resolving inside the lock.
+- Connections: effective = 1 when size < 1 MiB, else min(connections, 32, max(1, size //
+  262144)). Range splitting requires accept_ranges, size >= 1 MiB, effective > 1, method GET
+  and no request body. Segment count = min(max(effective, effective * 4), max(1, size //
+  262144)); plan_ranges divides [0, size) into contiguous ranges, never more than size // 64 KiB.
+- Buffered vs direct: size <= --buffer-threshold -> each segment is fetched into memory and
+  committed with os.pwrite + os.fsync + covered-mark + state save; otherwise a DiskSink pwrites
+  every chunk, marks coverage and checkpoints (fsync + save) after each 8 MiB written.
+- Segment execution: a Queue of missing intervals worked by min(effective, segments) daemon
+  threads named wget2-range-N; the first error stops the pool and re-raises. Segment requests
+  send "Range: start-end" and enforce max-filesize; a 206 must carry a content-range starting at
+  the requested start (its total must equal the size when present); a 200 for a mid-file range
+  raises RangeNotSupportedError, so the whole file falls back to one stream (covered reset,
+  ftruncate 0, re-preallocate). Short segment reads raise IntegrityError.
+- Single stream: a DiskSink from the resume offset; "Range: offset-" is sent only when offset >
+  0; on a 200 the content-length is adopted as the size when it was unknown; written bytes <
+  size - offset raises IntegrityError; a server ignoring the resume range restarts once from
+  byte 0.
+- Retries: each probe, segment or stream request gets up to retry + 1 attempts; delay =
+  min(retry-max-delay, retry-delay * retry-backoff**(attempt-1)) with uniform +/- retry-jitter
+  jitter; only network-class errors and statuses in retry-http retry. Interrupt checks run in
+  sinks, retry sleeps (50 ms poll) and loop heads.
+- Resume (--continue): state file "<final>.part.json". Resume only when the .part exists, the
+  stored URL matches, and validators agree (equal size; weak ETags equal after stripping "W/"
+  and quotes; equal Last-Modified; no validators at all requires --allow-unvalidated-resume);
+  otherwise the state is discarded and the download restarts from zero. If the server dropped
+  range support, restart.
+- Completion: covered >= size and .part stat size == size; then every checksum spec is verified
+  against the .part (mismatch -> ChecksumError); fsync; atomic rename .part -> final; fsync the
+  parent dir; delete the state file; apply Last-Modified as mtime; optionally write the
+  manifest. bytes_written = covered delta since the transfer started.
+- Failure cleanup: integrity or checksum failures delete .part and state; --remove-on-error
+  deletes them for any failure; otherwise both are kept and the hint "use --continue/-C to
+  resume" is logged.
+
+RECURSION & SPIDERING
+- With --recursive or --spider a BFS crawler (depth <= --level; --mirror forces level >= 5 and
+  implies --timestamping) runs before downloading and replaces the URL list with the discovered
+  links (when any). Pages are fetched with "Range: bytes=0-1048575" (body capped at 4 MiB) and
+  parsed only when the content-type contains "html". Links are href= or src= values
+  (double-quoted, single-quoted or bare); mailto:, javascript:, "#" and data: targets are
+  skipped; relative links resolve with urljoin; fragments are dropped; only http/https links on
+  the first seed's host are followed; accept/reject match the link filename, include/exclude
+  the full URL (fnmatch).
+
+HTTP TRANSPORT (pycurl)
+- One pycurl.Curl per request, closed in finally. Set NOSIGNAL 1; FOLLOWLOCATION only when
+  max_redirects > 0 (with MAXREDIRS); PROTOCOLS and REDIR_PROTOCOLS (when the constant exists)
+  always restricted to HTTP|HTTPS; ACCEPT_ENCODING ""; HTTP/2 via CURL_HTTP_VERSION_2TLS unless
+  disabled by --http1; CONNECTTIMEOUT_MS = connect_timeout * 1000; stall detection via
+  LOW_SPEED_LIMIT 1 + LOW_SPEED_TIME int(timeout) when timeout > 0; MAXFILESIZE when enforced;
+  --insecure clears SSL_VERIFYPEER/SSL_VERIFYHOST; CAINFO/SSLCERT/SSLKEY; PROXY, plus NOPROXY
+  "*" with --no-proxy; USERPWD from credentials_for(url); HEAD via NOBODY + CUSTOMREQUEST; a
+  body via POSTFIELDS with CUSTOMREQUEST for non-POST verbs; RANGE "start-end" or "start-".
+- Header order: User-Agent, Referer, "Authorization: Bearer <token>", jar Cookie, configured
+  headers (the -H entries, then one merged "Cookie: n=v; n=v" from --cookie), per-call extras;
+  each sent as "Name: value".
+- Callbacks: HEADERFUNCTION tracks status lines (each status >= 200 resets collected headers so
+  only the final response survives redirects) and splits "Name: value"; WRITEFUNCTION feeds the
+  sink, discards body bytes while the status is >= 400, propagates sink exceptions (returning 0
+  aborts the transfer) and treats StopStream as a clean stop.
+- Response assembly: status from RESPONSE_CODE, final URL from EFFECTIVE_URL, duplicate header
+  values joined with ", ", set-cookie values pushed into the CookieJar, case-insensitive
+  lookups.
+- Error mapping (_map_curl_error): curl code 63 -> PolicyError "resource exceeds --max-filesize
+  (<human_size>)"; code 28 -> RequestTimeout "timeout: <msg>"; else TransportError "curl error
+  <code>: <msg>" with retryable = code in RETRYABLE_CURL_CODES. An HTTP status >= 400 outside
+  allow_status raises HTTPStatusError "HTTP <code> for <content-type|unknown content type>".
+
+OUTPUTS, LOGGING & REPORTING
+- Exit code: interrupted -> 130; no failures -> 0; exactly one result, or all results failed ->
+  that first failure's code; otherwise 7.
+- Progress mode is forced to "none" by --no-progress, --json or --quiet, and must be one of
+  rich|plain|none. rich: a rich.Progress on stderr (bold description, 24-column bar, status
+  field, transfer speed, elapsed) plus an overall task when there is more than one URL. plain:
+  "\r<name>: <percent:5.1f>% <done>/<size>" or "\r<name>: <done>" for unknown size, refreshed
+  at most every 0.2 s; log lines clear it first via Logger.line_hook.
+- End-of-run summary on stderr (rich Console) unless --json or --quiet: per result "MARK <name
+  left-padded to 42> <size right-aligned to 10>" then "  [<error_kind>] <error>" or "
+  (<detail>)". Marks: downloaded/complete chr(0x2714) green; skipped/up-to-date "=" yellow;
+  spidered/dry-run chr(0x00B7) cyan; failed chr(0x2716) red. Footer: chr(0x2014) then "<n>
+  downloaded, <n> skipped, <n> failed[, <n> checked], <human_size> in <format_duration>".
+- --json prints one JSON object to stdout (indent 2): {"tool": "wget2-single 2.0.0-onefile",
+  "summary": {total, downloaded, skipped, failed, bytes, duration (rounded to 3), exit_code},
+  "files": [per-file dicts]}. Per-file keys: url (redacted), path, status, error, error_kind,
+  exit_code, size, bytes_written, duration (rounded to 3), resumed, connections, attempts,
+  etag, checksums, detail.
+- Logging: lines go to stderr (below level 40 suppressed by --quiet) and to --log-file (append,
+  parent dirs created) when given. Plain format "HH:MM:SS <level label padded to 7> <message>
+  key=value ...". --json-logs emits one JSON object per line with time "%Y-%m-%dT%H:%M:%S"
+  (gmtime), level, message and fields. Every URL and secret-bearing value is redacted first.
+- Redaction (redact_url/redact_text): URL credentials -> "<scheme>://***@"; authorization and
+  proxy-authorization header values, bearer/basic/token tokens, and the values of keys named
+  password, passwd, secret, token, api_key/api-key, client_secret -> "***".
+- --check prints (rich Console, stdout): "wget2-single <version>", "python <ver> on
+  <platform>", "  chr(0x2714) pycurl <ver>", "  chr(0x2714) libcurl <ver>", an output-directory
+  writability probe (write + unlink ".wget2-write-test"), "  chr(0x00B7) free space in <dir>:
+  <human_size>", then "OK" in green; exit 0 or 6.
+- Manifest sidecar (--manifest): "<final>.wget2.json", JSON indent 2 plus trailing newline, keys
+  manifest_version 1, tool "wget2-single <version>", url (redacted), final_url (redacted),
+  filename, path, size, etag, last_modified, checksums, downloaded_at "%Y-%m-%dT%H:%M:%SZ"
+  (gmtime), mtime (stat).
+- Resume state JSON: "<final>.part.json", indent 1, keys version 1, url (redacted), size, etag,
+  last_modified, plan, covered, created, updated; written atomically via "<name>.<pid>.<tid>
+  .tmp" then rename; discarded (unlink + dir fsync) after success.
+
+PUBLIC INTERFACE
+- Exceptions: Wget2Error(Exception).__init__(message, *, url=None, retryable=None) with class
+  attributes kind/exit_code/retryable; UsageError, ConfigError, PolicyError (exit 2);
+  NetworkError (exit 3, retryable) with TransportError, RequestTimeout and
+  RangeNotSupportedError (not retryable); HTTPStatusError.__init__(message, *, status_code=
+  None, url=None, retryable=None) (exit 4; retryable defaults to status in
+  DEFAULT_RETRY_STATUS); IntegrityError (exit 5) with ChecksumError; FilesystemError (exit 6);
+  Interrupted (exit 130); StopStream(Exception) raised by sinks to stop cleanly.
+- exit_code_for(exc) -> int (Wget2Error.exit_code, OSError -> 6, else 1); redact_url(url);
+  redact_text(text).
+- Parsers and formatters: human_size(value) ("unknown" for None, "<int> B", "<x.y>
+  KiB|MiB|GiB|TiB"); parse_size(value) -> int|None; parse_rate(value) -> float|None;
+  parse_int_list(value) -> frozenset[int]; parse_http_date(value) -> float|None (via
+  email.utils.parsedate_to_datetime); parse_content_range(value) -> (start, end, total|None)|
+  None; format_duration(seconds) -> "<n>ms" under 1 s, "<n.n>s" under 60 s, else "<m>m<MM.M>s".
+- URL and filename helpers: url_host(url); url_basename(url); sanitize_filename(name, *,
+  fallback="download", max_length=180) (percent-decode, basename after swapping "\\" to "/",
+  drop control chars, NFC, replace [<>:"/\\|?*] and C0 with "_", trim dots and spaces, prefix
+  "_" for Windows reserved names, truncate keeping a <= 12-char suffix); filename_from_url(url,
+  *, fallback="download") ("<host>-index.html" for directory URLs, "<host>-index" otherwise);
+  content_disposition_filename(header) (filename* RFC 5987 first, then quoted, then bare
+  filename, percent-decoded); validate_url(url, *, allow_extra_schemes=False) -> str (scheme
+  and netloc required, else UsageError; scheme outside the allow-list -> PolicyError).
+- Filesystem helpers: safe_unlink(path); ensure_directory(path); fsync_dir(path);
+  preallocate(path, size) (open "wb" then truncate to size); atomic_finalize(part_path,
+  final_path) (mkdir, rename, fsync parent); apply_mtime(path, timestamp); unique_path(path);
+  ensure_free_space(directory, needed, *, factor=1.05).
+- Interval math: plan_ranges(size, connections, *, min_range=MIN_RANGE_SIZE) -> list[Interval];
+  merge_intervals(intervals); covered_bytes(intervals); subtract_interval(interval, covered);
+  split_segments(gaps, target).
+- Checksums: parse_checksum(value, *, source="cli") -> ChecksumSpec; parse_checksums(values);
+  load_checksum_file(path) -> dict[name, list[ChecksumSpec]] (sha256sum-style "digest name"
+  lines, whitespace fallback, optional "alg:" prefix, "#" comments, invalid lines skipped);
+  digest_file(path, algorithm) (1 MiB chunks); verify_file(path, specs) -> dict[algorithm,
+  hexdigest], raising ChecksumError on the first mismatch.
+- Resume state: open_part_state(part_path, *, url, size, etag, last_modified, plan, resume,
+  allow_unvalidated, log) -> (PartState, resumed bool).
+- Templates and output: validate_template(template); render_template(template, values);
+  template_values(url, filename, index, size) -> dict (date is "%Y-%m-%d" local time; an
+  unknown size renders as ""); resolve_output(options, probe, url, *, index=0) -> Resolution;
+  write_manifest(final_path, *, url, final_url=None, etag=None, last_modified=None, size=None,
+  digests=None) -> Path.
+- InterruptFlag: set() -> press count, clear(), is_set(), check() (raises Interrupted
+  "interrupted by user").
+- Logger(level="info", *, path=None, quiet=False, json_logs=False): debug/info/warning/error(
+  message, **fields), close(); thresholds debug 10, info 20, warning 30, error 40, critical 50.
+- PartState (dataclass: part_path, url, size, etag, last_modified, plan, covered, created,
+  updated; guarded by an RLock): state_path property; load(cls, part_path) (bad JSON or wrong
+  version -> delete + None); to_dict(); save(*, force=True); maybe_save(interval=2.0);
+  discard(); mark(start, end, *, interval=2.0); resume_offset(start, end); missing();
+  done_bytes(); matches_remote(*, size, etag, last_modified, allow_unvalidated=False) -> (bool,
+  reason).
+- TokenBucket(rate, burst=None) with consume(amount) (capacity = burst or max(rate, 1.0); sleeps
+  capped at 0.5 s); MultiLimiter(limiters=()) with enabled property and consume(amount).
+- RetryPolicy (frozen dataclass: max_retries=5, delay=1.0, backoff=2.0, max_delay=60.0,
+  jitter=0.25, retry_status=DEFAULT_RETRY_STATUS): attempts = max_retries + 1; delay_for(
+  attempt); should_retry(exc).
+- ChecksumSpec (frozen: algorithm, expected, source="cli"); str() -> "alg:hex".
+- Response (frozen: status, url, headers): header(name, default=None), int_header(name) (first
+  comma-separated value); ProbeResult (frozen: url, final_url, status, size, etag,
+  last_modified, accept_ranges, suggested_filename, headers): header(name, default=None),
+  last_modified_ts property.
+- CookieJar(): update(url, set_cookie_headers) (honours Domain=); header_for(url) (exact or
+  dot-suffix domain match); load_file(path) (Netscape TSV, >= 7 tab-separated fields);
+  save(path) (header "# Netscape HTTP Cookie File", rows domain/TRUE//FALSE/0/name/value).
+- RequestOptions (frozen dataclass: timeout 30.0, connect_timeout 10.0, max_redirects 10,
+  insecure, ca_cert, client_cert, client_key, user_agent, referer, headers (), user, password,
+  bearer_token, netrc, method "GET", data, proxy, no_proxy, http2 True, max_filesize):
+  with_credentials() (first netrc entry as fallback); credentials_for(url) (CLI user wins, then
+  the netrc host entry, then the "default" entry).
+- HttpClient(request, log, cookies=None, retry_status=DEFAULT_RETRY_STATUS): request(url, *,
+  method=None, headers=(), sink=None, allow_status=frozenset(), byte_range=None,
+  enforce_max_filesize=False) -> Response; probe(url) -> ProbeResult.
+- DiskSink(fd, offset, *, state, progress, handle, limiters, interrupt): feed(chunk),
+  checkpoint(); MemorySink(*, progress, handle, limiters, interrupt): feed(chunk), reset().
+- ProgressReporter(mode="rich", *, quiet=False, overall=False): add_file(name, size,
+  already=0) -> handle; update(handle, advance); finish(handle, status="complete");
+  clear_line(); log(message); close().
+- OutputOptions (frozen: directory=Path(), output, template, no_clobber, overwrite True,
+  timestamping, unique, manifest, content_disposition True).
+- Settings (frozen; connections 8, max_per_host 6, jobs 1, max_active 1, retry 5, retry_delay
+  1.0, retry_backoff 2.0, retry_max_delay 60.0, retry_jitter 0.25, retry_http, continue_,
+  allow_unvalidated_resume, keep_partial True, remove_on_error, check_disk True, checksums (),
+  checksum_table, request, output, max_filesize, rate_limit, rate_limit_per_connection,
+  buffer_threshold CHUNK_THRESHOLD, dry_run, spider, recursive, mirror, mirrors (), accept,
+  reject, include, exclude, allow_unsafe_schemes): retry_policy(); effective_connections(size);
+  global_limiter(); connection_limiter(); specs_for(filename) (CLI specs plus file-table specs).
+- Resolution (frozen: path, skip_reason=None, detail=None) with skipped property.
+- HostLimiter(limit) with slot(url) context manager (per-host threading.Semaphore); PathLocks()
+  with hold(path) context manager (per-resolved-path threading.Lock).
+- Result (dataclass: url, path=None, status="pending", error=None, error_kind=None, exit_code
+  EXIT_OK, size=None, bytes_written=0, duration=0.0, resumed=False, connections=1, attempts=1,
+  etag=None, checksums dict, detail=None): ok property (status in downloaded, skipped,
+  up-to-date, spidered, dry-run); to_dict().
+- Downloader(settings, log, progress, interrupt, client_factory, host_limiter, path_locks,
+  global_limiter): run(url, index=0) -> Result; internal chain _attempt -> _execute ->
+  _transfer -> _download_segments/_fetch_segment/_commit_memory/_download_single/
+  _check_ranged_response/_verify_complete/_cleanup_failure.
+- Crawler(settings, log, client_factory, level): discover(seeds) -> list[str].
+- Runner(settings, log, progress, interrupt): run(urls) -> list[Result] with a pool of
+  max(1, min(len(urls), max_active, jobs)) daemon threads named wget2-file-N (sequential when
+  the pool size is 1); attribute cookies (CookieJar) shared by every client.
+- Remaining module-level names: _map_curl_error, _config_from_argv, _load_config, _d,
+  _install_interrupt(flag) -> restore callable, _read_input(sources, input_format, base_url),
+  _parse_method_data(method, data), _build_settings(options) -> Settings, _progress_mode,
+  _summary_exit(results, interrupted), _print_summary(results, elapsed, console), _report(
+  results, elapsed, exit_code), run_check(settings, log) -> int, app, main.
+
+EDGE CASES & ERROR HANDLING
+- Signals: a SIGINT handler counts presses; the first sets the interrupt flag and prints
+  "\ninterrupt received: stopping safely (press Ctrl+C again to force quit)" to stderr; the
+  second raises KeyboardInterrupt. The previous handler is restored after the run. Interrupted
+  batches exit 130 and failures are relabelled error_kind "interrupted".
+- Corrupt or absent resume state is ignored (state file deleted); a .part without state starts
+  fresh; a state whose URL or validators mismatch is discarded with a logged warning.
+- Unknown content-length: single stream to disk, size learned from the 200 content-length,
+  final size from stat; unknown-size resources never use ranges.
+- parse_netrc(path=None) parses machine/default/login/password token streams ("default" stored
+  under ""); unreadable netrc, cookie, checksum or input files raise ConfigError before any
+  transfer. Bad checksum specs (non-hex, wrong length for the algorithm) raise UsageError.
+- The cookie jar is saved after the run even when downloads failed (errors suppressed).
+- Every serialized URL (logs, state, manifest, report) is redacted; secrets never persist.
+
+NON-FUNCTIONAL
+- Crash safety: .part and state are written atomically (temp + rename); the final file appears
+  only via rename after fsync; state saves are throttled (2 s marks, 8 MiB checkpoints).
+- Concurrency: threads only; per-host semaphore (default 6), per-path locks, one shared global
+  token bucket, per-worker connection token buckets; all worker threads are daemonised.
+- Performance: os.pwrite at absolute offsets (no seeks), 1 MiB hash chunks, streaming bodies,
+  memory bounded by the buffered-mode threshold per in-flight segment.
+- Portability: POSIX I/O (pwrite/fsync/ftruncate), pathlib everywhere, no GNU-only flags; plain
+  progress works on a non-tty stderr (prints a newline on finish)."""
+
 from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress

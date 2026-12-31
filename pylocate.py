@@ -1,4 +1,150 @@
 #!/data/data/com.termux/files/usr/bin/env python
+r"""PROMPT: pylocate.py, a locate/updatedb CLI over a SQLite path DB.
+
+PURPOSE & SCOPE
+- Implement pylocate.py, a single-file Python 3.11+ CLI (Linux/Termux) with two modes: updatedb
+  (build a compressed path database) and locate (find files by substring or regex in that
+  database), mimicking GNU locate/plocate behavior with chunked zlib-compressed storage and
+  per-chunk trigram Bloom filters for pruning.
+- Depends on loguru only for optional stderr logging (rich console not used); everything else
+  stdlib.
+
+LOGGING & MODULE CONSTANTS
+- Module level: logger.remove(); logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL",
+  "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>
+  {message}</level>").
+- DEFAULT_PRUNE: frozenset[str] = frozenset of "/proc", "/sys", "/dev", "/run", "/var/run",
+  "/tmp", "/var/tmp", "/var/cache".
+- ZLIB_LEVEL: int = 9; _HEADER_STRUCT = struct.Struct("<II") (path_count, payload_len);
+  _ENTRY_STRUCT = struct.Struct("<HH") (prefix_len, suffix_len).
+- SCHEMA_SQL: str executed on a fresh database; it must contain exactly these statements in
+  order: "PRAGMA page_size = 4096;", "PRAGMA journal_mode = MEMORY;", "PRAGMA synchronous =
+  OFF;", "PRAGMA temp_store = MEMORY;", "PRAGMA cache_size = -65536;", then CREATE TABLE
+  meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE chunks (id INTEGER PRIMARY
+  KEY, data BLOB NOT NULL); CREATE TABLE chunk_filters (chunk_id INTEGER PRIMARY KEY, filter
+  BLOB NOT NULL).
+
+DATA MODEL
+- @dataclass(frozen=True) MatcherConfig: ignore_case: bool, basename_only: bool, use_regex:
+  bool, patterns: tuple[str, ...].
+- @dataclass(frozen=True) IndexTuning: chunk_size: int, bloom_bytes: int, with property
+  bloom_bits -> int returning bloom_bytes * 8.
+- _tune_for_path_count(total_paths: int) -> IndexTuning: < 50_000 -> (256, 128); <= 500_000 ->
+  (512, 256); else (1024, 512).
+- _default_db() -> str: env LOCATE_DB (Path expanded) when set; else XDG_DATA_HOME or
+  Path.home() / ".local" / "share", joined with "locate" / "locatedb.sqlite".
+
+ROOT SELECTION (_pick_roots(cli_roots: list[str]) -> list[str])
+- Source list: cli_roots when non-empty; else shlex.split of env LOCATE_ROOTS when set; else
+  defaults: [str(Path.home())] plus the env PREFIX value (Termux) when set, plus "/sdcard" and
+  "/storage/emulated/0" when they exist as directories.
+- Each entry: Path(item).expanduser().absolute(); non-directories print
+  "locate: skipping non-directory root: {path}" to stderr and are dropped. Candidates sorted by
+  length ascending; a candidate equal to or starting with an already-kept root + os.sep is
+  dropped (nested dedupe). Empty result: sys.exit("locate: no usable roots to index").
+
+WALK & ENCODING
+- _walk(roots, prune) -> Iterator[str]: yield each root, then a scandir-based stack walk
+  (depth-first, order unspecified) yielding every entry path; descend into directories only
+  when entry.is_dir(follow_symlinks=False) and the path is not in prune; OSError on scandir or
+  is_dir is swallowed.
+- _encode_chunk(paths: list[str]) -> bytes: input must be sorted; per path compute the common
+  byte prefix with the previous path (capped at 0xFFFF) via os.fsencode; emit per entry
+  _ENTRY_STRUCT.pack(prefix_len, len(suffix)) followed by the suffix bytes; prefix the payload
+  with _HEADER_STRUCT.pack(len(paths), len(payload)); return zlib.compress(header + payload,
+  level=ZLIB_LEVEL).
+- _decode_chunk(blob: bytes) -> list[str]: zlib.decompress; read the II header; if
+  header_size + payload_len exceeds the decompressed length raise ValueError("corrupt chunk
+  payload length"); reconstruct each path as prev_bytes[:prefix_len] + suffix and fsdecode.
+- Bloom filter: _trigram_bits(trigram: bytes, bloom_bits: int) -> tuple[int, int] maps a 3-byte
+  window to two bit indices: h1 = zlib.crc32(trigram) % bloom_bits, h2 = zlib.adler32(trigram,
+  1) % bloom_bits, and when equal h2 = (h2 + 1) % bloom_bits. _set_bit(buf, bit_idx) sets
+  buf[bit_idx >> 3] |= 1 << (bit_idx & 7); _has_bit is the query counterpart.
+- _build_chunk_filter(paths, bloom_bytes) -> bytes: bytearray(bloom_bytes); for each path, for
+  each of {os.fsencode(path), os.fsencode(path.casefold())} (deduped set), for every 3-byte
+  window, set both trigram bits (variants shorter than 3 bytes skipped); return
+  zlib.compress(bytes(bits), level=ZLIB_LEVEL).
+
+DATABASE ACCESS HELPERS
+- _read_bloom_bytes(conn) -> int | None: SELECT value FROM meta WHERE key = 'bloom_bytes';
+  parse int, return only when > 0; fall back to key 'bloom_bits' (int >= 8 -> bits // 8);
+  otherwise None. Malformed values -> None.
+- _pattern_trigram_sets(cfg, bloom_bits) -> list[list[tuple[int, int]]] | None: None (filter
+  unusable) when cfg.use_regex or not cfg.patterns; per pattern: effective = casefolded when
+  ignore_case; fsencode; any pattern shorter than 3 bytes -> None; otherwise the list of bit
+  pairs for each 3-byte window.
+- _chunk_might_match(filter_blob, per_pattern, expected_bytes) -> bool: decompress; when the
+  length differs from expected_bytes return True (conservative); True iff for at least one
+  pattern every (b1, b2) pair has both bits set.
+
+SUBCOMMAND: updatedb (cmd_updatedb(args) -> None)
+- db_path = Path(args.db).expanduser(); mkdir parents; tmp_path = db sibling named
+  f"{db_path.name}.tmp"; delete tmp_path, tmp_path + "-wal", "-shm", "-journal" with
+  FileNotFoundError suppressed.
+- roots = _pick_roots(args.roots); prune = DEFAULT_PRUNE | absolute expanded args.prune paths.
+- Collect every path from _walk into a set (skipping paths whose os.fsencode raises
+  UnicodeEncodeError), then sorted(). tuning = _tune_for_path_count(total).
+- sqlite3.connect(tmp_path); executescript(SCHEMA_SQL); for each consecutive slice of
+  tuning.chunk_size sorted paths (chunk ids starting at 1): one row in chunks (encoded blob)
+  and one row in chunk_filters (id, bloom filter); executemany inserts; then insert meta rows:
+  ("format", "plocate-lite-bloom-v2"), ("path_count", str(total)), ("chunk_size", ...),
+  ("bloom_bytes", ...), ("bloom_bits", str(tuning.bloom_bits)); commit; close; finally close.
+- os.replace(tmp_path, db_path) (atomic swap). Unless -q: print to stderr
+  f"locate: indexed {total:,} paths from {len(roots)} root(s) in {elapsed:.1f}s
+  (chunk={chunk_size}, bloom={bloom_bytes}B), db size {size_bytes / 1e6:.2f} MB".
+
+SUBCOMMAND: locate (cmd_locate(args) -> None)
+- Missing database file: sys.exit(f"locate: database not found: {db_file} (run `{prog}
+  updatedb` first)") with prog = Path(sys.argv[0]).name.
+- cfg built from args (ignore_case, basename, regex, patterns tuple). Predicate:
+  _build_predicate(cfg) -> Callable[[str], bool]: regex mode compiles each pattern with
+  re.IGNORECASE when ignore_case and matches via regex.search on Path(path).name when
+  basename_only else the full path; substring mode uses casefolded needles and casefolded
+  target when ignore_case and any(needle in target). re.error ->
+  sys.exit(f"locate: invalid regular expression: {exc}").
+- Connect read-only: sqlite3.connect(f"file:{db_file}?mode=ro", uri=True) and
+  "PRAGMA query_only = ON".
+- Candidate iteration (_iter_candidate_paths(conn, cfg)): read bloom_bytes from meta; compute
+  per-pattern trigram sets at bloom_bytes * 8 bits; when either is unavailable, stream
+  "SELECT data FROM chunks ORDER BY id" and decode every chunk; otherwise stream the join of
+  chunks and chunk_filters on chunk_id ordered by c.id and decode only chunks passing
+  _chunk_might_match.
+- Per candidate path: skip unless predicate(path); with -e/--existing also require
+  Path(path).exists() or .is_symlink(); with -c/--count increment and continue; with -l/--limit
+  N stop after N emitted matches; output each match as f"{path}\n" on stdout, or with
+  -0/--null as os.fsencode(path) + b"\0" via sys.stdout.buffer. With --count print the total
+  count at the end. Connection closed in finally.
+
+CLI SURFACE (exact argparse)
+- main(argv: list[str] | None = None) -> int: install SIGPIPE -> SIG_DFL when available; take
+  args from argv or sys.argv[1:]; first token "updatedb" or "update" dispatches to updatedb
+  parsing, "locate" to locate parsing; anything else is parsed as locate arguments directly.
+  Always returns 0; fatal errors exit via sys.exit.
+- Shared arg (_add_db_arg): -d/--db, default=_default_db(), help "database file (default:
+  %(default)s)".
+- updatedb parser: prog="locate.py updatedb", description="Build or rebuild the compressed
+  file-name database."; -r/--root dest="roots", action="append", default=[], metavar="DIR",
+  help "directory to index (repeatable)"; -p/--prune action="append" default=[] metavar="DIR"
+  help "directory to skip (repeatable)"; -q/--quiet store_true help "suppress the summary
+  line".
+- locate parser: prog="locate.py", description="Find files by name in a compressed database.";
+  -i/--ignore-case (store_true, no help); -b/--basename help "match against the basename
+  only"; -r/--regex help "PATTERN is a Python regex"; -l/--limit type=int default=None
+  metavar="N" help "stop after N matches"; -c/--count help "print the number of matches
+  instead of paths"; -0/--null help "separate results with NUL instead of newline";
+  -e/--existing help "only print paths that currently exist"; positional patterns nargs="+"
+  metavar="PATTERN".
+
+EDGE CASES & NON-FUNCTIONAL
+- Database build is atomic (temp file + os.replace); stale -wal/-shm/-journal sidecars of the
+  temp name are removed first; locate never writes to the database (URI read-only +
+  query_only). Bloom filters are a pure optimization: any mismatch in stored filter size
+  disables pruning conservatively; regex patterns and patterns shorter than 3 bytes always
+  decode all chunks. Case-insensitive search works because both the index filter and the
+  needles casefold. Unencodable (surrogate) paths are skipped at index time. Entry point:
+  "if __name__ == '__main__': raise SystemExit(main())". TYPE_CHECKING imports Callable and
+  Iterator from collections.abc."""
+
 from __future__ import annotations
 import argparse
 import contextlib

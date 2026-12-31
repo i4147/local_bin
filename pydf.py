@@ -1,12 +1,164 @@
 #!/data/data/com.termux/files/usr/bin/env python
 
-"""
-df-style filesystem usage report with colourised terminal output.
+r"""PROMPT: pydf.py renders a colourised, df-style filesystem usage table.
 
-CLI entry point; reads mounted filesystems via os.statvfs and renders
-a coloured table.
+PURPOSE & SCOPE
+- Implement a single-file Python 3.11+ CLI (classic "pydf" clone) that reads mounted
+  filesystems, queries usage via os.statvfs, and prints a terminal-width-fitted table with
+  usage bars and per-filesystem colouring. Supports inode display, size formats, mount-file
+  overrides, bind-mount filtering, and black-and-white mode.
+- Shebang "#!/data/data/com.termux/files/usr/bin/env python" (Linux/Termux).
+- Stdlib: argparse, fcntl, math.log, os, pathlib.Path, re, struct, sys, termios,
+  typing.Any, unicodedata. Third-party: loguru (from loguru import logger); at import time
+  call logger.remove() then logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL",
+  "INFO"), format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> |
+  <level>{message}</level>" as a single template string). The logger is configured but no
+  log calls are made.
 
-"""
+PUBLIC INTERFACE (exact)
+- COLOURS: dict[str, str] mapping names to ANSI escape strings: none "", default ESC[0m,
+  bold ESC[1m, underline ESC[4m, blink ESC[5m, reverse ESC[7m, concealed ESC[8m, black
+  ESC[30m, red ESC[31m, green ESC[32m, yellow ESC[33m, blue ESC[34m, magenta ESC[35m,
+  cyan ESC[36m, white ESC[37m, on_black ESC[40m, on_red ESC[41m, on_green ESC[42m,
+  on_yellow ESC[43m, on_blue ESC[44m, on_magenta ESC[45m, on_cyan ESC[46m, on_white
+  ESC[47m, beep chr(7). (ESC is the chr(27) escape character.)
+- BARCHAR: str = "#"; BAR_FILLCHAR: str = ".".
+- class Bar: __init__(self, percentage: float = 0.0, width: int = 2, header: bool =
+  False) -> None; __len__(self) -> int returns self.width; __str__(self) -> str returns
+  self.format("l"); format(self, pos: str) -> str: when header return width spaces; else
+  size = round(percentage * (width - 2)) and return "[" + manglestring(size * BARCHAR,
+  width - 2, pos, BAR_FILLCHAR) + "]".
+- def get_terminal_width_termios() -> int | None: ioctl TIOCGWINSZ on
+  sys.stdout.fileno() with a zeroed struct "HHHH"; return cols, or None on
+  OSError/AttributeError.
+- def get_terminal_width_resize() -> int | None: subprocess.getstatusoutput("resize");
+  non-zero status or no "COLUMNS=" line -> None; parse the value (strip trailing ";"),
+  int() it, ValueError -> None.
+- def get_terminal_width() -> int: try termios then resize; first truthy result wins;
+  fallback 80.
+- def find_mountpoint(path: str) -> str | None: when the path neither exists nor is a
+  symlink write "pydf: {path!r}: No such file or directory\n" to stderr and return None;
+  otherwise walk parents until Path.is_mount() (stop at root) and return the mountpoint
+  string.
+- def sanitize_output(s: str) -> str: per character: ord < 32 -> backslash-x with two
+  lowercase hex digits; surrogates 0xDC80..0xDCFF -> backslash-x of (code - 0xDC00);
+  Unicode category starting "C" or in ("Zl", "Zp") -> backslash-u (4 hex) when
+  code <= 0xFFFF else backslash-U (8 hex); otherwise keep the character.
+- def out(s: str) -> None: sys.stdout.write(s); on UnicodeEncodeError rewrite with
+  s.encode("ascii", "ignore").decode().
+- class DumbStatus: statvfs stand-in whose fields f_bsize, f_frsize, f_blocks,
+  f_bfree, f_bavail, f_files, f_ffree, f_favail, f_flag, f_namemax all 0.
+- def hfnum(size: int, base: int, inodes: bool) -> str: 0 -> "0"; negative -> "?";
+  units = [""] + ["k","M","G","T","P","Z","Y"] for inodes, else ["B"] + the same
+  suffixes; power = int(log(size) / log(base)) clamped to [0, len(units)-1]; nsize =
+  round(size / base**power); when nsize < 10 and power >= 1, step power down once and
+  recompute; return str(nsize) + units[power].
+- def myformat(number: int, sizeformat: str, fs_blocksize: int, blocksize: int,
+  inodes: bool) -> str: size = number * fs_blocksize; a non-zero blocksize -> str(int(
+  round(size / blocksize))); else by sizeformat: "-k" -> str(round(size / 1024.0));
+  "-m" -> str(round(size / 1048576.0)); "-g" -> str(round(size / 1073741824.0)); "-h"
+  -> hfnum(size, 1024, inodes); "-H" -> hfnum(size, 1000, inodes); "--blocks" ->
+  str(number); anything else raises ValueError(f"Impossible error, sizeformat=
+  {sizeformat!r}").
+- def manglestring(s: str, l: int, pos: str, fillchar: str = " ") -> str: pos "r"/"l"/
+  "c" -> rjust/ljust/center to l with fillchar, else ValueError("Error in
+  manglestring"); when the result exceeds l, keep int(l/2) head chars + "~" + the tail
+  from index -int(l/2)+1.
+- def makecolour(clist: str | list[str]) -> str: concatenate COLOURS[i] for each item
+  present in COLOURS (a bare string is treated as a one-item list).
+- def get_all_mountpoints(mountfile: str | list[str]) -> dict[str, tuple[str, str,
+  list[str]]]: when mountfile is a path string that exists, open it binary; when it is a
+  list, use the first existing path. With a file: decode each line with
+  (sys.stdin.encoding or "utf-8") and "surrogateescape"; lines with fewer than 4 fields
+  are skipped; fields device, mountpoint, fstype, opts = split()[0:4] (i.e. the file is
+  expected in /proc/mounts layout); result maps mountpoint -> (device, fstype,
+  opts.split(",")). With no file: run the "mount" command via
+  subprocess.getstatusoutput; on failure return {"/": ("/", "", [])}; otherwise parse
+  each line by splitting on " on ": device = first token, mountpoint = next token,
+  opts = last token stripped of parentheses and split on ","; fstype slot empty; empty
+  result falls back to the "/" dummy.
+- def niceprint_fs(fs: str) -> str: regex ^/dev/mapper/(.*)-(.*) rewrites to
+  "/dev/{group}/{volume}"; otherwise unchanged.
+- def is_remote_fs(fs: str) -> bool: fs.lower() in {"nfs","smbfs","cifs","ncpfs","afs",
+  "coda","ftpfs","mfs","sshfs","fuse.sshfs","nfs4"}.
+- def is_special_fs(fs: str) -> bool: fs.lower() in {"tmpfs","devpts","devtmpfs",
+  "proc","sysfs","usbfs","devfs","fdescfs","linprocfs"}.
+- def build_parser() -> argparse.ArgumentParser and def main(argv: list[str] | None =
+  None) -> None (see CLI section). Entry guard: raise SystemExit(main()).
+
+CLI SURFACE (build_parser)
+- description="df-style filesystem usage report with colourised terminal output.",
+  add_help=False (help is a manual flag).
+- -e/--help: action="help", help "show this help message and exit".
+- -a/--all (dest="all_fss"): include filesystems having 0 blocks.
+- --human-readable (dest="human_readable"): print sizes in human readable format.
+- -H/--si: use powers of 1000 not 1024.
+- -b/--block-size (dest="blocksize", type=int, default=0): use BLOCKSIZE-byte blocks.
+- -l/--local (dest="local_only"): limit listing to local filesystems.
+- -k/--kilobytes: like --block-size=1024. -m/--megabytes: like
+  --block-size=1048576. -g/--gigabytes: like --block-size=1073741824.
+- -L/--blocks: use filesystem native block size.
+- -w/--bw: do not use colours.
+- -M/--mounts (dest="mounts_file", default=None): file to get mount information from.
+- -B/--show-binds (dest="show_binds", action=argparse.BooleanOptionalAction,
+  default=True): show 'mount --bind' mounts (also --no-show-binds).
+- -i/--inodes: show inode instead of block usage.
+- positional "args" nargs="*": filesystems or mount points to display.
+
+MAIN FLOW
+- Sizeformat precedence: --human-readable "-h" (also the default), --si "-H",
+  --kilobytes "-k", --megabytes "-m", --gigabytes "-g", --blocks "--blocks".
+- Colour roles: normal "default", header "yellow", local "default", remote "green",
+  special "blue", readonly "cyan", filled "red", full "on_red"; -w/--bw sets every role
+  to "none".
+- mountfile = --mounts or ["/etc/mtab", "/etc/mnttab", "/proc/mounts"]; terminal width
+  via get_terminal_width().
+- Column layout fmt_def (name, width, alignment): fs 10 l, size 5 r, used 5 r, avail
+  5 r, perc 4 r, bar 0.1 l (fraction of terminal width: int(0.1 * width) - 1), on 11 l.
+- Header labels: Filesystem, Nodes (--inodes) or Size, Used, Avail, Use%, Mounted on,
+  and a header Bar (renders as blanks).
+- Row construction per mountpoint: look up (device, fstype, opts) with fallback
+  ("-","-","-"); device through niceprint_fs; rdonly = "ro" in opts or fstype in
+  ("iso9660","udf"); bind = "bind" or "rbind" in opts; statvfs (OSError -> DumbStatus);
+  fs_blocksize = f_bsize or f_frsize when zero. Skip the row when (f_blocks == 0 or
+  special fs) unless -a, and when bind unless show_binds. used = blocks - free;
+  inode variants from f_files/f_ffree/f_favail. Percentage = round(100 * used / size,
+  1) (ZeroDivisionError -> 0 with "-"); inode mode uses inode numbers and passes
+  fs_blocksize 1 to myformat. Base colour: local; remote fs -> remote colour;
+  zero-size or special -> special colour. For the perc/avail/bar columns only, override
+  to readonly colour when read-only, full colour (on_red) when perc > 99.0, filled
+  (red) when perc > 95.0. The bar cell is Bar(perc / 100.0, computed width). Non-Bar
+  cell text passes through sanitize_output(str(...)).
+- With positional args: resolve each and map to its mountpoint via find_mountpoint
+  (dropping None results); otherwise list all mountpoints, filter remote filesystems
+  with -l, and sort. Unknown mountpoints still render with device "-".
+- Table fitting (squeeze_table to terminal_width - 1): compute per-column max content
+  widths; minimum widths from fmt_def (fractional bar width scaled); when total width
+  plus separators exceeds the target, shrink the columns with the largest slack first
+  (reduce a column by its slack or the remaining excess); if still too wide, keep the
+  original widths. Then each cell: Bar cells grow by int(-to_reduce * 0.3) when the
+  table is narrower than the target and are formatted with their column alignment;
+  other cells are manglestring()ed to the new width.
+- Output: per row, cells separated by a single space prefixed by makecolour("none");
+  each cell written as makecolour(colour) + text; rows end with an empty write, the
+  normal colour reset, and "\n". All output through out().
+
+EDGE CASES & ERROR HANDLING
+- Missing path arguments: stderr message, row skipped. statvfs failures use the
+  zeroed DumbStatus (row then typically dropped unless -a).
+- Terminal size unavailable: 80 columns. Non-terminal stdout: ioctl fails, "resize"
+  fallback, still 80.
+- Control/surrogate/unusual characters in device or mount names are escaped by
+  sanitize_output so no raw control bytes are printed; UnicodeEncodeError on write
+  degrades to ASCII.
+- Division by zero (zero blocks/inodes) yields "-" percent.
+- Zero-block and special filesystems hidden unless -a; bind mounts hidden with
+  --no-show-binds.
+
+NON-FUNCTIONAL
+- Read-only tool: only reads mount tables and statvfs; writes nothing but stdout/
+  stderr. No caching. Deterministic given mount table order (positional-args mode
+  preserves argument order; default mode sorts mountpoints)."""
 
 from __future__ import annotations
 import argparse

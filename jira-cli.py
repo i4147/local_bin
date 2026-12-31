@@ -1,8 +1,160 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""
-A lightweight, SQLite-backed Jira CLI.
+r"""PROMPT: jira-cli.py -- "jira", a lightweight SQLite-backed
+offline-first Jira CLI (login via OS keyring, sync issues to a local cache, list/show/
+grep from cache, queue comments offline and push them later); single-file tool for
+Linux/Termux (shebang '#!/data/data/com.termux/files/usr/bin/env python'), Python
+3.11+, hard dependency on the keyring package (plus stdlib sqlite3 and urllib).
 
-"""
+PURPOSE & SCOPE
+- Commands: login, sync, ls, show, grep, comment, push. Reads and writes go through a
+  local SQLite database; network access happens only in login/sync/show --refresh/
+  push. Supports both Jira Cloud (REST API v3, ADF bodies) and Server/Data Center
+  (REST v2, plain-text bodies), auto-detected at login.
+- Constants: SERVICE_NAME = "jira-cli" (keyring service); FIELDS =
+  "summary,status,assignee,project,updated,description,comment" (API field list).
+- Database location: env override JIRA_CLI_DB (expanduser), else
+  ~/.local/share/jira-cli/jira.sqlite3.
+
+FUNCTIONAL REQUIREMENTS
+- Exact argparse surface (build_parser, prog "jira"): --db (type Path, default
+  default_db_path()); required subcommand. login: --url (required), --email
+  (default ""). sync: --jql (default "ORDER BY updated DESC"), --push (store_true,
+  push queued comments after syncing). ls: --project, --status, --assignee, --limit
+  (int, default 50), --format (choices table|json|md, default table). show: positional
+  key, --refresh (store_true). grep: positional query, --limit (int, default 50).
+  comment: positional key and text. push: no options.
+- login: strip and rstrip("/") the URL, require https:// or http:// prefix ("URL must
+  start with https:// or http://"); prompt "Jira API token/password: " via getpass
+  (empty -> "Credential cannot be empty."); probe REST API version candidates "3"
+  then "2" by issuing GET myself with a manually constructed client
+  (JiraClient.__new__ plus attributes); both failing raises "Could not authenticate
+  using Jira REST API v3 or v2."; on success store the token with
+  keyring.set_password(SERVICE_NAME, f"{url}|{email or 'default'}", token) and save
+  settings url, email, api_version; print "Connected to Jira Cloud (REST v3)." for
+  v3 else "Connected to Jira Server/Data Center (REST v2).".
+- sync: incremental via a per-JQL watermark -- when the JQL was synced before, the
+  query becomes f'({jql}) AND updated >= "{since}" ORDER BY updated ASC' with since =
+  previous sync time minus 5 minutes, formatted "%Y-%m-%d %H:%M" in UTC. Paginate with
+  maxResults 100 (v3: POST search/jql with nextPageToken until isLast; v2: GET search
+  with startAt until total reached), upsert every issue, then record the watermark as
+  the sync start time. Prints "Synced {n} issues.".
+- ls: cached listing ordered by updated DESC with optional filters (project exact
+  match uppercased; status case-insensitive equality; assignee case-insensitive LIKE
+  substring); --limit must be positive ("--limit must be positive"). Output formats:
+  table -- "{key:<14} {status:<18} {summary}  ({assignee})"; json -- json.dumps of the
+  rows, ensure_ascii=False, indent=2; md -- markdown table "| Key | Status | Summary |
+  Assignee | Updated |" plus "| --- | --- | --- | --- | --- |" with cell pipes
+  escaped as \| and newlines replaced by spaces.
+- show: with --refresh fetch the issue first (GET issue/{quoted key} with fields
+  FIELDS) and upsert; then read the cache (issue key uppercased); a miss raises
+  "{key} is not cached; run sync or use show --refresh."; print the stored raw issue
+  JSON pretty-printed (json.dumps, ensure_ascii=False, indent=2).
+- grep: full-text search over cached summaries/descriptions and comment bodies, limit
+  50. With FTS5 available, match the query as a quoted phrase (double quotes doubled)
+  against issue_fts and comment_fts, returning snippet(..., 2/1, '', '', ellipsis,
+  18) -- the ellipsis is chr(0x2026); on FTS errors or when FTS5 is unavailable, fall
+  back to LIKE '%query%' over issues (match = first 160 chars of description) and
+  comments (match = first 160 chars of body). Prints "{key:<14} {summary}  {match}".
+- comment: validate the key against r"[A-Za-z][A-Za-z0-9_]*-\d+" ("Invalid Jira issue
+  key."); insert a queue row (issue key uppercased, kind "comment", payload
+  json {"text": text}, request_id = str(uuid.uuid4()), queued_at = UTC timestamp);
+  print "Comment queued for {KEY} ({request_id}).".
+- push: process pending queue rows in id order; kind must be "comment" ("Unsupported
+  queued action: {kind}"); deliver via add_comment; mark done on success; on
+  JiraError/KeyError/JSONDecodeError store the error text (truncated to 1000 chars),
+  print "{issue_key}: {exc}" to stderr and count it failed; finally print
+  "Queue: {s} pushed, {f} failed.". sync --push and push return 1 when any item
+  failed, else 0.
+- Error handling in main: JiraError, sqlite3.Error and OSError print "jira: {exc}" to
+  stderr and return 1; the store is closed in a finally block.
+
+PUBLIC INTERFACE
+- class JiraError(Exception) for expected configuration/network/API errors.
+- utc_now() -> datetime (timezone-aware UTC); timestamp(value: datetime) -> str
+  (converted to UTC, isoformat with timespec="seconds").
+- adf_to_text(value: Any) -> str: recursive Atlassian Document Format flattening --
+  None -> ""; str -> itself; list -> concatenation; non-dict -> ""; node "text" ->
+  its text; "mention" -> attrs text (default "@user"); "hardBreak" -> "\n";
+  children joined; "paragraph"/"heading"/"blockquote"/"listItem" append "\n";
+  "tableCell"/"tableHeader" append "\t" after stripping; "tableRow" strips trailing
+  tabs and appends "\n"; "codeBlock" strips trailing newlines and appends one;
+  "bulletList"/"orderedList" and unknown types pass text through.
+- plain_text_to_adf(text: str) -> dict: {"type": "doc", "version": 1, "content":
+  [paragraph per line, empty lines producing paragraphs with empty content]}.
+- class Store: __init__(self, path: Path) creates parent directories, connects with
+  sqlite3.Row row factory, sets PRAGMA journal_mode=WAL and busy_timeout=5000, and
+  creates tables settings(key, value), issues(key PRIMARY KEY, project, summary,
+  status, assignee, updated, description, raw_json), comments(id PRIMARY KEY,
+  issue_key, body, updated, raw_json) with index comments_issue_key, watermarks(jql
+  PRIMARY KEY, synced_at), queue(id AUTOINCREMENT, issue_key, kind, payload,
+  request_id UNIQUE, queued_at, status DEFAULT 'pending', error); tries to create
+  FTS5 virtual tables issue_fts(key UNINDEXED, summary, description) and
+  comment_fts(issue_key UNINDEXED, body), setting self.fts True, silently False when
+  FTS5 is missing. Methods: close(); setting(key) -> str | None; set_setting(key,
+  value); upsert_issue(issue) -- extract project key, summary, status name, assignee
+  displayName (fallback name), updated, description via adf_to_text stripped, raw
+  JSON (ensure_ascii=False), upsert plus FTS reinsert, then upsert each comment in
+  fields.comment.comments; upsert_comment(issue_key, comment) -- id required, body via
+  adf_to_text stripped, updated or created, raw JSON, upsert plus full comment-FTS
+  rebuild for that issue; cached_issue(key) -> sqlite3.Row | None (uppercased key);
+  list_issues(limit, project, status, assignee) -> list[sqlite3.Row]; grep(query,
+  limit) -> list[dict[str, str]] as described above.
+- class JiraClient: __init__(self, store: Store) reads settings url (rstripped "/"),
+  email, api_version -- missing url/version raises "Not logged in. Run: jira login
+  --url URL --email EMAIL"; token from keyring.get_password(SERVICE_NAME,
+  f"{base_url}|{email or 'default'}") -- missing raises "No API token found in the OS
+  keyring. Run jira login.". request(self, method: str, path: str, *, params:
+  dict | None = None, body: dict | None = None) -> dict: URL
+  f"{base}/rest/api/{version}/{path.lstrip('/')}" with urlencode(doseq=True) params;
+  Basic auth (base64 of "email:token"), headers Accept/Content-Type json and
+  User-Agent "jira-cli/0.1"; up to 5 attempts with 30 s timeout; retry with
+  Retry-After (capped at 60 s, else 2**attempt capped at 30 s) on HTTP 429 or 5xx
+  for GET/HEAD only; final failures raise JiraError "Jira API returned HTTP {code}
+  for {method} {path}" plus ": {first 1000 chars of body}" when present; network
+  errors retry only for GET/HEAD ("Network error for {method} {path}: {exc}");
+  invalid JSON raises "Jira returned invalid JSON for {path}"; exhausted retries
+  raise "Request failed after retries: {method} {path}". issue(key); search_page(jql,
+  token, start_at) (v3 POST search/jql with nextPageToken; v2 GET search with
+  startAt); comments(key) (paged startAt/maxResults 100 until total); add_comment(key,
+  text, request_id) -- idempotency marker "[jira-cli-request:{request_id}]" appended
+  as "{text}\n\n{marker}", skipping when an existing comment already contains the
+  marker; v3 wraps the text in plain_text_to_adf, v2 sends it raw.
+- keyring_module(): return the keyring module, raising JiraError "The keyring package
+  is required for login: python -m pip install keyring" when unavailable.
+- login(store: Store, url: str, email: str) -> None; sync(store: Store, client:
+  JiraClient, jql: str) -> int (issue count); print_issues(rows:
+  list[sqlite3.Row], output_format: str) -> None; push_queue(store: Store, client:
+  JiraClient) -> tuple[int, int] (succeeded, failed); default_db_path() -> Path.
+- build_parser() -> argparse.ArgumentParser; main(argv: list[str] | None = None) ->
+  int as described above.
+- Guard "if __name__ == '__main__': raise SystemExit(main())".
+
+ARCHITECTURE & ALGORITHMS
+- Offline-first: every read command hits SQLite only; comments are queued locally
+  with a UUID request id and delivered by push with marker-based idempotency so a
+  retry never duplicates a comment.
+- API version differences (v3 ADF vs v2 plain text) are encapsulated in
+  plain_text_to_adf usage, search pagination style, and comment body shape.
+- Sync incrementality: 5-minute lookback window before the previous watermark to
+  absorb clock skew and in-flight updates; ORDER BY updated ASC for the incremental
+  query.
+- WAL journal mode and a 5 s busy timeout for concurrent-safe access.
+- FTS5 is an optional accelerator with a portable LIKE fallback.
+
+EDGE CASES & ERROR HANDLING
+- SQLite builds without FTS5 are fully supported (LIKE-based grep).
+- Empty credentials, bad URL scheme, missing token, failed authentication, invalid
+  issue keys, non-positive limits, and unknown commands all become JiraError with
+  the exact messages above, printed as "jira: {msg}" with exit 1.
+- HTTP 429 and 5xx responses honor Retry-After; only idempotent GET/HEAD requests
+  retry on network errors.
+- Comment text is stored verbatim; issue keys are normalized to uppercase for cache
+  lookups and queue inserts.
+
+NON-FUNCTIONAL
+- Credentials live exclusively in the OS keyring -- never in the SQLite file.
+- raw_json columns preserve the full API payload so show can reprint it verbatim.
+- All writes use parameterized SQL; JSON serialized with ensure_ascii=False."""
 
 from __future__ import annotations
 import argparse
