@@ -1,374 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/env python
-"""PROMPT: annot.py, a LibCST-based type-annotation inferrer.
+"""Infer and insert type annotations into Python files.
 
-PURPOSE & SCOPE
-- Implement "annot": a CLI that parses Python files with LibCST (libcst as cst), infers
-  parameter, return, module-level and self-attribute type annotations from local
-  evidence, rewrites the source, and validates that nothing but annotations changed.
-  Supports stripping annotations, check/diff/backup modes, multi-pass inference, a
-  process pool, and an on-disk resume cache. Shebang
-  "#!/data/data/com.termux/files/usr/bin/env python"; "from __future__ import
-  annotations" first; on Python >= 3.12 import NotRequired and override from typing,
-  else from typing_extensions.
-- Dependencies: libcst (including libcst.codemod AddImportsVisitor and
-  libcst.helpers.filter_node_fields), loguru (imported locally inside functions), and
-  a sibling module dh exporting SKIP_DIRS, a frozenset of directory names pruned
-  during file collection. Everything else is stdlib.
-- Module works as a library (build_ctx, annotate_source, strip_annotations,
-  repair_imports, validate_result, check_equivalence) and as a CLI returning an int.
-
-CLI SURFACE (argparse in main; prog "annot"; description "Infer and insert type
-annotations into Python files.")
-- paths: nargs="*", type=Path, default [Path()], help "Files or directories to process
-  (default: '.')."
-- --jobs/-j: type=int, default DEFAULT_JOBS (4), help "Parallel worker count (default
-  4)." --passes/-p: type=int, default DEFAULT_PASSES (6), help "Max annotation passes
-  per file (default 6)."
-- -s/--style: choices ("auto", "pep604", "optional"), default "auto", help "Union
-  rendering style."
-- --in-place/-i: "Write annotations back to the source files." -c/--check: "Don't
-  write; exit 1 if any file would change." --diff/-d: "Print a unified diff of
-  changes." -S/--strip: "Remove existing annotations instead of adding." -b/--backup:
-  "Write ``.bak`` backups before modifying files." -n/--no-future: "Do not add ``from
-  __future__ import annotations``." -r/--resume: "Resume from a previous run using the
-  cache." -N/--no-cache: "Disable the on-disk cache entirely." -C/--cache-dir:
-  type=Path, default None, "Directory to store the cache file." All flags store_true
-  except --cache-dir. --verbose/-v and --quiet/-q take no help text.
-
-EXECUTION MODEL (main(argv) -> int)
-- main: local "from loguru import logger"; logger.remove(); unless quiet, add a
-  stderr sink at level DEBUG when verbose else INFO.
-- _collect_python_files(paths): each path resolve()d; a file is included iff its
-  suffix is ".py"; a directory is os.walked pruning dir names in SKIP_DIRS or starting
-  with "."; files ending ".py" collected; deduplicated preserving order.
-- No files: logger.warning("No Python files matched."); return 0.
-- Cache: None with --no-cache, else ResumeCache((args.cache_dir or Path.cwd()) /
-  CACHE_DEFAULT_NAME) where CACHE_DEFAULT_NAME = ".annot_cache.json"; with --resume
-  log "Resuming with {len(cache)} cached entries from {cache.path}".
-- SIGINT handler installed when a cache exists: first interrupt sets a flag, logs
-  "Interrupt received " + chr(0x2014) + " finishing current file and saving cache" +
-  chr(0x2026) and flushes the cache; a second interrupt logs "Second interrupt " +
-  chr(0x2014) + " forcing exit." and raises SystemExit(130).
-- opts dict keys: resume, jobs, passes, style, in_place, check, diff, strip, backup,
-  add_future (not args.no_future), quiet. results = _run_batch(files, opts, cache,
-  interrupt, verbose=args.verbose); finally cache.flush(force=True) when present.
-- _run_batch: sequential (per-file _process_single, cache flush and _log_result after
-  each, stop on interrupt) when jobs <= 1 or a single file; otherwise
-  ProcessPoolExecutor(max_workers=jobs) submitting _process_file_worker with
-  str(path.resolve()) and opts. Cache hits are consumed and logged immediately
-  (skipped count); as_completed results are cached (keyed by resolved path, only when
-  src_sha256 is non-empty) and flushed per file; worker exceptions become results
-  with status "error" and error "{type}: {exc}"; KeyboardInterrupt flushes the cache
-  and re-raises; finally pool.shutdown(wait=True, cancel_futures=True). With skips
-  and not quiet: log "Skipped {n} file(s) already processed (cache hit).".
-- _process_single: with resume and a cache hit, return the cached result (adds
-  "cached": True, "elapsed": 0.0); else run the worker and store the entry.
-- _process_file_worker(path_str, opts): --strip routes to _strip_file else
-  _annotate_file; cst.ParserSyntaxError -> status "parse-error", error
-  "ParserSyntaxError: {exc}"; any other exception -> status "error", error
-  "{type name}: {exc}". Both include empty edits/imports and empty sha fields.
-- Exit code via _summarize: log "Done: " plus "k=v" pairs sorted by status; return 1
-  when any status is in ERROR_STATUSES (rejected, compile-error, undefined-name,
-  encoding-error, infer-error, parse-error, write-error); also 1 with --check when
-  any status is "changed"; else 0. Note status "error" (generic worker failure) is
-  not in ERROR_STATUSES: it neither fails the run nor logs above DEBUG.
-
-FILE PIPELINE
-- _annotate_file(path, opts, started): read bytes; parsed = cst.parse_module(raw);
-  work with parsed.code and parsed.encoding; sha256 of the original code (encoded)
-  and of the raw bytes. Multi-pass loop, at most max(1, passes) iterations: ctx =
-  build_ctx(path, current_text, encoding, style_override=opts style); new_text,
-  edits, imports = annotate_source(ctx, add_future=opts add_future); stop when no
-  edits or unchanged text; accumulate edit details and import descriptors. Then
-  repair_imports(current_text) inside try/except (exceptions ignored) merging its
-  added imports. changed = sha256 of result differs from the original.
-- Result dict: file, status "changed"/"unchanged", edits, imports, error "", src and
-  out sha256, elapsed (time.monotonic delta). When changed: validate_result first -
-  a validation failure replaces status/error and returns early (no write, no diff);
-  --diff attaches unified-diff lines (difflib.unified_diff, keepends, n=3,
-  fromfile=tofile=str(path)) plus added/removed counts (lines starting "+" / "-"
-  excluding "+++"/"---"); --in-place (and not --check) optionally writes a backup
-  path.with_suffix(path.suffix + ".bak") containing the original raw bytes, then
-  writes the new text encoded with the original encoding, setting status "written".
-- _strip_file: single strip_annotations pass over the original code; compile() check
-  (failure -> status "compile-error", error "stripped result does not compile: {e}");
-  the same diff/backup/in-place logic keyed on opts values (in_place and not check).
-- validate_result(old_tree, path, encoding, new_text) -> (status, error):
-  reparse failure -> ("compile-error", "syntax error after edit: {e}"); structural
-  mismatch -> ("rejected", "CST changed beyond annotations"); compile() failure ->
-  ("compile-error", "result does not compile: {e}"); annotation names introduced that
-  are neither defined in the new tree nor type parameters -> ("undefined-name",
-  "annotation(s) use undefined name(s): {sorted names}"); encoding round-trip failure
-  (text.encode(encoding) must succeed and decode back identically) ->
-  ("encoding-error", detail); else ("changed", "").
-- Equivalence: _normalize_cst strips every param/return annotation, converts AnnAssign
-  to Assign (valueless ones removed), drops module-level Import/ImportFrom, then
-  compares nested (class name, ((field name, value), ...)) tuples built via
-  filter_node_fields(show_defaults=False, show_syntax=False, show_whitespace=False).
-  check_equivalence(old, new_text) exposes the same comparison returning
-  (bool, message).
-- _log_result(result, verbose): ERROR_STATUSES -> logger.error("{file}: {error}");
-  changed/written -> logger.info("{file}: {status} ({n} edits)") plus per-edit
-  logger.debug when verbose; otherwise only verbose logger.debug. Diff lines go to
-  sys.stderr, ANSI-colored when _color_active() (no NO_COLOR env, TERM != "dumb",
-  stderr isatty): "+++"/"---" bold white, "@@" cyan, "+" green, "-" red, context
-  gray, each wrapped with the color then chr(27) + "[0m".
-
-RESUME CACHE
-- CacheEntry (dataclass, slots): src_sha256, out_sha256, status, edits list, imports
-  list, timestamp, elapsed, error, diff list, added, removed.
-- ResumeCache(path): thread-locked entries dict keyed by str(resolved path). _load
-  reads JSON {"version": 1, "updated": iso, "entries": {...}}; a version mismatch
-  yields an empty cache; malformed entries (KeyError/TypeError/ValueError) are
-  skipped. get/put/__contains__/__len__ under the lock; put marks dirty. flush(force=
-  False) writes only when dirty or forced: payload {"version": CACHE_VERSION,
-  "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "entries":
-  {key: asdict(entry)}} serialized with json.dumps(indent=2, sort_keys=True) to a
-  sibling temp file (name + ".tmp") then os.replace; OSError logs "Failed to flush
-  cache to {path}: {exc}".
-- _cache_hit(path, cache): entry exists, its status is not in ERROR_STATUSES, and
-  sha256 of the current file bytes equals entry.src_sha256.
-
-CONTEXT MODEL
-- FileCtx (dataclass, slots): path, text, encoding, tree (cst.Module),
-  future_annotations, style, plus mutable state: defined_names, needed (typing
-  names), need_re, need_path, module_consts, class_bases, class_attr_types,
-  class_method_returns, class_method_returns_all, module_classes, method_returns,
-  local_returns, local_types, func (current cst.FunctionDef | None), param_types.
-  has_name(name): defined or a builtin type name. can_use(name): builtins, names
-  starting "cst."/"re."/"subprocess.", or defined. request(typ): returns typ while
-  recording required typing names (word-boundary regex per TYPING_NAMES member),
-  need_path when Path appears, need_re when "re." appears.
-- build_ctx(path, text, encoding, *, style_override="auto", tree=None): parse unless
-  a tree is given; future = has "from __future__ import annotations"; style =
-  override when pep604/optional, else "pep604" when future or PEP 604 pipe-None
-  occurrences >= Optional[/Union[ occurrences, else "optional". Then collect defined
-  names (imports and aliases, function/class/type-alias names, assign/annassign
-  targets, for/with targets, except handler names, params), module-level constants
-  (top-level assigns and AnnAssigns), module_classes (class name -> method name
-  set), per-class method returns, and module-wide most-common method returns.
-- load_ctx(path, *, style_override="auto"): read bytes, cst.parse_module, build_ctx
-  with parsed.code/parsed.encoding and the pre-parsed tree.
-
-PARAMETER INFERENCE (infer_param_type cascade; params without existing annotations)
-- Skip self/cls/mcs (inside a class or first positional). In classes with cst
-  imported, params named original_node/updated_node/node get "cst.{Kind}" derived
-  from the visit_/leave_ method-name prefix (else cst.CSTNode); node params of
-  ast.NodeVisitor/NodeTransformer subclasses get "ast.{Kind}".
-- Names that look like tree-sitter nodes (attribute-usage scoring: TS_ATTRS beats
-  AST_ATTRS) get "Any". *args/**kwargs: "_"-prefixed -> Any; else the evidence type
-  when it is one of str/int/float/bool/bytes, else Any. Functions decorated with
-  @override (Name or Attribute) are skipped entirely. A parameter used as a
-  percent-format template (param % tuple/dict/list/name) gets "Any".
-- Evidence (function-body scan skipping lambdas and annotations): attribute access on
-  the parameter scored via the ATTR_EVIDENCE table list (Path/str/bytes/dict/list/
-  set/TextIO/Match/CompletedProcess/Response/datetime attribute sets with integer
-  weights and hard flags); call evidence: command subprocess calls (first positional
-  or args=) -> Command hard 8; os.path string helpers -> str hard 6; json/pickle
-  dump/load -> FileLike hard 8; shutil copy/move -> Path hard 5 (+str 2); builtin
-  constructor calls per CALL_EVIDENCE (Path 12 hard, open 6 hard, str 8, int/float/
-  bool/bytes 8 hard, print/repr 2, range 4); passing the param itself as a callback
-  -> Callable hard 10; sequence builtins -> Sequence 3; iteration builtins (iter,
-  list, sorted, enumerate, ...) with the param first -> Iterable hard 5; param.decode
-  -> bytes hard 10; param.encode -> str hard 10; parameterless Path-ish method calls
-  (exists/is_file/is_dir/mkdir/unlink) -> Path hard 10; positional open/Path ->
-  Path hard 6; comparisons against literals -> that type 3; binary + with int/str/
-  float literal -> 4; for-loop iteration -> Iterable hard 4 (plus a loop-body scan
-  adding PathElem/StrElem 3); comprehension iteration -> Iterable hard 4; subscript
-  with a string literal -> Mapping and dict hard 5, other literal -> Sequence 4, slice
-  -> Sequence 4; f-string interpolation -> str 3; assignment to the parameter ->
-  Any 6 (conflict signal).
-- evidence_to_type: prefer the hard pool, else weighted counts; best by score with
-  ties broken by the PRIORITIES order (Response, CompletedProcess, datetime, Match,
-  Path, TextIO, FileLike, bytes, set, list, dict, Mapping, Sequence, Iterable,
-  Callable, float, int, bool, str; unknown 99); map through EVIDENCE_TYPES (Command
-  -> str, FileLike -> TextIO, Match -> "re.Match[str]", Response -> Any,
-  CompletedProcess -> "subprocess.CompletedProcess[str]", datetime -> Any, dict ->
-  "dict[str, Any]", list -> "list[Any]", set -> "set[Any]", Sequence ->
-  "Sequence[Any]", Iterable -> "Iterable[Any]", Callable -> "Callable[..., Any]");
-  Path demoted to str when Path is not defined in the module; Iterable[Any] plus
-  PathElem evidence -> Sequence[Path] (or Sequence[str] without Path).
-- Decision order after evidence: default-value type wins except: str default with
-  Path evidence >= 10 -> Path; str/int/float/bytes default contradicted by evidence
-  -> evidence type (wrapped Optional when the default is None); bool default stays
-  bool unless str and int evidence both >= 10 -> Any; non-Any defaults (including
-  container defaults and Path) are used directly (a dict default other than
-  "dict[str, Any]" is discarded). Then name-based hints (skipped for names of at most
-  2 characters when hard evidence exists): NAME_HINTS/suffix rules below. Then the
-  evidence type, unless >= 3 distinct signals with conflicting pairs (Path/str/dict/
-  TextIO versus list, both >= 6) -> Any. Then container default; None default with
-  name timezone/tz -> Optional[str]; "_"-prefixed names -> no annotation; final
-  fallback "Any". None defaults wrap the chosen type via the style (X | None vs
-  Optional[X], Union inside Optional for unions in optional style).
-- name_based_type (lowercased): ast-node expression names (node/expr/stmt/tree/...)
-  -> "ast.X" when ast is imported; node/original_node/updated_node with cst ->
-  cst.CSTNode; tree with cst -> cst.Module; ANY_OBJECT_NAMES (event, lock, client,
-  session, ...) -> Any; ITERABLE_NAMES (it, iterable, seq, gen, stream, rows) ->
-  Iterable[Any]; bytes suffixes/names -> bytes; path-like names (PATH_LIKE_NAMES or
-  *_path/_file/_folder/_dir suffixes) -> Path or str when Path is undefined;
-  CONTAINER_NAMES (items, lines, paths, ...) -> list[Any] ("argv" -> list[str]),
-  set-ish -> set[str], dict-ish -> dict[str, Any]; args/cli_args -> list[Any], argv
-  -> list[str]; NAME_HINTS exact matches (name/text/msg -> str, count/n/size -> int,
-  verbose/force/dry_run -> bool, timeout/delay -> float, ...); index/cache/lookup/
-  table/registry/packages -> dict[str, Any]; STR_SUFFIXES/_name/_text/... -> str;
-  INT_SUFFIXES/_count/_size/... -> int; BOOL_SUFFIXES/_flag/... and is_/has_/should_/
-  use_/allow_/can_/enable_ prefixes -> bool; signum names -> int; cls/klass -> Any;
-  CALLABLE_HINTS (callback, func, handler, predicate, ...) -> Callable[..., Any];
-  list_*/all_* -> list[Any]; dict_*/map_* -> dict[str, Any].
-- param_annotations(ctx, func, in_class): iterate params in order posonly, positional,
-  *args, keyword-only, **kwargs; skip already-annotated and duplicate names; first
-  positional is_first; vararg/kwarg have no default and are keyed "*name"/"**name".
-
-EXPRESSION & RETURN INFERENCE
-- infer_expr(ctx, node, depth=0) returns "" beyond MAX_INFER_DEPTH (6). Literals:
-  int/float/complex; f-strings and str literals -> str (bytes literal -> bytes);
-  True/False -> bool; None -> None. Names resolve through local types, parameter
-  annotations, module constants, local function returns, and __file__/__name__ ->
-  str. Sequences: tuples shaped up to MAX_TUPLE_ELEMENTS (4) element types else
-  "tuple[T, ...]" or tuple[Any, ...]; list/set of the joined element types. Dicts ->
-  dict[joined keys, joined values] (Any for unions). Comprehensions -> list[T]/
-  set[T]/dict[K, V]/Iterator[T]. Operators: str + or % with a str operand -> str;
-  numeric arithmetic -> float on divide or a float operand else the numeric type;
-  unary not -> bool; boolean ops of bools -> bool else the join. Comparisons -> bool;
-  IfExp joins branches; NamedExpr/Await/Starred unwrap. Subscript returns element
-  types: dict[...] -> value type, list/set[...] -> element, tuple[...] -> first,
-  str/bytes[...] -> str. sys.stdin/stdout/stderr -> TextIO.
-- Calls: container constructors without positional args or default_factory (list,
-  dict, set, tuple, frozenset, OrderedDict, defaultdict) map via CONTAINER_CALLS;
-  Path(...) -> Path (records need_path); builtin calls map via BUILTIN_CALL_RETURNS
-  (len -> int, sorted -> list[Any], open -> TextIO, divmod -> tuple[int, int], ...);
-  calls of module classes -> the class name; parameters typed Callable -> Any. Dotted
-  calls consult module constants, then MODULE_CALL_RETURNS by longest module prefix
-  (subprocess.run -> CompletedProcess[str], os.listdir -> list[str], json.dumps ->
-  str, re.compile -> re.Pattern[str], ...), then MODULE_ATTR_RETURNS, then
-  str./Path.-prefixed METHOD_RETURNS, then receiver-based inference: Path or str
-  receivers -> METHOD_RETURNS; bytes.decode/hex -> str; re.Match/Any receivers ->
-  match methods (group/expand -> str, groupdict -> Any, groups -> tuple[Any, ...],
-  span -> tuple[int, int], start/end -> int); dict.get with a second positional arg
-  -> that argument's type else Any; self/cls calls consult class method-return maps;
-  final fallback METHOD_RETURNS then the receiver class's method returns.
-- Attributes: module constants first; os.sep/os.linesep/os.pathsep/sys.platform/
-  sys.executable/sys.version -> str; sys.argv -> list[str]; Path attributes (parent
-  -> Path; name/stem/suffix/anchor/drive -> str; suffixes -> list[str]; parts ->
-  tuple[str, ...]); CompletedProcess.returncode -> int, .stdout/.stderr -> str;
-  self/cls attributes -> class attribute types.
-- join_types: split unions at top level, dedupe preserving order, widen all-numeric
-  sets (complex > float > int), merge two members via merge_generics (same base and
-  arity, element-wise merge with Any absorption and numeric widening) else Any, more
-  than two distinct -> Any, then wrap None as X | None or Optional[X] per style.
-- infer_return_type(ctx, func, in_class): base-class rules first (BASE_METHOD_RETURNS
-  exact pairs; ast NodeTransformer/NodeVisitor visit_ -> ""; CSTTransformer leave_ ->
-  cst.CSTNode; CSTVisitor/CSTTransformer visit_ -> "bool | None"; FileSystemEventHandler
-  on_* -> None); factory functions (>= 2 statements, final return of a name defined
-  by an earlier nested def) -> Callable[..., Any]; dunders map via DUNDER_RETURNS
-  (__init__ -> None, __str__/__repr__ -> str, __len__/__hash__ -> int, comparisons ->
-  bool, ...); generators -> Iterator[T] from joined yield values (yield from
-  list/set/tuple[X] contributes X); no returns -> NoReturn when the body always
-  raises (<= 2 statements ending in raise, an if/else both raising, or a with-block
-  ending in raise) else None; returns with unknown types only annotate shaped tuples
-  (all returns tuple/list literals of one arity >= 2 -> tuple[...]); mixed distinct
-  non-None types (>= 2 that do not join into a tuple) -> ""; bool requires every
-  return to be bool; the joined type must not be empty or in ANY_ONLY; finally, when
-  control flow can fall through the function (stmt_falls_through), join with None.
-- Control-flow helpers: Return/Raise and expression calls to .exit/.error (sys.exit,
-  os._exit, parser.error, or any dotted name ending .exit/.error) do not fall
-  through; If needs both branches; "while True" without an enclosing break does not
-  fall through; With follows its body; Try checks finally, body, handlers, orelse;
-  Match falls through when any case does or there are none.
-
-TRANSFORMATION & IMPORTS
-- _AnnotateTransformer (CSTTransformer) drives rewriting with a module/class/function
-  state stack on FileCtx: module-level simple assigns to a single Name (non-dunder
-  except __version__/__all__, no parens, inferable non-None type, unions only in
-  pep604 style, value a Call only when it is Path(...) with Path defined) become
-  AnnAssigns; per-class state (bases, method returns, attribute types) is swapped on
-  ClassDef entry/exit; per-function state (current func, existing param annotation
-  types, local returns, local types) is swapped on FunctionDef entry; leave_FunctionDef
-  applies param annotations and the inferred return annotation (preserving default
-  spacing); __init__ bodies of ctor-heavy classes (>= 50% of self.X stores come from
-  parameters, no risky base classes) annotate "self.X = value" assigns as
-  "self.X: T = value"; leave_Assign converts recorded module/attribute assigns to
-  AnnAssign preserving whitespace. Every applied change records an Edit(kind, detail):
-  ("param", "{fname}({key}): {typ}"), ("return", "{fname} -> {typ}"), ("module",
-  "{name}: {typ}"), ("attr", "self.{name}: {typ}").
-- annotate_source(ctx, add_future=True): run the transformer; when add_future and any
-  edit contains "|" and the file lacks the future import and the style is pep604,
-  request it; then _apply_needed_imports via libcst.codemod AddImportsVisitor:
-  sorted typing names from ctx.needed not already defined, "import re" when need_re,
-  "from pathlib import Path" when need_path, "from __future__ import annotations"
-  when need_future - each only when the name/module is not already defined; returns
-  (new code, edits, list of added import descriptors).
-- repair_imports(text): standalone pass that collects names referenced by param/
-  return/AnnAssign annotations (including names inside string annotations via a
-  word-leaf regex), and adds missing TYPING_NAMES imports, "import re" when "re." is
-  used, and Path when referenced - never the future import. Returns (code, added).
-- strip_annotations(text) via _AnnotationRemover: removes parameter annotations,
-  return annotations, and AnnAssigns that carry values (converted to plain Assign);
-  valueless AnnAssigns stay; classes that are annotation-driven (decorator
-  dataclass/define/frozen/attrs or base NamedTuple/TypedDict/BaseModel/
-  DeclarativeBase, matched on the last dotted segment) keep all their AnnAssigns.
-  Records Edit kinds strip-param/strip-return/strip-ann with the removed text.
-
-HINT DATA TABLES (module-level dicts/sets/frozensets/tuples; data-driven, exactness
-matters more than the specific split between tables)
-- BUILTIN_TYPES, NUMERIC {"int","float","complex"}, TYPING_NAMES (Any, Optional,
-  Union, Iterator, Iterable, Sequence, Mapping, MutableMapping, TextIO, IO, Callable,
-  Generator, AsyncIterator, AsyncIterable, NoReturn, TypeVar, ClassVar, Final,
-  Literal, TypedDict, NamedTuple, Protocol, overload, cast, TYPE_CHECKING, Self).
-- ATTR_EVIDENCE: tuple of (attribute->weight dict, type, hard flag) triples over
-  PATH_ATTRS, STR_ATTRS, RICH_STR_ATTRS, BYTES_ATTRS, DICT_ATTRS, RICH_DICT_ATTRS,
-  LIST_ATTRS, SET_ATTRS, FILE_ATTRS, FILE_STR_ATTRS, MATCH_ATTRS, MATCH_RICH,
-  PROCESS_ATTRS, PROCESS_RICH, REQUESTS_ATTRS, DT_ATTRS.
-- NAME_HINTS, PATH_LIKE_NAMES, EXPR_NAME_HINTS, CONTAINER_NAMES, CALLABLE_HINTS,
-  ANY_OBJECT_NAMES, ITERABLE_NAMES, BYTES_SUFFIXES, BYTES_NAMES, STR_SUFFIXES,
-  INT_SUFFIXES, BOOL_SUFFIXES, BOOL_PREFIXES: name/suffix -> type heuristics.
-- BUILTIN_CALL_RETURNS, CONTAINER_CALLS, METHOD_RETURNS, MODULE_CALL_RETURNS,
-  MODULE_ATTR_RETURNS, DUNDER_RETURNS, BASE_METHOD_RETURNS, DUNDER_CONST_OK,
-  RISKY_BASES, ANNOTATION_DRIVEN_DECORATORS {dataclass, define, frozen, attrs},
-  ANNOTATION_DRIVEN_BASES {NamedTuple, TypedDict, BaseModel, DeclarativeBase},
-  PRIORITIES, ANY_ONLY, EVIDENCE_TYPES, CALL_EVIDENCE, SEQUENCE_CALLS, ITER_CALLS,
-  STR_PASS_CALLS, FILE_PASS_CALLS, PATH_PASS_CALLS, COMMAND_PASS_CALLS,
-  PATH_CALL_ATTRS, TS_ATTRS, AST_ATTRS, ERROR_STATUSES, VARARG "__VARARG__", KWARG
-  "__KWARG__".
-
-CONSTANTS
-- Tunables: DEFAULT_JOBS 4; DEFAULT_PASSES 6; MAX_INFER_DEPTH 6; MAX_TUPLE_ELEMENTS
-  4; MIN_CTOR_STORE_RATIO 0.5; MIN_DIFF_MATCH_RATIO 0.4 (declared, currently
-  unused); HIGH_EVIDENCE_SCORE 10; CONFLICT_EVIDENCE_SCORE 6; MIN_CONFLICT_SIGNALS
-  3; ALWAYS_RAISES_MAX_STMTS 2; MIN_FACTORY_BODY_STMTS 2; SHORT_NAME_MAX_LEN 2;
-  TWO_ARGS_COUNT 2; FALLBACK_PRIORITY 99; CACHE_VERSION 1; CACHE_DEFAULT_NAME
-  ".annot_cache.json". ERROR_STATUSES also declares infer-error and write-error,
-  which the pipeline never produces. ANSI colors for diffs; DIFF_STYLES includes an
-  unused "meta" entry.
-- Regexes compiled at import: PEP604 pipe-None, generic "Name[args]", iterable
-  element extraction, name-leaf, yield-from container, bare "re." usage - plus
-  atom_re(name) building cached word-boundary patterns per name.
-
-EDGE CASES & ERROR HANDLING
-- A file that fails LibCST parsing becomes parse-error and never raises; worker
-  crashes never abort the batch. Cache writes are atomic; a corrupt or version-
-  mismatched cache file is silently ignored.
-- Encoding safety: results must re-encode through the file's detected encoding, so
-  files that cannot round-trip are rejected with encoding-error and never written.
-- Structural safety: any change beyond annotations (CST comparison with whitespace,
-  defaults, and syntax hidden) rejects the file; the new text must also compile().
-- Undefined names introduced by inferred annotations are rejected; repair_imports
-  runs after the multi-pass loop to backfill missing typing imports.
-- SIGINT is cooperative: finish the current file, flush the cache, exit 0 via the
-  normal summary (or 130 on a second press). --check and --diff never write.
-- Backup files are the raw original bytes with a ".py.bak"-style double suffix.
-
-NON-FUNCTIONAL
-- Determinism: single-threaded per file; parallelism only across files; sorted
-  import insertion; order-preserving unions. Multi-pass inference converges because
-  earlier passes annotate names later passes read.
-- Performance: one LibCST parse per pass per file; process pool with configurable
-  jobs; cache prevents reprocessing unchanged files across runs (--resume).
-- Portability: Linux/Termux first; no Windows-specific code; Python 3.11+; below 3.12
-  the NotRequired/override imports come from typing_extensions.
-- Logging via loguru to stderr only; --quiet silences everything; --verbose logs
-  each edit and unchanged files at DEBUG."""
-
+Caching: one JSON file per processed path argument is stored under
+``~/.cache/annot/`` (``$XDG_CACHE_HOME`` is honored) and is consulted at the
+start of every run, so unchanged files are skipped. ``--install-completion``
+installs zsh completion for the command.
+"""
 from __future__ import annotations
 import argparse
 import builtins
@@ -381,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import sys
 import threading
@@ -400,6 +38,8 @@ if sys.version_info >= (3, 12):
 else:
     from typing_extensions import NotRequired, override
 
+
+__version__ = "2.0.0"
 
 DEFAULT_JOBS: int = 4
 DEFAULT_PASSES: int = 6
@@ -1387,8 +1027,9 @@ DIFF_STYLES: dict[str, str] = {
     "meta": "\x1b[33m",
     "ctx": "\x1b[90m",
 }
-CACHE_VERSION: int = 1
-CACHE_DEFAULT_NAME: str = ".annot_cache.json"
+CACHE_VERSION: int = 2
+CACHE_DIR_NAME: str = "annot"
+LEGACY_CACHE_NAME: str = ".annot_cache.json"
 
 
 def _color_active() -> bool:
@@ -3662,6 +3303,20 @@ def _sha256_bytes(data: Any) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+_FINGERPRINT: str | None = None
+
+
+def tool_fingerprint() -> str:
+    """Stable identity of this script; cache files written by other versions are ignored."""
+    global _FINGERPRINT
+    if _FINGERPRINT is None:
+        try:
+            _FINGERPRINT = _sha256_bytes(Path(__file__).resolve().read_bytes())[:16]
+        except (OSError, NameError):
+            _FINGERPRINT = ""
+    return _FINGERPRINT
+
+
 @dataclass(slots=True)
 class CacheEntry:
     src_sha256: str = ""
@@ -3675,12 +3330,39 @@ class CacheEntry:
     diff: list[str] = field(default_factory=list)
     added: int = 0
     removed: int = 0
+    opts: str = ""
 
 
-class ResumeCache:
-    def __init__(self, path: Path) -> None:
+def cache_root(cache_dir_opt: Path | None = None) -> Path:
+    """Cache root directory (``~/.cache/annot`` unless overridden)."""
+    if cache_dir_opt is not None:
+        return cache_dir_opt.expanduser()
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".cache"
+    return base / CACHE_DIR_NAME
+
+
+def cache_file_for(arg: Path, root: Path | None = None) -> Path:
+    """One cache JSON per processed path argument: sanitized path + ``~`` + 12-hex sha256."""
+    if root is None:
+        root = cache_root()
+    resolved = str(arg)
+    home = str(Path.home())
+    disp = ("~" + resolved[len(home) :]) if resolved.startswith(home + os.sep) else resolved
+    safe = re.sub(r"[^A-Za-z0-9._+=~-]+", "_", disp)
+    safe = re.sub(r"_+", "_", safe)[:100].strip("_") or "path"
+    digest = _sha256_bytes(resolved.encode("utf-8", "surrogateescape"))[:12]
+    return root / f"{safe}~{digest}.json"
+
+
+class PathCache:
+    """On-disk JSON cache holding the processed files of one CLI path argument."""
+
+    def __init__(self, path: Path, *, arg: Path, fingerprint: str) -> None:
         self.path = path
-        self.entries = {}
+        self.arg = str(arg)
+        self.fingerprint = fingerprint
+        self.entries: dict[str, CacheEntry] = {}
         self._dirty = False
         self._lock = threading.Lock()
         self._load()
@@ -3692,7 +3374,7 @@ class ResumeCache:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return
-        if raw.get("version") != CACHE_VERSION:
+        if raw.get("version") != CACHE_VERSION or raw.get("fingerprint") != self.fingerprint:
             return
         for key, val in (raw.get("entries") or {}).items():
             try:
@@ -3708,22 +3390,19 @@ class ResumeCache:
                     diff=list(val.get("diff", [])),
                     added=int(val.get("added", 0)),
                     removed=int(val.get("removed", 0)),
+                    opts=val.get("opts", ""),
                 )
             except (KeyError, TypeError, ValueError):
                 continue
 
-    def get(self, key: str):
+    def get(self, key: str) -> CacheEntry | None:
         with self._lock:
             return self.entries.get(key)
 
-    def put(self, key: str, entry: Any) -> None:
+    def put(self, key: str, entry: CacheEntry) -> None:
         with self._lock:
             self.entries[key] = entry
             self._dirty = True
-
-    def __contains__(self, key: str) -> bool:
-        with self._lock:
-            return key in self.entries
 
     def __len__(self) -> int:
         with self._lock:
@@ -3739,16 +3418,62 @@ class ResumeCache:
             self._dirty = False
         payload = {
             "version": CACHE_VERSION,
+            "fingerprint": self.fingerprint,
+            "arg": self.arg,
             "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "entries": {k: asdict(v) for k, v in snapshot.items()},
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name(self.path.name + ".tmp")
             tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
             os.replace(tmp, self.path)
         except OSError as exc:
             logger.warning(f"Failed to flush cache to {self.path}: {exc}")
+
+
+class CacheSet:
+    """The per-path-argument caches of one run; consulted at the start of the run."""
+
+    def __init__(self, caches: dict[str, PathCache], arg_of: dict[str, str]) -> None:
+        self._caches = caches
+        self._arg_of = arg_of
+
+    def lookup(self, file: Path, opts_fp: str) -> CacheEntry | None:
+        key = str(file.resolve())
+        for cache in self._caches.values():
+            entry = cache.get(key)
+            if entry is not None and entry.opts == opts_fp:
+                return entry
+        return None
+
+    def put(self, file: Path, entry: CacheEntry) -> None:
+        key = str(file.resolve())
+        cache = self._caches.get(self._arg_of.get(key, ""))
+        if cache is None:
+            cache = next(iter(self._caches.values()), None)
+        if cache is not None:
+            cache.put(key, entry)
+
+    def flush(self, *, force: bool = False) -> None:
+        for cache in self._caches.values():
+            cache.flush(force=force)
+
+    def __len__(self) -> int:
+        return sum(len(c) for c in self._caches.values())
+
+
+def _opts_fingerprint(opts: dict[str, Any]) -> str:
+    """Options that change the produced annotations; entries only hit on the same setup."""
+    return "|".join(
+        (
+            "strip" if opts.get("strip") else "annot",
+            str(opts.get("style", "auto")),
+            str(opts.get("passes", DEFAULT_PASSES)),
+            "future" if opts.get("add_future", True) else "nofuture",
+            "inplace" if opts.get("in_place") else "dry",
+        )
+    )
 
 
 class _AnnotationStripper(cst.CSTTransformer):
@@ -3929,11 +3654,10 @@ def _annotate_file(path: Path, opts: dict[str, Any], started: Any) -> dict[str, 
             result["status"] = status
             result["error"] = problem
             return result
-        if opts.get("diff"):
-            diff = list(_diff_lines(original_code, current_text, path))
-            result["diff"] = diff
-            result["added"] = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
-            result["removed"] = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
+        diff = list(_diff_lines(original_code, current_text, path))
+        result["diff"] = diff
+        result["added"] = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
+        result["removed"] = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
         if in_place:
             if opts.get("backup"):
                 backup = path.with_suffix(path.suffix + ".bak")
@@ -3970,11 +3694,10 @@ def _strip_file(path: Path, opts: dict[str, Any], started: Any):
             result["status"] = "compile-error"
             result["error"] = f"stripped result does not compile: {e}"
             return result
-        if opts.get("diff"):
-            diff = list(_diff_lines(original_code, new_text, path))
-            result["diff"] = diff
-            result["added"] = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
-            result["removed"] = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
+        diff = list(_diff_lines(original_code, new_text, path))
+        result["diff"] = diff
+        result["added"] = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
+        result["removed"] = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
         if opts.get("in_place") and not opts.get("check"):
             if opts.get("backup"):
                 backup = path.with_suffix(path.suffix + ".bak")
@@ -4021,11 +3744,15 @@ class _Interrupt:
         self.requested = False
 
 
-def _install_sigint_handler(interrupt: Any, cache: dict[str, Any]) -> None:
+def _install_sigint_handler(interrupt: Any, cache: CacheSet | None) -> None:
 
     from loguru import logger
 
+    main_pid = os.getpid()
+
     def handler(signum: int, frame: Any) -> None:
+        if os.getpid() != main_pid:
+            return  # forked pool workers: the parent coordinates the shutdown
         if interrupt.requested:
             logger.warning("Second interrupt — forcing exit.")
             raise SystemExit(130)
@@ -4038,7 +3765,7 @@ def _install_sigint_handler(interrupt: Any, cache: dict[str, Any]) -> None:
     signal.signal(signal.SIGINT, handler)
 
 
-def _entry_from_result(result: dict[str, Any]) -> CacheEntry:
+def _entry_from_result(result: dict[str, Any], opts_fp: str) -> CacheEntry:
     return CacheEntry(
         src_sha256=result.get("src_sha256", ""),
         out_sha256=result.get("out_sha256", ""),
@@ -4051,6 +3778,7 @@ def _entry_from_result(result: dict[str, Any]) -> CacheEntry:
         diff=list(result.get("diff", [])),
         added=int(result.get("added", 0)),
         removed=int(result.get("removed", 0)),
+        opts=opts_fp,
     )
 
 
@@ -4071,29 +3799,32 @@ def _result_from_cache(path: Path, entry: Any):
     }
 
 
-def _cache_hit(path: Path, cache: dict[str, Any]) -> bool:
-    entry = cache.get(str(path.resolve()))
+def _cached_result(path: Path, caches: CacheSet, opts_fp: str) -> dict[str, Any] | None:
+    entry = caches.lookup(path, opts_fp)
     if entry is None or entry.status in ERROR_STATUSES:
-        return False
+        return None
     try:
         current_sha = _sha256_bytes(path.read_bytes())
     except OSError:
-        return False
-    return current_sha == entry.src_sha256
+        return None
+    if current_sha != entry.src_sha256:
+        return None
+    return _result_from_cache(path, entry)
 
 
-def _process_single(path: Path, opts: Any, cache: dict[str, Any]):
-    if cache is not None and opts.get("resume") and _cache_hit(path, cache):
-        entry = cache.get(str(path.resolve()))
-        assert entry is not None
-        return _result_from_cache(path, entry)
+def _process_single(path: Path, opts: dict[str, Any], caches: CacheSet | None):
+    opts_fp = _opts_fingerprint(opts)
+    if caches is not None:
+        cached = _cached_result(path, caches, opts_fp)
+        if cached is not None:
+            return cached
     result = _process_file_worker(str(path.resolve()), opts)
-    if cache is not None and result.get("src_sha256"):
-        cache.put(str(path.resolve()), _entry_from_result(result))
+    if caches is not None and result.get("src_sha256"):
+        caches.put(path, _entry_from_result(result, opts_fp))
     return result
 
 
-def _log_result(result: dict[str, Any], *, verbose: bool) -> None:
+def _log_result(result: dict[str, Any], *, verbose: bool, show_diff: bool) -> None:
     from loguru import logger
 
     status = result["status"]
@@ -4108,7 +3839,7 @@ def _log_result(result: dict[str, Any], *, verbose: bool) -> None:
                 logger.debug(f"  {e}")
     elif verbose:
         logger.debug(f"{file}: {status}")
-    if result.get("diff"):
+    if show_diff and result.get("diff"):
         colorize = _color_active()
         for line in result["diff"]:
             if not colorize:
@@ -4128,35 +3859,50 @@ def _log_result(result: dict[str, Any], *, verbose: bool) -> None:
         sys.stderr.flush()
 
 
-def _collect_python_files(paths: list[Path]):
+def _collect_python_files(paths: list[Path]) -> tuple[list[Path], dict[str, str]]:
     out = []
+    arg_of: dict[str, str] = {}
     for p in paths:
         p = p.resolve()
         if p.is_file():
             if p.suffix == ".py":
                 out.append(p)
+                arg_of.setdefault(str(p), str(p))
         elif p.is_dir():
             for root, dirs, files in os.walk(p):
                 dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
                 for f in files:
                     if f.endswith(".py"):
-                        out.append(Path(root) / f)
+                        fp = (Path(root) / f).resolve()
+                        out.append(fp)
+                        arg_of.setdefault(str(fp), str(p))
     seen = set()
     result = []
     for p in out:
         if p not in seen:
             seen.add(p)
             result.append(p)
-    return result
+    return result, arg_of
 
 
-def _run_batch(files: list[Path], opts: dict[str, Any], cache: dict[str, Any], interrupt: Any, *, verbose: bool):
+def _log_cache_skips(results: list[dict[str, Any]], *, quiet: bool) -> None:
+    if quiet:
+        return
+    skipped = sum(1 for r in results if r.get("cached"))
+    if skipped:
+        from loguru import logger
+
+        logger.info(f"Skipped {skipped} file(s) already processed (cache hit).")
+
+
+def _run_batch(
+    files: list[Path], opts: dict[str, Any], cache: CacheSet | None, interrupt: Any, *, verbose: bool
+):
     from concurrent.futures import ProcessPoolExecutor, as_completed
-
-    from loguru import logger
 
     results = []
     jobs = int(opts.get("jobs", DEFAULT_JOBS))
+    opts_fp = _opts_fingerprint(opts)
     if jobs <= 1 or len(files) <= 1:
         for f in files:
             if interrupt.requested:
@@ -4166,23 +3912,22 @@ def _run_batch(files: list[Path], opts: dict[str, Any], cache: dict[str, Any], i
             if cache is not None:
                 cache.flush()
             if not opts.get("quiet"):
-                _log_result(result, verbose=verbose)
+                _log_result(result, verbose=verbose, show_diff=bool(opts.get("diff")))
+        _log_cache_skips(results, quiet=bool(opts.get("quiet")))
         return results
     pool = ProcessPoolExecutor(max_workers=jobs)
     futures = {}
-    skipped = 0
     try:
         for f in files:
             if interrupt.requested:
                 break
-            if cache is not None and opts.get("resume") and _cache_hit(f, cache):
-                entry = cache.get(str(f.resolve()))
-                assert entry is not None
-                results.append(_result_from_cache(f, entry))
-                skipped += 1
-                if not opts.get("quiet"):
-                    _log_result(results[-1], verbose=verbose)
-                continue
+            if cache is not None:
+                cached = _cached_result(f, cache, opts_fp)
+                if cached is not None:
+                    results.append(cached)
+                    if not opts.get("quiet"):
+                        _log_result(cached, verbose=verbose, show_diff=bool(opts.get("diff")))
+                    continue
             futures[pool.submit(_process_file_worker, str(f.resolve()), opts)] = f
         for fut in as_completed(futures):
             if interrupt.requested:
@@ -4200,10 +3945,10 @@ def _run_batch(files: list[Path], opts: dict[str, Any], cache: dict[str, Any], i
                 }
             results.append(result)
             if cache is not None and result.get("src_sha256"):
-                cache.put(str(Path(result["file"]).resolve()), _entry_from_result(result))
+                cache.put(Path(result["file"]), _entry_from_result(result, opts_fp))
                 cache.flush()
             if not opts.get("quiet"):
-                _log_result(result, verbose=verbose)
+                _log_result(result, verbose=verbose, show_diff=bool(opts.get("diff")))
     except KeyboardInterrupt:
         interrupt.requested = True
         if cache is not None:
@@ -4211,8 +3956,7 @@ def _run_batch(files: list[Path], opts: dict[str, Any], cache: dict[str, Any], i
         raise
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
-    if skipped and not opts.get("quiet"):
-        logger.info(f"Skipped {skipped} file(s) already processed (cache hit).")
+    _log_cache_skips(results, quiet=bool(opts.get("quiet")))
     return results
 
 
@@ -4230,10 +3974,132 @@ def _summarize(results: list[Any], *, check: bool) -> int:
     return 0
 
 
+def prog_name() -> str:
+    """Command name derived from argv[0] (``.py`` stripped) so renames flow through."""
+    name = os.path.basename(sys.argv[0]) if sys.argv else ""
+    if name.endswith(".py"):
+        name = name[: -len(".py")]
+    if not name or name.startswith("-"):
+        return "annot"
+    return name
+
+
+def _zsh_desc(text: str) -> str:
+    return text.replace("'", "'\\''").replace("[", "(").replace("]", ")").replace(":", " -")
+
+
+def _completion_specs(parser: argparse.ArgumentParser) -> list[str]:
+    """Build zsh ``_arguments`` specs straight from the parser so they never drift."""
+    specs: list[str] = []
+    for act in parser._actions:
+        if not act.option_strings:
+            continue
+        names = list(act.option_strings)
+        desc = _zsh_desc((act.help or act.dest or "").rstrip("."))
+        if len(names) > 1:
+            grouped = ",".join(n if (n.startswith("-") and not n.startswith("--")) or act.nargs == 0 else n + "=" for n in names)
+            head = "'(" + " ".join(names) + ")'{" + grouped + "}"
+        else:
+            head = names[0] + ("" if act.nargs == 0 else "=")
+        if act.nargs == 0:
+            specs.append(f"{head}'[{desc}]'")
+            continue
+        metavar = (act.metavar or act.dest or "value").upper()
+        if getattr(act, "choices", None):
+            choices = " ".join(str(c) for c in act.choices)
+            specs.append(f"{head}'[{desc}]:{metavar}:({choices})'")
+        elif act.type is Path:
+            specs.append(f"{head}'[{desc}]:{metavar}:_directories'")
+        else:
+            specs.append(f"{head}'[{desc}]:{metavar}:'")
+    return specs
+
+
+def completion_script(name: str, parser: argparse.ArgumentParser) -> str:
+    func = f"_{name}"
+    lines = [
+        f"#compdef {name}",
+        f"# Generated by {name} {__version__} - safe to overwrite.",
+        f"# Regenerate with: {name} --print-completion > {func}",
+        "",
+        f"{func}_files() {{",
+        "  _alternative \\",
+        "    'directories:directory:_directories' \\",
+        "    'python-files:Python file:_files -g \"*.py\"'",
+        "}",
+        "",
+        f"{func}() {{",
+        "  local -a specs",
+        "  specs=(",
+    ]
+    lines.extend(f"    {spec}" for spec in _completion_specs(parser))
+    lines += [
+        "  )",
+        "  _arguments -s -S $specs \\",
+        f"    '*:file or directory:{func}_files'",
+        "}",
+        "",
+        f'{func} "$@"',
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def install_completion(name: str, script: str) -> int:
+    data_home = os.environ.get("XDG_DATA_HOME")
+    base = Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
+    site_functions = base / "zsh" / "site-functions"
+    target = site_functions / f"_{name}"
+    if target.exists():
+        try:
+            existing = target.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print(f"{name}: cannot read existing {target}: {exc}", file=sys.stderr)
+            return 1
+        if f"Generated by {name}" not in existing:
+            print(f"{name}: refusing to overwrite {target}: it was not generated by {name}.", file=sys.stderr)
+            print(f"{name}: inspect it and remove it manually if you want it replaced.", file=sys.stderr)
+            return 1
+    try:
+        site_functions.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_text(script, encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError as exc:
+        print(f"{name}: failed to install completion to {target}: {exc}", file=sys.stderr)
+        return 1
+    print(f"{name}: zsh completion installed: {target}")
+    print(f"{name}: make sure ~/.zshrc runs these before any compinit call:")
+    print(f"    fpath=('{site_functions}' $fpath)")
+    print("    autoload -Uz compinit && compinit")
+    print(f"{name}: then start a new shell, or run: exec zsh")
+    if shutil.which("zsh") is None:
+        print(f"{name}: note: zsh was not found on PATH.", file=sys.stderr)
+    return 0
+
+
+def _remove_legacy_caches(cache_dir_opt: Path | None) -> None:
+    from loguru import logger
+
+    candidates: list[Path] = []
+    if cache_dir_opt is not None:
+        candidates.append(cache_dir_opt.expanduser() / LEGACY_CACHE_NAME)
+    candidates.append(Path.cwd() / LEGACY_CACHE_NAME)
+    for legacy in candidates:
+        if legacy.is_file():
+            try:
+                legacy.unlink()
+                logger.info(f"Removed legacy cache file {legacy} (cache now lives under {cache_root()}).")
+            except OSError as exc:
+                logger.warning(f"Could not remove legacy cache file {legacy}: {exc}")
+
+
 def main(argv: list[str] | None = None):
     from loguru import logger
 
-    parser = argparse.ArgumentParser(prog="annot", description="Infer and insert type annotations into Python files.")
+    parser = argparse.ArgumentParser(
+        prog=prog_name(), description="Infer and insert type annotations into Python files."
+    )
     parser.add_argument(
         "paths", nargs="*", type=Path, default=[Path()], help="Files or directories to process (default: '.')."
     )
@@ -4258,30 +4124,45 @@ def main(argv: list[str] | None = None):
     parser.add_argument(
         "-n", "--no-future", action="store_true", help="Do not add ``from __future__ import annotations``."
     )
-    parser.add_argument("-r", "--resume", action="store_true", help="Resume from a previous run using the cache.")
-    parser.add_argument("-N", "--no-cache", action="store_true", help="Disable the on-disk cache entirely.")
-    parser.add_argument("-C", "--cache-dir", type=Path, default=None, help="Directory to store the cache file.")
+    parser.add_argument(
+        "-r",
+        "--resume",
+        action="store_true",
+        help="Deprecated no-op: the cache is now always checked at the start of a run.",
+    )
+    parser.add_argument("-N", "--no-cache", action="store_true", help="Disable the on-disk cache (read and write).")
+    parser.add_argument(
+        "-C",
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Directory for per-path cache files (default: ~/.cache/annot, honoring XDG_CACHE_HOME).",
+    )
     parser.add_argument("--verbose", "-v", action="store_true")
     parser.add_argument("--quiet", "-q", action="store_true")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--print-completion", action="store_true", help="Print the zsh completion script to stdout.")
+    parser.add_argument(
+        "--install-completion",
+        action="store_true",
+        help="Install zsh completion into ~/.local/share/zsh/site-functions (honors XDG_DATA_HOME).",
+    )
     args = parser.parse_args(argv)
     logger.remove()
     if not args.quiet:
         logger.add(sys.stderr, level="DEBUG" if args.verbose else "INFO")
-    files = _collect_python_files(args.paths)
+    if args.print_completion or args.install_completion:
+        name = prog_name()
+        script = completion_script(name, parser)
+        if args.print_completion:
+            sys.stdout.write(script)
+            return 0
+        return install_completion(name, script)
+    files, arg_of = _collect_python_files(args.paths)
     if not files:
         logger.warning("No Python files matched.")
         return 0
-    cache = None
-    if not args.no_cache:
-        cache_dir = args.cache_dir or Path.cwd()
-        cache = ResumeCache(cache_dir / CACHE_DEFAULT_NAME)
-        if args.resume:
-            logger.info(f"Resuming with {len(cache)} cached entries from {cache.path}")
-    interrupt = _Interrupt()
-    if cache is not None:
-        _install_sigint_handler(interrupt, cache)
     opts = {
-        "resume": args.resume,
         "jobs": args.jobs,
         "passes": args.passes,
         "style": args.style,
@@ -4293,6 +4174,22 @@ def main(argv: list[str] | None = None):
         "add_future": not args.no_future,
         "quiet": args.quiet,
     }
+    cache: CacheSet | None = None
+    if not args.no_cache:
+        root = cache_root(args.cache_dir)
+        arg_keys = list(dict.fromkeys(arg_of.values()))
+        caches = {
+            key: PathCache(cache_file_for(Path(key), root), arg=Path(key), fingerprint=tool_fingerprint())
+            for key in arg_keys
+        }
+        cache = CacheSet(caches, arg_of)
+        if len(cache):
+            logger.info(f"Cache: {len(cache)} entries across {len(caches)} path(s) under {root}")
+        if opts["in_place"] and not opts["check"]:
+            _remove_legacy_caches(args.cache_dir)
+    interrupt = _Interrupt()
+    if cache is not None:
+        _install_sigint_handler(interrupt, cache)
     try:
         results = _run_batch(files, opts, cache, interrupt, verbose=args.verbose)
     finally:

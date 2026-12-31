@@ -1,229 +1,4 @@
 #!/data/data/com.termux/files/usr/bin/env python
-r"""PROMPT: ifmt.py, a parallel Python source flattener CLI.
-
-PURPOSE & SCOPE
-- Implement ifmt v2.2.0: reformat Python files by collapsing bracketed expressions that span
-  multiple lines into one line, joining wrapped/backslash-continued statements, and normalizing
-  token spacing - while guaranteeing the output compiles to identical code objects. Files are
-  processed in parallel with a content cache, diff/check/interactive modes, a git-ratchet mode,
-  and a config file (ifmt.toml / pyproject.toml [tool.ifmt]).
-
-CLI SURFACE (exact; prog "ifmt"; description is the literal string "Flatten multi-line Python
-constructs (calls, collections, subscripts, parameter lists, compound headers) onto single
-lines while preserving the original token text." - keep it verbatim, it is not __doc__)
-- paths: nargs="*", metavar PATH, help "Python files or directories; default: .".
-- -c/--check: only report files that would change (no writes).
-- -d/--diff: print a unified diff instead of writing.
-- -i/--interactive: show each diff, ask before writing.
-- --ratchet REF: only reformat statements changed since this git ref.
-- --fmt-comments: BooleanOptionalAction, default False - add fmt on-markers around functions
-  and flattened constants.
-- --explain: say why each line was changed.
-- --cache: BooleanOptionalAction, default True - skip clean files using .ifmt-cache.json.
-- -q/--quiet; --explain store_true flags.
-- -j/--workers: type positive_int, default default_workers() (clamp of CPU count to [1, 8],
-  via os.sched_getaffinity with os.cpu_count fallback).
-- --color: nargs="?", choices auto|always|never, const "always", default "always" (help text
-  claims "default: auto" - reproduce the flag as coded); --no-color sets color=never.
-- --exclude GLOB: action append, default [] - skip matching files/dirs (fnmatch on path or
-  basename), repeatable.
-- --extensions EXTS: default ".py,.pyi" (comma separated; parsed to a tuple, blank -> SUFFIXES).
-- --max-line-length N: positive int, default 120; --warn-line-length: warn when output lines
-  exceed it.
-- --stdin: read source from stdin, write formatted result to stdout.
-- --no-verify: skip post-rewrite verification.
-- --version: action version, "ifmt {__version__}".
-- Exit codes: 0 ok; 1 when any file errored or --check found changes; 2 for CLI misuse
-  (--stdin with paths/--interactive/--ratchet; --interactive with --check/--diff), bad config,
-  or argument/root errors; 130 on KeyboardInterrupt ("Interrupted.").
-
-PROCESSING MODEL
-- main(argv): parse; NO_COLOR env disables color; ignore SyntaxWarning; validate conflicts;
-  roots = sorted set of os.path.realpath(strict=True) over paths (["."] default); find_config
-  from os.path.commonpath(roots) (cwd for stdin); validate_config -> defaults + warning notes;
-  parser.set_defaults(**defaults) and RE-PARSE argv so config applies under explicit flags;
-  OPTIONS.project = config directory; notes printed yellow; then --stdin -> _run_stdin() else
-  run(roots).
-- _run_stdin: format stdin bytes (name "<stdin>", reasons when --explain); InvalidPython or
-  VerificationError -> "[error] stdin: ..." and 1; else write bytes to stdout and print sorted
-  "    line {n}: {reason}" lines.
-- run(roots): discover() targets; empty -> "No Python files found." (yellow) and 0. Header
-  (bold, unless quiet): "ifmt {version}: {total:,} file(s), {human(size)}, {workers} worker(s)".
-  Cache loaded from {project}/.ifmt-cache.json unless --ratchet. Results stream from
-  results(workers). Interactive mode prints each diff then ask() -> "Apply changes to {name}?
-  [y]es/[n]o/[a]ll/[q]uit: " (EOF -> q, blank -> n; a applies to the rest; q stops with
-  "Stopped; remaining files left untouched." and keeps prior work). Progress row per file:
-  "[{done}/{total}]    {name:<width}    {delta:>6}" where name is basename display(), truncated
-  from the left with chr(0x2026) to name_width (max(8, min(longest, terminal_width - fixed -
-  1))); value/error colorized (error 31, bytes freed 32, added 33, unchanged 2; counter dim 2).
-  Reasons printed dim as "    line {n}: {reason}". Failures collected and reprinted sorted:
-  blank line + "{N} file(s) not written:" (bold red) then "  {name}: {error}" (red). Summary
-  (bold): "Flattened {c:,}/{t:,} file(s) in {s:.2f}s" (+ " ({t/s:.1f} file(s)/s)"),
-  "Would flatten" under --check/--diff; ", {human} freed"/"added" (or "would be freed" when
-  dry) / ", no net size change"; ", {n} cached"; ", {n} skipped"; ", {n} error(s)".
-- results(workers): serial map when interactive, fewer than 4 files, fewer than 2 workers, or
-  no "fork" start method; otherwise order targets largest-first, chunk = max(1, min(16, total
-  // (workers * 8))), gc.freeze(), then a fork-context Pool whose initializer sets SIGINT to
-  SIG_IGN, drained with imap_unordered.
-- File writes are atomic (replace_file): refuse when st_nlink > 1 ("Refusing to break hard
-  links; edit this file separately"), require os.access W_OK ("File is not writable"), write a
-  .ifmt- prefixed temp file in the same dir, copy the original mode (chmod, tolerating
-  EPERM/ENOTSUP), re-check the stat signature (dev/ino/size/mtime_ns/ctime_ns) and fail with
-  "File changed during processing; refusing to overwrite it" when it moved, then os.replace.
-
-FORMATTING ALGORITHM (core invariants)
-- Tokenize with tokenize.generate_tokens over io.StringIO(source, newline=""); wrap each token
-  as Token(type, string, start, end, row, end_row) where start/end are absolute character
-  offsets computed from per-line start offsets; SyntaxError/TokenError become InvalidPython
-  with a caret report (_error_report shows the line, a '^' run under the offending token and
-  "token: {repr}"; _syntax_report maps SyntaxError offsets, only using end_column when the
-  error spans one line).
-- F-strings (and T-strings when present) are atomic: FSTRING_STARTS..FSTRING_ENDS spans are
-  found by bracket depth (_fstring_end) and copied verbatim from the source slice.
-- _plan builds the edit list: (a) any top-level (depth-0) bracketed region whose closing row
-  exceeds its opening row is flattened: comments inside the region are hoisted as an insert at
-  the start of the statement's line (indent + comment + newline each), and the whole
-  open..close span is replaced by its _render; (b) when two adjacent significant tokens sit on
-  different rows (wrapped headers, backslash continuations) the gap between them is replaced by
-  a single space. Newline style is CRLF when the source contains any CRLF, else LF.
-- _render re-emits tokens lo..hi with canonical spacing: no space after openers "([{" or before
-  closers ")]}" or around "." (except a space BEFORE "." when the previous token is a NUMBER);
-  single space after ","; ":" tight inside subscripts but spaced elsewhere (lambda colons
-  spaced); "=" spaced only at annotation defaults (detected by _annotation_defaults: an "="
-  whose backward scan at depth 0 hits ":" before ","); "*" and "**" tight in unary context,
-  spaced as binary operators; "~" tight; keywords always spaced from neighbors; pending
-  separators model the token that just ended (after ",", openers, "." etc.).
-- Trailing commas in flattened regions are dropped unless _keep_trailing_comma: never for
-  dict/set displays "{"; never for type-parameter brackets ("[", preceded by def/class or
-  "async def"); for "[" keep only in call-like single-element displays; never after
-  import/with; otherwise keep only a single trailing comma in a non-call-like bracket. Region
-  close pops a pending trailing comma by deleting the comma + its separator from the output.
-- Verification (unless --no-verify): compile(source, name, "exec", dont_inherit=True) before
-  and after; _code_equal compares co_code/co_names/co_varnames/co_freevars/co_cellvars/
-  argcounts/co_flags plus recursively co_consts; on mismatch fall back to same_ast structural
-  ast comparison (ignoring attributes); failures raise VerificationError ("Formatted code is
-  invalid...", "Formatted code does not match the original AST"); compile errors of the input
-  raise InvalidPython ("Invalid input..."). Overlapping replaces in _apply raise
-  VerificationError("internal error: overlapping edits").
-- format_bytes(raw, ...): empty bytes pass through; encoding via tokenize.detect_encoding fed
-  by PHYSICAL_LINE byte-sliced reads; decode -> format_source -> re-encode in the same
-  encoding, raising VerificationError("Rewrite would change the encoding declaration") when
-  the round trip is not stable; unchanged input returns the original bytes object.
-- format_source(source, *, verify=True, name="<source>", changes=None, reasons=None,
-  fmt_comments=False): tokenize, plan edits, ast.parse (errors -> InvalidPython "Invalid
-  input..."), compute entities; when changes is given, _select keeps only edits that begin on
-  a line touched by the git diff (statement ranges plus whole def ranges; Changes.touches:
-  lines within [first,last], gap rows within [first,last)); --explain fills reasons
-  ("joined multi-line {describe} (lines {a}-{b})", ", removed {n} redundant trailing
-  comma(s)", "joined a continued line (backslash or wrapped header)", "moved comment(s) above
-  the statement so joining would not swallow code"; _describe: dict/set display; subscript vs
-  list display; parameter list after def; call arguments vs parenthesized expression/tuple);
-  --fmt-comments runs _markers which, for every function/async-def entity (row = min of def
-  and decorator lines) and every module-level constant that actually changed (skipping
-  entities already inside a "# fmt: off" region), inserts at the statement start
-  "{indent}{newline}" and at its end "{indent}# fmt: on{newline}" (plus a leading newline when
-  the file ends without one), merging with comment inserts; no edits -> return source
-  unchanged.
-- Module-level entities (_entities): assignments (Assign/AnnAssign/AugAssign) outside any
-  function and FunctionDef/AsyncFunctionDef nodes, matched to the first token on their row,
-  kept only when the leading indent length equals node.col_offset; end_row is the row of the
-  first NEWLINE token at or after node.lineno (via bisect over NEWLINE rows).
-- --ratchet (changed_since): git -C dir --literal-pathspecs; check_ref (lru_cached) verifies
-  "{ref}^{commit}" with rev-parse --verify --quiet (ValueError when missing); cat-file -e
-  "{ref}:./{name}" - missing file at ref -> None (format everything); else git diff
-  --no-ext-diff --no-textconv --no-color -U0 {ref} -- {name} parsed with HUNK regex
-  rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@" building Changes(lines, gaps) (count 0 ->
-  deletion gap row); diff failure raises OSError("git diff failed: ...").
-
-CACHE & CONFIG
-- Cache file .ifmt-cache.json in the project (config) directory; JSON {"fingerprint": str,
-  "files": {path: {mtime_ns, size, sha256}}}; fingerprint =
-  "{version}:{py_major}.{py_minor}:{verify_enabled}:{fmt_comments}:{sha256 of this file}" so
-  tool/py-version/flag changes invalidate; hits require matching size AND sha256 and skip
-  formatting (long-line warnings still computed); saved atomically (mkstemp + os.replace,
-  compact separators), only for files that still exist, "[warn] cache not saved: ..." on
-  OSError; a file whose entry matches is reported as cached.
-- find_config(start): walk upward preferring ifmt.toml (its table is data["tool"]["ifmt"] when
-  a tool table exists, else the whole file), then pyproject.toml [tool.ifmt]; stop at the
-  first directory containing .git (no config); at the filesystem root return the origin. TOML
-  parse errors: ifmt.toml raises ValueError ("ifmt.toml: ..."), unreadable pyproject.toml
-  warns and is ignored.
-- validate_config(table, path): table must be a dict ("[tool.ifmt] must be a table"); known
-  keys (exclude, extensions, max-line-length, warn-line-length, workers, color, quiet, verify,
-  cache, fmt-comments) type-checked (lists of strings / positive ints / bools / color in
-  auto|always|never); unknown keys warn with a did-you-mean (difflib.get_close_matches on the
-  lowercased, dash-normalized key) or the valid-key list; "verify" maps to no_verify (inverted)
-  and "extensions" to a comma string; dashes become underscores.
-
-FILE DISCOVERY
-- discover(roots, *, exclude=(), extensions=SUFFIXES): explicit files must end with a known
-  extension or have none (else ValueError "Not a Python source file or directory: {name}");
-  directories walked with os.scandir skipping dot-directories and SKIP_DIRS
-  (__pycache__ .git .hg .svn .tox .venv venv .mypy_cache .pytest_cache .ruff_cache .eggs
-  build dist node_modules); extension-less files included when they start with "#!" and
-  contain "python" within the first 256 bytes; fnmatch excludes on full path or basename;
-  unreadable directories warn "skipped directory {name}: {strerror}" to stderr; returns
-  [Target(path, size)] sorted by path.
-
-PUBLIC INTERFACE (module level; exact signatures)
-- Exceptions: InvalidPython(ValueError), VerificationError(RuntimeError).
-- NamedTuples: Token(type, string, start, end, row, end_row); Target(path, size);
-  Changes(lines: frozenset[int], gaps: frozenset[int]) with touches(first, last) (lines
-  inclusive, gaps first<=n<last); Entity(is_def, name, row, end_row, indent); Result(index,
-  changed=False, saved=0, diff="", error="", long_lines=(), data=b"", before=None, reasons=(),
-  entry=None, cached=False).
-- Helpers: display(path) (printable basename); default_workers(); has_python_shebang(path);
-  detect_encoding(data); human(value) ("{n} B" or "{x:.1f} KB/MB/GB"); _excluded(path,
-  patterns); discover(roots, *, exclude=(), extensions=SUFFIXES); _error_report /
-  _syntax_report; _tokenize(source) -> (tokens, line_starts); _fstring_end / _fstring_indices;
-  _unary_context(prev); _annotation_defaults; _separator; _call_like; _type_params;
-  _keep_trailing_comma; _render(tokens, lo, hi, source); _statement_first; _emit_region;
-  _plan; _statements; _entities; _select; _markers; _dropped_commas; _describe; _explain;
-  _apply(source, edits); same_ast(a, b); _code_equal; _compile; _verify.
-- format_source(source, *, verify: bool = True, name: str = "<source>", changes:
-  Changes | None = None, reasons: list[tuple[int, str]] | None = None, fmt_comments: bool =
-  False) -> str; format_bytes(raw, *, verify=True, name="<file>", changes=None, reasons=None,
-  fmt_comments=False) -> bytes.
-- Git/IO: _git(directory, *args); check_ref(directory, ref) (functools.lru_cache(maxsize=None));
-  changed_since(path, ref) -> Changes | None; signature(stat_result); replace_file(path, data,
-  before); paint(text, code, enabled); cache_fingerprint(); cache_entry(stat_result, data);
-  load_cache(path); save_cache(path, files).
-- Config: _load_toml; find_config(start) -> (path, table, directory); validate_config(table,
-  path) -> (defaults, notes); _long_lines(data, limit); _diff_text(old, new, name).
-- Driver: process(index) -> Result; say(text, code=""); row(done, total, result, name_width);
-  results(workers); _terminal_width(); ask(name); run(roots) -> int; positive_int(value);
-  build_parser(); _color_enabled(mode, stream, plain); _run_stdin();
-  main(argv: Sequence[str] | None = None) -> int; 'if __name__ == "__main__":
-  raise SystemExit(main())'.
-- Module-level state: __version__ = "2.2.0"; TARGETS: list[Target]; OPTIONS =
-  argparse.Namespace(); CACHE: dict[str, dict]; COLOR_OUT/COLOR_ERR booleans (globals set by
-  main and read by workers via fork).
-- Regexes/sets to reproduce: PHYSICAL_LINE rb"[^\r\n]*(?:\r\n?|\n|\Z)"; FMT_TOGGLE
-  r"#\s*fmt:\s*(off|on)\b"; HUNK rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@" (MULTILINE);
-  ERROR_TOKEN r"\w+|\S"; OPEN "([{"; CLOSE ")]}"; _PAIRS; _TIGHT_BEFORE ")]},;"; OPERATORS
-  (arithmetic/comparison/bitwise/arrow/walrus set); KEYWORDS (statement keywords plus None/
-  True/False); _SKIP_RENDER {COMMENT, NL, NEWLINE, INDENT, DEDENT}; _LAYOUT adds ENDMARKER.
-
-EDGE CASES & ERROR HANDLING
-- Empty files short-circuit to unchanged; files that decode, format and re-encode identically
-  keep their original bytes; BOM/encoding declarations preserved by the round-trip check.
-- Unwritable files, hard links, races and mid-flight modifications are never clobbered
-  (atomic temp + signature check); per-file failures degrade to error Results (message
-  "{type}: {strerror or str}") and exit 1.
-- Syntax errors anywhere produce InvalidPython with positioned caret output, not tracebacks.
-- Interactive EOF on the prompt behaves like "quit"; Ctrl-C in the parent prints "Interrupted."
-  and exits 130 while pool workers ignore SIGINT.
-- --check/--diff never write; the diff renderer colors headers/hunks/+/- lines and appends
-  "\\ No newline at end of file" when a diff line lacked a terminator.
-
-NON-FUNCTIONAL
-- Preserve the Termux shebang '#!/data/data/com.termux/files/usr/bin/env python' as line 1.
-- Stdlib only (argparse, ast, bisect, difflib, errno, fnmatch, functools, gc, hashlib, io,
-  json, os, re, shutil, signal, stat, subprocess, sys, time, token, tokenize, types, warnings,
-  tomllib and multiprocessing/tempfile lazily); Python 3.11+.
-- Deterministic single pass per file; parallelism only across files (fork pool, chunked,
-  largest-first); memory: whole-file buffers, cache keyed by path."""
-
 from __future__ import annotations
 import argparse
 import ast
@@ -255,7 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 SKIP_DIRS = frozenset({
     "__pycache__",
     ".git",
@@ -1248,6 +1023,18 @@ CACHE: dict[str, dict] = {}
 COLOR_OUT = COLOR_ERR = False
 
 
+def cache_dir() -> str:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(base, "ifmt")
+
+
+def cache_file_for(path: str) -> str:
+    """Cache file for one processed path: every file or folder argument gets its own JSON cache."""
+    digest = hashlib.sha256(path.encode("utf-8", "surrogateescape")).hexdigest()[:12]
+    readable = re.sub(r"[^A-Za-z0-9._-]+", "-", path).strip("-.")
+    return os.path.join(cache_dir(), f"{readable[-48:] or 'root'}~{digest}.json")
+
+
 def cache_fingerprint() -> str:
     try:
         with open(__file__, "rb") as handle:
@@ -1272,19 +1059,22 @@ def load_cache(path: str) -> dict[str, dict]:
     return {}
 
 
-def save_cache(path: str, files: dict[str, dict]) -> None:
+def save_cache(path: str, files: dict[str, dict]) -> bool:
     import tempfile
 
     payload = {"fingerprint": cache_fingerprint(), "files": {k: v for k, v in files.items() if os.path.exists(k)}}
     tmp = ""
     try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".ifmt-")
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, separators=(",", ":"))
         os.replace(tmp, path)
         tmp = ""
+        return True
     except OSError as exc:
         say(f"[warn] cache not saved: {exc.strerror}", "33")
+        return False
     finally:
         if tmp:
             os.unlink(tmp)
@@ -1521,11 +1311,12 @@ def run(roots: Sequence[str]) -> int:
     if OPTIONS.ratchet:
         for root in roots:
             check_ref(root if os.path.isdir(root) else os.path.dirname(root), OPTIONS.ratchet)
-    cache_path = os.path.join(OPTIONS.project, CACHE_NAME)
     use_cache = OPTIONS.cache and not OPTIONS.ratchet
+    legacy = os.path.join(OPTIONS.project, CACHE_NAME)
     CACHE.clear()
     if use_cache:
-        CACHE.update(load_cache(cache_path))
+        for root in roots:
+            CACHE.update(load_cache(cache_file_for(root)))
     stored = dict(CACHE)
     size = sum(target.size for target in TARGETS)
     workers = min(OPTIONS.workers, total)
@@ -1584,8 +1375,25 @@ def run(roots: Sequence[str]) -> int:
                     "33",
                 )
     finally:
-        if use_cache and stored != CACHE:
-            save_cache(cache_path, stored)
+        if use_cache:
+            if stored != CACHE:
+                groups: dict[str, dict[str, dict]] = {root: {} for root in roots}
+                for path, entry in stored.items():
+                    for root in roots:
+                        prefix = root if root.endswith(os.sep) else root + os.sep
+                        if path == root or path.startswith(prefix):
+                            groups[root][path] = entry
+                for root, entries in groups.items():
+                    target = cache_file_for(root)
+                    if not entries and not os.path.exists(target):
+                        continue
+                    save_cache(target, entries)
+            if not (OPTIONS.check or OPTIONS.diff) and os.path.isfile(legacy):
+                try:
+                    os.unlink(legacy)
+                    say(f"removed legacy cache {display(legacy)}; caches now live under {display(cache_dir())}", "33")
+                except OSError as exc:
+                    say(f"[warn] could not remove {display(legacy)}: {exc.strerror}", "33")
     if failures:
         say(f"\n{len(failures)} file(s) not written:", "1;31")
         for result in sorted(failures, key=lambda item: TARGETS[item.index].path):
@@ -1624,9 +1432,111 @@ def positive_int(value: str) -> int:
     return number
 
 
+def prog_name() -> str:
+    name = os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+    if name.endswith(".py"):
+        name = name[:-3]
+    return name or "ifmt"
+
+
+COMPLETION_TEMPLATE = """#compdef {name} {name}.py
+
+# zsh completion for {name}.
+# Generated by `{name} --print-completion`; reinstall with `{name} --install-completion`.
+
+_{name}() {
+    local -a opts
+    opts=(
+        '(-c --check)'{-c,--check}'[report files that would change without writing any source]'
+        '(-d --diff)'{-d,--diff}'[print a unified diff instead of writing files]'
+        '(-i --interactive)'{-i,--interactive}'[show each diff and ask before writing the file]'
+        '--ratchet=[only reformat statements changed since this git ref]:git ref'
+        '(--fmt-comments --no-fmt-comments)'{--fmt-comments,--no-fmt-comments}'[add # fmt: on around functions and flattened constants]'
+        '--explain[say why each line was changed]'
+        '(--cache --no-cache)'{--cache,--no-cache}'[skip files already known to be clean]'
+        '(-q --quiet)'{-q,--quiet}'[suppress progress and summary output]'
+        '(-j --workers)'{-j+,--workers=}'[worker processes]:workers'
+        '--color=-[when to colorize output]::when:(auto always never)'
+        '--no-color[disable colored output]'
+        '*--exclude=[skip files or directories matching this glob]:glob'
+        '--extensions=[comma separated file extensions to consider]:extensions'
+        '--max-line-length=[line length threshold used by --warn-line-length]:limit'
+        '--warn-line-length[warn about lines longer than --max-line-length]'
+        '--stdin[read source from stdin and write the formatted result to stdout]'
+        '--no-verify[skip the AST verification of each rewrite]'
+        '--print-completion[print the zsh completion script]'
+        '--install-completion[install the zsh completion script]'
+        '(- *)'{-h,--help}'[show help and exit]'
+        '(- *)--version[show version and exit]'
+        '*:Python file or directory:_files -g "*.py" -g "*.pyi" -g "*(/)"'
+    )
+    _arguments -S $opts
+}
+
+# Runs when this file is autoloaded by compinit; harmless when it is only sourced.
+if [ "$funcstack[1]" = "_{name}" ]; then
+    _{name} "$@"
+fi
+"""
+
+
+def completion_safe(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", name) or "ifmt"
+
+
+def completion_script(name: str) -> str:
+    return COMPLETION_TEMPLATE.replace("{name}", completion_safe(name))
+
+
+def completion_dir() -> str:
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "zsh", "site-functions")
+
+
+def _pretty(path: str) -> str:
+    home = os.path.expanduser("~")
+    if path == home:
+        return "~"
+    if path.startswith(home + os.sep):
+        return "~" + path[len(home):]
+    return display(path)
+
+
+def install_completion(name: str) -> int:
+    safe = completion_safe(name)
+    directory = completion_dir()
+    target = os.path.join(directory, f"_{safe}")
+    script = completion_script(name)
+    try:
+        os.makedirs(directory, exist_ok=True)
+        if os.path.isfile(target):
+            with open(target, encoding="utf-8", errors="replace") as handle:
+                current = handle.read()
+            if "--print-completion" not in current:
+                say(
+                    f"[error] {display(target)} already exists and was not generated by {display(name)}; leaving it untouched",
+                    "1;31",
+                )
+                return 1
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(script)
+    except OSError as exc:
+        say(f"[error] cannot write {display(target)}: {exc.strerror or exc}", "1;31")
+        return 1
+    shown = _pretty(target)
+    say(f"Installed zsh completion for {display(name)} to {shown}.", "1")
+    say("To activate it, your ~/.zshrc must add that directory to fpath before compinit:", "2")
+    say(f"fpath=({_pretty(directory)} $fpath)", "2")
+    say("autoload -Uz compinit && compinit", "2")
+    say("(zsh itself does not include ~/.local/share/zsh/site-functions in fpath by default)", "2")
+    say("If existing completions look stale afterwards, remove the cache with: rm -f ~/.zcompdump", "2")
+    say(f"Then start a new shell and try: {display(name)} --<TAB>", "2")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="ifmt",
+        prog=prog_name(),
         description=(
             "Flatten multi-line Python constructs (calls, collections, "
             "subscripts, parameter lists, compound headers) onto single lines "
@@ -1653,7 +1563,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--cache",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help=f"Skip files already known to be clean, using {CACHE_NAME} (default: on).",
+        help="Skip files already known to be clean, using caches under ~/.cache/ifmt (default: on).",
     )
     parser.add_argument(
         "-q", "--quiet", action="store_true", help="Suppress progress and summary output; only report errors."
@@ -1706,6 +1616,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-verify", action="store_true", help="Skip the AST verification of each rewrite (faster, less safe)."
     )
+    parser.add_argument(
+        "--print-completion",
+        action="store_true",
+        help="Print the zsh completion script for this command to stdout.",
+    )
+    parser.add_argument(
+        "--install-completion",
+        action="store_true",
+        help="Install the zsh completion script into ~/.local/share/zsh/site-functions.",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -1743,6 +1663,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     plain = "NO_COLOR" in os.environ
     warnings.simplefilter("ignore", SyntaxWarning)
     COLOR_ERR = _color_enabled(OPTIONS.color, sys.stderr, plain)
+    if OPTIONS.print_completion and OPTIONS.install_completion:
+        say("[error] --print-completion and --install-completion cannot be combined", "1;31")
+        return 2
+    if OPTIONS.print_completion:
+        sys.stdout.write(completion_script(prog_name()))
+        sys.stdout.flush()
+        return 0
+    if OPTIONS.install_completion:
+        return install_completion(prog_name())
     if OPTIONS.stdin and (OPTIONS.paths or OPTIONS.interactive or OPTIONS.ratchet):
         say("[error] --stdin cannot be combined with paths, --interactive or --ratchet", "1;31")
         return 2
