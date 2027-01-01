@@ -6,7 +6,7 @@ explainable weighted logistic model, and reports JSON/SARIF/text with fingerprin
 secret values, plus baselining and per-finding explain.
 
 PURPOSE & SCOPE
-- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+- Single-file Python 3.11+ CLI ().
   Stdlib only except a sibling module dh providing SKIP_DIRS (frozenset of directory names to
   prune from walks, e.g. .git, __pycache__, node_modules, .venv and similar).
 - Privacy invariant: candidate secret VALUES live only in memory (Candidate.value); every

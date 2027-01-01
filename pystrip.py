@@ -3,7 +3,7 @@
 """PROMPT: pystrip.py - a parallel Python comment/docstring stripper CLI.
 
 PURPOSE & SCOPE
-- Implement a single-file CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python";
+- Implement a single-file CLI (;
   Linux + Termux) that strips comments, docstrings and blank lines from Python files
   in place, using one of three backends (tree-sitter, libcst, ast), with backups,
   diffs, dry-run/check modes, parallel pools and a JSON run report.

@@ -379,7 +379,8 @@ NON-FUNCTIONAL
 - Output writes create parent directories but use plain write_text (no atomic rename),
   matching upstream SVGO.
 - Importing the module must have no side effects beyond building the element tables; CLI
-  behavior lives behind main() and the __main__ guard."""
+  behavior lives behind main() and the __main__ guard.
+"""
 
 from __future__ import annotations
 import base64

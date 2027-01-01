@@ -7,7 +7,7 @@ and renders articles for reading in the terminal or a pager, with tagging, full-
 (SQLite FTS5 with substring fallback), archiving, export and backup subcommands.
 
 PURPOSE & SCOPE
-- Single-file CLI, Python 3.12+ (shebang "#!/data/data/com.termux/files/usr/bin/env python",
+- Single-file CLI, Python 3.12+ (,
   Termux-first). Stdlib plus loguru (configured at import, only stderr sink) plus
   atomic_write imported from "dh", an external personal helper module (not in the repo;
   provides atomic_write(path: Path, text: str, encoding: str) writing via temp file +

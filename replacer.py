@@ -4,7 +4,7 @@ r"""PROMPT: replacer.py - replacer-pure 2.1, a fast safe find & replace CLI.
 
 PURPOSE & SCOPE
 - Implement a single-file CLI (Python 3.10+, primary target Termux/py3.14 on Android;
-  shebang "#!/data/data/com.termux/files/usr/bin/env python") that searches and
+  ) that searches and
   replaces text across files or directory trees ("replacer-pure 2.1", an argparse
   port of a former typer CLI), with safety guards: atomic writes,
   backups, an undo journal, a .py syntax guard, dry-run, diffs, interactive prompting,

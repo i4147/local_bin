@@ -6,7 +6,7 @@ configs, with three subcommands: check (findings), scan (usage table), init (gen
 .env.example).
 
 PURPOSE & SCOPE
-- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+- Single-file Python 3.11+ CLI ().
   Dependencies: loguru (configured at import: logger.remove(); logger.add(sys.stderr,
   level=os.environ.get("LOGURU_LEVEL", "INFO"), format "<green>{time:HH:mm:ss}</green> |
   <level>{level: <8}</level> | <level>{message}</level>")) and a sibling module dh providing

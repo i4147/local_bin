@@ -6,7 +6,7 @@ PURPOSE & SCOPE
   repository, identifies those fully merged into a detected or explicit base ref (optionally
   also squash/rebase-merged via git merge-tree), shows a table, and optionally deletes them
   after confirmation, printing restore commands and optionally writing an undo shell script.
-- Targets Linux and Termux/Android; shebang "#!/data/data/com.termux/files/usr/bin/env python".
+- Targets Linux and Termux/Android; .
 - Stdlib: argparse, dataclasses (asdict, dataclass), fnmatch, json, os, pathlib.Path, re,
   shlex, shutil, subprocess, sys, time, typing (TYPE_CHECKING, Literal); under TYPE_CHECKING
   import Sequence from collections.abc.

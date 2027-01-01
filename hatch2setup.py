@@ -7,7 +7,7 @@ noxfile.py, with dry-run/stdout/diff/check/output modes, backups, stable diagnos
 optional validate-pyproject and python -m build verification.
 
 PURPOSE & SCOPE
-- Single-file executable, shebang "#!/data/data/com.termux/files/usr/bin/env python",
+- Single-file executable, ,
   Python 3.11+, Linux and Termux/Android.
 - One-shot migrations and CI enforcement. Only Hatch -> setuptools is implemented:
   --from accepts only "hatch", --to only "setuptools".

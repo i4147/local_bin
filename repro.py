@@ -6,7 +6,7 @@ wrapped in a ZIP) with git/dependency/environment context, plus a hardened "insp
 subcommand that safely prints report.md from such archives.
 
 PURPOSE & SCOPE
-- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python");
+- Single-file Python 3.11+ CLI ();
   stdlib only. Subcommands: run (default workflow) and inspect; a "subcommand" is required.
 - Exit-code contract (documented in the module docstring AND the argparse epilog): 0 command
   succeeded; 1-125 the command's exit code unchanged; 126 command could not start; 127

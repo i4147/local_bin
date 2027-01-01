@@ -5,7 +5,7 @@ definitions across files and directories, with dry-run/check/diff/backup/paralle
 stdin/stdout piping support.
 
 PURPOSE & SCOPE
-- Single-file executable, shebang "#!/data/data/com.termux/files/usr/bin/env python",
+- Single-file executable, ,
   Python 3.11+, Linux and Termux/Android.
 - Parses Python source with libcst (import libcst as cst) so formatting and comments are
   preserved; only flag definitions are touched. Depends on a sibling module dh for

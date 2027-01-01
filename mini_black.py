@@ -5,7 +5,7 @@ Python formatter that demonstrates proposed Black changes: a tokenize-based form
 incremental mtime/size/hash cache, and pyproject.toml validation with typo hints.
 
 PURPOSE & SCOPE
-- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python"),
+- Single-file Python 3.11+ CLI (),
   standard library only. NOT a drop-in Black replacement: no line splitting/wrapping (the
   line-length setting is parsed but intentionally unused by the engine); multi-line
   expressions collapse to one line; slice-colon handling is heuristic; walrus/match/

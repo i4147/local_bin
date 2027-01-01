@@ -7,7 +7,7 @@ plus winnowing, and reports per-file-pair similarity percentages, matched-token 
 matching line regions as a console table, a JSON report and a self-contained HTML report.
 
 PURPOSE & SCOPE
-- Single-file CLI, Python 3.11+ (shebang "#!/data/data/com.termux/files/usr/bin/env python",
+- Single-file CLI, Python 3.11+ (,
   Termux-first). Stdlib except loguru (imported and configured at top; not otherwise used --
   progress goes through print() to stderr).
 - Compares corpus A vs corpus B, or one corpus against itself (plagiarism mode) via --self.

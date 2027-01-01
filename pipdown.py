@@ -181,7 +181,8 @@ NON-FUNCTIONAL
 - Parallelism: up to WORKERS (4) concurrent transfers bounded by both total and
   per-host connection limits; downloads stream to disk in chunks.
 - Robustness: every accepted artifact passed a published-hash check (when available)
-  and an archive integrity check; temp-file + replace for atomic installs."""
+  and an archive integrity check; temp-file + replace for atomic installs.
+"""
 
 from __future__ import annotations
 import argparse

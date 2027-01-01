@@ -6,7 +6,7 @@ time expression, WIP/blocked markers, dirty worktrees, and optionally gh open PR
 as markdown/text/JSON with cross-run deduplication state.
 
 PURPOSE & SCOPE
-- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+- Single-file Python 3.11+ CLI ().
   Requires Git; the GitHub CLI (gh) is optional. All subprocess output is captured (stderr
   discarded); nothing is ever pushed or written except a local state file.
 - Standup semantics: commits by the configured author within the window are classified Done

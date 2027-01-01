@@ -6,7 +6,7 @@ optional CSS/JS minification via rcssmin/rjsmin, exposing minify/minify_sync API
 argparse CLI that reads files/directories/stdin and writes atomically.
 
 PURPOSE & SCOPE
-- Single-file CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python") for
+- Single-file CLI () for
   Linux/Termux. Third-party deps: loguru (stderr logging configured at import time:
   logger.remove() then logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"),
   format "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}

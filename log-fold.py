@@ -7,7 +7,7 @@ PURPOSE & SCOPE
   and mask log records, cluster them with a compact Drain (length-group prefix tree plus
   similarity merge), and print a per-template summary (count, pattern, first/last timestamp,
   example raw line).
-- Targets Linux and Termux/Android; shebang "#!/data/data/com.termux/files/usr/bin/env python".
+- Targets Linux and Termux/Android; .
 - Stdlib only: argparse, collections.OrderedDict, dataclasses, datetime, json, os, pathlib.Path,
   re, sys, time, typing (Any, Iterator, Optional); "from __future__ import annotations".
 

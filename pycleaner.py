@@ -7,7 +7,7 @@ fixes parsed from vulture linter output, and bulk-replaces a known function or a
 code block across many files.
 
 PURPOSE & SCOPE
-- Single-file executable with shebang "#!/data/data/com.termux/files/usr/bin/env python";
+- Single-file executable with ;
   Python 3.11+; Linux and Termux/Android; no GNU-tool assumptions.
 - Subcommands: imports, defs, vulture, replace (replace nests subcommands func and block).
 - Requires a sibling helper module dh, imported at top as

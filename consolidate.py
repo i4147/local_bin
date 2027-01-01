@@ -11,7 +11,7 @@ like the original package when imported.
 - The merged file must register every original module in sys.modules via synthetic module objects,
 expose each module's public attributes, hoist external imports into one import block, inline data
 files, expose console-script entry points, and pass a static used-before-definition self-check.
-- Line 1 of the module is the Termux shebang "#!/data/data/com.termux/files/usr/bin/env python"
+- Line 1 of the module is the Termux 
 (keep exactly); generated files instead start with "#!/usr/bin/env python3".
 - Dependencies: libcst is required at import time (parsing and rewriting); loguru is imported
 lazily inside functions for debug traces only. The rest is stdlib: argparse, ast, base64,

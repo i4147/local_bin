@@ -6,7 +6,7 @@ phonetic codes, MinHash, SimHash), fuzzy line alignment, whole-file comparison w
 reports, fuzzy grep, and phonetic-code display.
 
 PURPOSE & SCOPE
-- Single-file executable, shebang "#!/data/data/com.termux/files/usr/bin/env python",
+- Single-file executable, ,
   Python 3.11+, Linux and Termux/Android. Version string "fuzzycmp 1.0.0".
 - Stdlib only except loguru, imported and configured at module load (logger.remove();
   logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "INFO"), format

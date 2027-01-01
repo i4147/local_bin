@@ -5,7 +5,7 @@ width by default), with a fast regex pre-filter, parallel processing, colored di
 undo, and dry-run/check/list modes.
 
 PURPOSE & SCOPE
-- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+- Single-file Python 3.11+ CLI ().
   Dependencies: libcst (+ libcst.metadata MetadataWrapper/PositionProvider) for lossless
   rewriting, rich for the progress bar; stdlib argparse/ast/difflib/shutil/concurrent.futures.
 - Two-stage pipeline: (1) a deliberately loose regex scan of raw source acts as a candidate

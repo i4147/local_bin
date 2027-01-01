@@ -6,7 +6,7 @@ padding (CJK/emoji), inferred or explicit column alignment, cell escaping/trunca
 reporting, and streaming output spooled through a temp file.
 
 PURPOSE & SCOPE
-- Single-file Python 3.11+ CLI (shebang "#!/data/data/com.termux/files/usr/bin/env python").
+- Single-file Python 3.11+ CLI ().
   Optional dependency: wcwidth (try-import wcswidth; graceful fallback without it). Everything
   else stdlib.
 - Two layers: a public batch API render() for in-memory rows, and a streaming pipeline

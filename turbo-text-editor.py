@@ -8,7 +8,7 @@ PURPOSE & SCOPE
 - Implement a terminal text editor named turbo-text-editor (__version__ = "1.0.0", APP_NAME =
 "turbo-text-editor") that runs entirely on the curses module; it never spawns processes and has
 no third-party dependencies (Python 3.11+).
-- Line 1 is the Termux shebang "#!/data/data/com.termux/files/usr/bin/env python"; line 2 is the
+- Line 1 is the Termux ; line 2 is the
 coding cookie "# -*- coding: utf-8 -*-"; the module docstring follows them.
 - The module must stay importable as a library: Buffer and the width helpers are pure Python with
 no curses dependency and are unit-testable; export __all__ = ["Buffer", "char_width",

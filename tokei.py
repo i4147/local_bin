@@ -7,7 +7,7 @@ blank lines grouped by language (~85 languages), honouring .gitignore/.ignore/
 output.
 
 PURPOSE & SCOPE
-- Single-file executable, shebang "#!/data/data/com.termux/files/usr/bin/env python",
+- Single-file executable, ,
   Python 3.11+, Linux and Termux/Android. __version__ = "1.0.0". Only non-stdlib import:
   loguru, configured at import time (logger.remove(); logger.add(sys.stderr,
   level=os.environ.get("LOGURU_LEVEL", "INFO"), format "<green>{time:HH:mm:ss}</green> |
